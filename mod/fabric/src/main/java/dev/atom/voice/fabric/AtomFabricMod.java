@@ -861,8 +861,11 @@ public final class AtomFabricMod implements ClientModInitializer {
             if (!h.equals(MemorySegment.NULL)) {
                 this.udpClientHandle = h;
                 this.client.hud.activeProtocol = "ATOM";
+                if (!loopbackHandle.equals(MemorySegment.NULL)) {
+                    client.nativeApi().loopbackSetOpusMode(loopbackHandle, true);
+                }
                 client.nativeApi().clientSendKeepalive(h);
-                System.out.println("[Atom] Connected UDP to " + host + ":" + init.udpPort() + " (senderId=" + init.senderId() + ")");
+                System.out.println("[Atom] Connected UDP to " + host + ":" + init.udpPort() + " (senderId=" + init.senderId() + ", Opus+DTX)");
             }
         } catch (Throwable t) {
             System.out.println("[Atom] UDP connect failed: " + t.getMessage());
@@ -1027,9 +1030,6 @@ public final class AtomFabricMod implements ClientModInitializer {
             if (!compatClientHandle.equals(MemorySegment.NULL)) {
                 try { client.nativeApi().compatDestroy(compatClientHandle); } catch (Throwable ignored) {}
             }
-            if (!loopbackHandle.equals(MemorySegment.NULL)) {
-                try { client.nativeApi().loopbackSetOpusMode(loopbackHandle, false); } catch (Throwable ignored) {}
-            }
         }
         udpClientHandle = MemorySegment.NULL;
         compatClientHandle = MemorySegment.NULL;
@@ -1104,31 +1104,36 @@ public final class AtomFabricMod implements ClientModInitializer {
             } catch (Throwable ignored) {}
         }
 
-        // 2) Send compressed webcam frame (gated by DynamicFpsController)
+        // 2) Send compressed webcam frame (gated by DynamicFpsController + SFU PAUSE_VIDEO zero-upload)
         if (newCamFrame && isCameraEnabled() && webcam.isLive() && !webcam.cameraHandle().equals(MemorySegment.NULL)) {
             try {
-                int encLen = api.videoEncodeRgba(
-                        webcam.cameraHandle(),
-                        webcam.lastFrameW(),
-                        webcam.lastFrameH(),
-                        webcam.rgbaBuffer(),
-                        webcam.lastFrameBytes(),
-                        System.currentTimeMillis(),
-                        isSpeaking(),
-                        txVideoScratch,
-                        65536
-                );
-                if (encLen > 0) {
-                    byte[] payload = txVideoScratch.asSlice(0, encLen).toArray(ValueLayout.JAVA_BYTE);
-                    api.clientSendVideoFrame(
-                            udpClientHandle,
-                            AtomHandshake.VIDEO_CODEC_H264,
-                            AtomHandshake.SPATIAL_MID,
-                            AtomHandshake.TEMPORAL_15_FPS,
-                            true,
-                            (int) (System.nanoTime() / 1000L),
-                            payload
+                if (!api.clientIsVideoPaused(udpClientHandle)) {
+                    if (api.clientTakeKeyframeRequest(udpClientHandle)) {
+                        api.cameraRequestKeyframe(webcam.cameraHandle());
+                    }
+                    int encLen = api.videoEncodeRgba(
+                            webcam.cameraHandle(),
+                            webcam.lastFrameW(),
+                            webcam.lastFrameH(),
+                            webcam.rgbaBuffer(),
+                            webcam.lastFrameBytes(),
+                            System.currentTimeMillis(),
+                            isSpeaking(),
+                            txVideoScratch,
+                            65536
                     );
+                    if (encLen > 0) {
+                        byte[] payload = txVideoScratch.asSlice(0, encLen).toArray(ValueLayout.JAVA_BYTE);
+                        api.clientSendVideoFrame(
+                                udpClientHandle,
+                                AtomHandshake.VIDEO_CODEC_H264,
+                                AtomHandshake.SPATIAL_MID,
+                                AtomHandshake.TEMPORAL_15_FPS,
+                                true,
+                                (int) (System.nanoTime() / 1000L),
+                                payload
+                        );
+                    }
                 }
             } catch (Throwable ignored) {}
         }

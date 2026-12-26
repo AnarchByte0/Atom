@@ -333,6 +333,34 @@ pub unsafe extern "C" fn atom_client_stats(
     })
 }
 
+/// Returns `1` if the SFU has paused this client's outgoing video (`PAUSE_VIDEO`), `0` otherwise.
+///
+/// # Safety
+/// `handle` must be a valid pointer returned by `atom_client_create` or `atom_client_create_addr`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn atom_client_is_video_paused(handle: *const ClientHandle) -> i32 {
+    ffi_guard(|| {
+        if handle.is_null() {
+            return AtomStatus::NullPtr as i32;
+        }
+        i32::from(unsafe { (*handle).0.is_video_paused() })
+    })
+}
+
+/// Returns `1` if the SFU requested a keyframe (e.g. after `RESUME_VIDEO`), clearing the flag.
+///
+/// # Safety
+/// `handle` must be a valid pointer returned by `atom_client_create` or `atom_client_create_addr`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn atom_client_take_keyframe_request(handle: *mut ClientHandle) -> i32 {
+    ffi_guard(|| {
+        if handle.is_null() {
+            return AtomStatus::NullPtr as i32;
+        }
+        i32::from(unsafe { (*handle).0.take_keyframe_request() })
+    })
+}
+
 /// # Safety
 /// `handle` must be null or a valid pointer returned by `atom_client_create` (called at most once).
 #[unsafe(no_mangle)]

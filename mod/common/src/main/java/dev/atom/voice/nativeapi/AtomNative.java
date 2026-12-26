@@ -35,6 +35,9 @@ public final class AtomNative {
     private final MethodHandle cameraPollFrame;
     private final MethodHandle videoEncodeRgba;
     private final MethodHandle videoDecodeRgba;
+    private final MethodHandle videoDecodeRgbaForPeer;
+    private final MethodHandle videoRemoveDecoder;
+    private final MethodHandle cameraRequestKeyframe;
     private final MethodHandle cameraStop;
 
     private final MethodHandle sfuStart;
@@ -54,6 +57,8 @@ public final class AtomNative {
     private final MethodHandle clientSendVideoFrame;
     private final MethodHandle clientPollAudio;
     private final MethodHandle clientPollVideoFrame;
+    private final MethodHandle clientIsVideoPaused;
+    private final MethodHandle clientTakeKeyframeRequest;
     private final MethodHandle clientDestroy;
 
     private final MethodHandle compatCreate;
@@ -126,6 +131,13 @@ public final class AtomNative {
         this.videoDecodeRgba = downcall("atom_video_decode_rgba",
                 FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG,
                         ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG));
+        this.videoDecodeRgbaForPeer = downcall("atom_video_decode_rgba_for_peer",
+                FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.JAVA_SHORT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG,
+                        ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG));
+        this.videoRemoveDecoder = downcall("atom_video_remove_decoder",
+                FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.JAVA_SHORT));
+        this.cameraRequestKeyframe = downcall("atom_camera_request_keyframe",
+                FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS));
         this.cameraStop = downcall("atom_camera_stop",
                 FunctionDescriptor.ofVoid(ValueLayout.ADDRESS));
 
@@ -162,6 +174,10 @@ public final class AtomNative {
                 FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG));
         this.clientPollVideoFrame = downcall("atom_client_poll_video_frame",
                 FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG));
+        this.clientIsVideoPaused = downcall("atom_client_is_video_paused",
+                FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS));
+        this.clientTakeKeyframeRequest = downcall("atom_client_take_keyframe_request",
+                FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS));
         this.clientDestroy = downcall("atom_client_destroy",
                 FunctionDescriptor.ofVoid(ValueLayout.ADDRESS));
 
@@ -449,6 +465,36 @@ public final class AtomNative {
             MemorySegment in = arena.allocateFrom(ValueLayout.JAVA_BYTE, encoded);
             return (int) videoDecodeRgba.invokeExact(in, (long) encoded.length, outW, outH, outRgba, outCap);
         }
+    }
+
+    public int videoDecodeRgbaForPeer(
+            int senderId,
+            byte[] encoded,
+            MemorySegment outW,
+            MemorySegment outH,
+            MemorySegment outRgba,
+            long outCap
+    ) throws Throwable {
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment in = arena.allocateFrom(ValueLayout.JAVA_BYTE, encoded);
+            return (int) videoDecodeRgbaForPeer.invokeExact((short) senderId, in, (long) encoded.length, outW, outH, outRgba, outCap);
+        }
+    }
+
+    public int videoRemoveDecoder(int senderId) throws Throwable {
+        return (int) videoRemoveDecoder.invokeExact((short) senderId);
+    }
+
+    public int cameraRequestKeyframe(MemorySegment camHandle) throws Throwable {
+        return (int) cameraRequestKeyframe.invokeExact(camHandle);
+    }
+
+    public boolean clientIsVideoPaused(MemorySegment client) throws Throwable {
+        return (int) clientIsVideoPaused.invokeExact(client) == 1;
+    }
+
+    public boolean clientTakeKeyframeRequest(MemorySegment client) throws Throwable {
+        return (int) clientTakeKeyframeRequest.invokeExact(client) == 1;
     }
 
     public int sfuRemovePeer(MemorySegment sfu, int senderId) throws Throwable {

@@ -2,6 +2,7 @@ use crate::status::{AtomStatus, ffi_guard, ffi_guard_ptr, ffi_guard_void};
 use atom_video::{
     CameraCapture, CompactYuvCodec, DynamicFpsController, OpenH264Codec, list_camera_devices,
 };
+use std::collections::HashMap;
 use std::ptr;
 use std::sync::{Mutex, OnceLock};
 
@@ -12,9 +13,9 @@ pub struct CameraHandle {
     fallback_codec: Mutex<CompactYuvCodec>,
 }
 
-fn shared_h264_decoder() -> &'static Mutex<OpenH264Codec> {
-    static DEC: OnceLock<Mutex<OpenH264Codec>> = OnceLock::new();
-    DEC.get_or_init(|| Mutex::new(OpenH264Codec::new()))
+fn peer_h264_decoders() -> &'static Mutex<HashMap<u16, OpenH264Codec>> {
+    static DEC: OnceLock<Mutex<HashMap<u16, OpenH264Codec>>> = OnceLock::new();
+    DEC.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
 #[unsafe(no_mangle)]
@@ -200,13 +201,14 @@ pub unsafe extern "C" fn atom_video_encode_rgba(
     })
 }
 
-/// Decodes a `CompactYuvCodec` packet back into RGBA8888 pixels.
+/// Decodes a `CompactYuvCodec` or H.264 packet back into RGBA8888 pixels for a specific sender.
 /// Returns bytes written `>0` or `<0` on error.
 ///
 /// # Safety
 /// All pointers must be valid.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn atom_video_decode_rgba(
+pub unsafe extern "C" fn atom_video_decode_rgba_for_peer(
+    sender_id: u16,
     data_ptr: *const u8,
     data_len: usize,
     out_w: *mut u32,
@@ -222,10 +224,10 @@ pub unsafe extern "C" fn atom_video_decode_rgba(
         let decoded = if data.first() == Some(&CompactYuvCodec::MAGIC) {
             CompactYuvCodec::decode_to_rgba(data)
         } else {
-            shared_h264_decoder()
+            peer_h264_decoders()
                 .lock()
                 .ok()
-                .and_then(|mut d| d.decode_to_rgba(data))
+                .and_then(|mut map| map.entry(sender_id).or_default().decode_to_rgba(data))
         };
         let Some((w, h, rgba)) = decoded else {
             return AtomStatus::InvalidArg as i32;
@@ -242,6 +244,53 @@ pub unsafe extern "C" fn atom_video_decode_rgba(
     })
 }
 
+/// Decodes a `CompactYuvCodec` or H.264 packet back into RGBA8888 pixels (peer 0 fallback).
+/// Returns bytes written `>0` or `<0` on error.
+///
+/// # Safety
+/// All pointers must be valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn atom_video_decode_rgba(
+    data_ptr: *const u8,
+    data_len: usize,
+    out_w: *mut u32,
+    out_h: *mut u32,
+    out_rgba: *mut u8,
+    out_cap: usize,
+) -> i32 {
+    unsafe {
+        atom_video_decode_rgba_for_peer(0, data_ptr, data_len, out_w, out_h, out_rgba, out_cap)
+    }
+}
+
+/// Removes and frees the cached H.264 decoder for `sender_id`.
+#[unsafe(no_mangle)]
+pub extern "C" fn atom_video_remove_decoder(sender_id: u16) -> i32 {
+    ffi_guard(|| {
+        if let Ok(mut map) = peer_h264_decoders().lock() {
+            map.remove(&sender_id);
+        }
+        AtomStatus::Ok as i32
+    })
+}
+
+/// Forces the next encoded video frame to be a keyframe (IDR).
+///
+/// # Safety
+/// `handle` must be a valid pointer returned by `atom_camera_start`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn atom_camera_request_keyframe(handle: *mut CameraHandle) -> i32 {
+    ffi_guard(|| {
+        if handle.is_null() {
+            return AtomStatus::NullPtr as i32;
+        }
+        if let Ok(mut h264) = unsafe { (*handle).h264.lock() } {
+            atom_video::VideoCodec::request_keyframe(&mut *h264);
+        }
+        AtomStatus::Ok as i32
+    })
+}
+
 /// Stops capture and frees the handle.
 ///
 /// # Safety
@@ -254,4 +303,75 @@ pub unsafe extern "C" fn atom_camera_stop(handle: *mut CameraHandle) {
         }
         let _ = unsafe { Box::from_raw(handle) };
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn per_peer_h264_decoders_are_independent_and_cleaned_up() {
+        let mut enc1 = OpenH264Codec::new();
+        let mut enc2 = OpenH264Codec::new();
+        if !enc1.is_encoder_available() || !enc2.is_encoder_available() {
+            return;
+        }
+        let (w, h) = (64u32, 64u32);
+        let mut frame1 = vec![0u8; (w * h * 4) as usize];
+        let mut frame2 = vec![0u8; (w * h * 4) as usize];
+        for px in frame1.as_chunks_mut::<4>().0 {
+            px.copy_from_slice(&[240, 20, 20, 255]);
+        }
+        for px in frame2.as_chunks_mut::<4>().0 {
+            px.copy_from_slice(&[20, 240, 20, 255]);
+        }
+        let bit1 = enc1.encode_rgba(w, h, &frame1).expect("enc1");
+        let bit2 = enc2.encode_rgba(w, h, &frame2).expect("enc2");
+
+        let mut out1 = vec![0u8; (w * h * 4) as usize];
+        let mut out2 = vec![0u8; (w * h * 4) as usize];
+        let (mut ow, mut oh) = (0u32, 0u32);
+
+        let r1 = unsafe {
+            atom_video_decode_rgba_for_peer(
+                101,
+                bit1.as_ptr(),
+                bit1.len(),
+                &mut ow,
+                &mut oh,
+                out1.as_mut_ptr(),
+                out1.len(),
+            )
+        };
+        assert_eq!(r1, out1.len() as i32);
+        assert_eq!((ow, oh), (w, h));
+        assert!(out1[0] > out1[1], "peer 101 should be red");
+
+        let r2 = unsafe {
+            atom_video_decode_rgba_for_peer(
+                102,
+                bit2.as_ptr(),
+                bit2.len(),
+                &mut ow,
+                &mut oh,
+                out2.as_mut_ptr(),
+                out2.len(),
+            )
+        };
+        assert_eq!(r2, out2.len() as i32);
+        assert_eq!((ow, oh), (w, h));
+        assert!(out2[1] > out2[0], "peer 102 should be green");
+
+        {
+            let map = peer_h264_decoders().lock().unwrap();
+            assert!(map.contains_key(&101));
+            assert!(map.contains_key(&102));
+        }
+
+        assert_eq!(atom_video_remove_decoder(101), AtomStatus::Ok as i32);
+        assert_eq!(atom_video_remove_decoder(102), AtomStatus::Ok as i32);
+        let map = peer_h264_decoders().lock().unwrap();
+        assert!(!map.contains_key(&101));
+        assert!(!map.contains_key(&102));
+    }
 }

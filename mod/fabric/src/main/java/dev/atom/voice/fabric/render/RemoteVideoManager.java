@@ -47,6 +47,7 @@ public final class RemoteVideoManager {
 
     private final Map<Integer, PeerVideo> peersBySender = new ConcurrentHashMap<>();
     private final Map<UUID, Integer> senderByUuid = new ConcurrentHashMap<>();
+    private volatile AtomNative lastApi;
 
     public void registerPeer(int senderId, UUID uuid, String name) {
         peersBySender.put(senderId, new PeerVideo(senderId, uuid, name));
@@ -54,6 +55,10 @@ public final class RemoteVideoManager {
     }
 
     public void removePeer(int senderId) {
+        AtomNative api = lastApi;
+        if (api != null) {
+            try { api.videoRemoveDecoder(senderId); } catch (Throwable ignored) {}
+        }
         PeerVideo pv = peersBySender.remove(senderId);
         if (pv != null) {
             senderByUuid.remove(pv.uuid);
@@ -87,8 +92,9 @@ public final class RemoteVideoManager {
     public void onEncodedFrame(AtomNative api, int senderId, byte[] encoded) {
         PeerVideo pv = peersBySender.get(senderId);
         if (pv == null || api == null || encoded == null || encoded.length == 0) return;
+        this.lastApi = api;
         try {
-            int bytes = api.videoDecodeRgba(encoded, outW, outH, rgbaBuf, MAX_DECODE_PIXELS);
+            int bytes = api.videoDecodeRgbaForPeer(senderId, encoded, outW, outH, rgbaBuf, MAX_DECODE_PIXELS);
             if (bytes <= 0) return;
             int w = outW.get(ValueLayout.JAVA_INT, 0);
             int h = outH.get(ValueLayout.JAVA_INT, 0);

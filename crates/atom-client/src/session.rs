@@ -1,7 +1,8 @@
 use atom_protocol::{
     AudioMeta, AudioMode, CoalescedBatch, Direction, MAX_UDP_PAYLOAD, MediaCipher, MediaMeta,
     PROTOCOL_VERSION, PacketEnvelope, PacketHeader, PacketType, ReplayWindow, SpatialLayer,
-    StreamType, TemporalLayer, VideoCodecId, VisibilityEntry, VisibilityUpdate,
+    StreamControl, StreamControlOpcode, StreamType, TemporalLayer, VideoCodecId, VisibilityEntry,
+    VisibilityUpdate,
 };
 use atom_video::{EncodedFrame, VideoFragmenter, VideoReassembler};
 use parking_lot::Mutex;
@@ -72,6 +73,8 @@ struct TelemetryCounters {
     rx_packets_window: AtomicU64,
     lost_packets_window: AtomicU64,
     last_keepalive_sent_ms: AtomicU64,
+    video_paused: AtomicBool,
+    keyframe_requested: AtomicBool,
 }
 
 struct PeerCrypto {
@@ -125,9 +128,11 @@ impl AtomClient {
         let rx_running = running.clone();
         let rx_stats = stats.clone();
         let rx_start = start_instant;
+        let rx_ctrl_cipher = MediaCipher::new(&config.control_key, config.key_epoch);
         let rx_thread = thread::spawn(move || {
             rx_loop(
                 rx_sock,
+                rx_ctrl_cipher,
                 rx_keys,
                 audio_prod,
                 video_prod,
@@ -294,7 +299,7 @@ impl AtomClient {
             sender_id: self.sender_id,
             seq,
             media_meta: MediaMeta::Audio(AudioMeta {
-                codec: 1, // PCM16 baseline
+                codec: 0, // Opus (RFC 6716)
                 mode,
                 vad_active: true,
                 timestamp_delta: 20,
@@ -362,6 +367,14 @@ impl AtomClient {
     pub fn poll_video_frame(&mut self) -> Option<ReceivedVideo> {
         self.rx_video_consumer.pop().ok()
     }
+
+    pub fn is_video_paused(&self) -> bool {
+        self.stats.video_paused.load(Ordering::Relaxed)
+    }
+
+    pub fn take_keyframe_request(&self) -> bool {
+        self.stats.keyframe_requested.swap(false, Ordering::Relaxed)
+    }
 }
 
 impl Drop for AtomClient {
@@ -373,8 +386,10 @@ impl Drop for AtomClient {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn rx_loop(
     sock: UdpSocket,
+    control_cipher: MediaCipher,
     peer_keys: Arc<Mutex<FxHashMap<u16, PeerCrypto>>>,
     mut audio_prod: Producer<ReceivedAudio>,
     mut video_prod: Producer<ReceivedVideo>,
@@ -383,6 +398,7 @@ fn rx_loop(
     start_instant: Instant,
 ) {
     let mut buf = [0u8; MAX_UDP_PAYLOAD + 64];
+    let mut control_replay = ReplayWindow::new();
     while running.load(Ordering::Relaxed) {
         let Ok(n) = sock.recv(&mut buf) else {
             continue;
@@ -403,7 +419,34 @@ fn rx_loop(
             }
             PacketType::Audio => try_accept_audio(datagram, &peer_keys, &mut audio_prod, &stats),
             PacketType::Video => try_accept_video(datagram, &peer_keys, &mut video_prod, &stats),
-            PacketType::KeepAlive | PacketType::StreamControl => {
+            PacketType::StreamControl => {
+                let sent_ms = stats.last_keepalive_sent_ms.load(Ordering::Relaxed);
+                if sent_ms > 0 {
+                    let now_ms = start_instant.elapsed().as_millis() as u64;
+                    let rtt = now_ms.saturating_sub(sent_ms).min(9999) as u32;
+                    stats.ping_ms.store(rtt, Ordering::Relaxed);
+                }
+                if let Ok((hdr, _, payload)) =
+                    PacketEnvelope::open(&control_cipher, Direction::ServerToClient, datagram)
+                    && control_replay.check_and_update(hdr.seq).is_ok()
+                    && let Ok(ctrl) = StreamControl::decode(&payload)
+                {
+                    match ctrl.opcode {
+                        StreamControlOpcode::PauseVideo => {
+                            stats.video_paused.store(true, Ordering::Relaxed);
+                        }
+                        StreamControlOpcode::ResumeVideo => {
+                            stats.video_paused.store(false, Ordering::Relaxed);
+                            stats.keyframe_requested.store(true, Ordering::Relaxed);
+                        }
+                        StreamControlOpcode::RequestKeyframe => {
+                            stats.keyframe_requested.store(true, Ordering::Relaxed);
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            PacketType::KeepAlive => {
                 let sent_ms = stats.last_keepalive_sent_ms.load(Ordering::Relaxed);
                 if sent_ms > 0 {
                     let now_ms = start_instant.elapsed().as_millis() as u64;
@@ -487,5 +530,86 @@ fn try_accept_video(
             timestamp_us: frame.timestamp_us,
             payload: frame.data,
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stream_control_pause_and_resume_video() {
+        let server_sock = UdpSocket::bind("127.0.0.1:0").unwrap();
+        server_sock
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        let server_addr = server_sock.local_addr().unwrap();
+
+        let control_key = [0x42u8; 32];
+        let media_key = [0x24u8; 32];
+        let mut client = AtomClient::connect(ClientConfig {
+            server_addr,
+            sender_id: 7,
+            media_key,
+            control_key,
+            key_epoch: 0,
+            audio_ring_capacity: 16,
+            video_ring_capacity: 8,
+        })
+        .unwrap();
+
+        client.send_keepalive().unwrap();
+        let mut buf = [0u8; 256];
+        let (_, client_addr) = server_sock.recv_from(&mut buf).unwrap();
+
+        let cipher = MediaCipher::new(&control_key, 0);
+        let send_ctrl = |seq: u32, opcode: StreamControlOpcode| {
+            let hdr = PacketHeader {
+                version: PROTOCOL_VERSION,
+                packet_type: PacketType::StreamControl,
+                flags: 0,
+                sender_id: 7,
+                seq,
+                media_meta: MediaMeta::Raw(0),
+            };
+            let payload = StreamControl {
+                opcode,
+                target_player_id: 7,
+                param: 0,
+            }
+            .encode();
+            let pkt = PacketEnvelope::seal(
+                &cipher,
+                Direction::ServerToClient,
+                &hdr,
+                seq as u64,
+                &payload,
+            )
+            .unwrap();
+            server_sock.send_to(&pkt, client_addr).unwrap();
+        };
+
+        assert!(!client.is_video_paused());
+        assert!(!client.take_keyframe_request());
+
+        send_ctrl(1, StreamControlOpcode::PauseVideo);
+        for _ in 0..40 {
+            if client.is_video_paused() {
+                break;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert!(client.is_video_paused());
+
+        send_ctrl(2, StreamControlOpcode::ResumeVideo);
+        for _ in 0..40 {
+            if !client.is_video_paused() {
+                break;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert!(!client.is_video_paused());
+        assert!(client.take_keyframe_request());
+        assert!(!client.take_keyframe_request());
     }
 }

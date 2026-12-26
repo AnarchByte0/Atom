@@ -73,7 +73,7 @@ impl SharedParams {
             mic_gain_bits: AtomicU32::new(1.0f32.to_bits()),
             master_vol_bits: AtomicU32::new(1.0f32.to_bits()),
             rnnoise_enabled: AtomicBool::new(true),
-            opus_mode: AtomicBool::new(false),
+            opus_mode: AtomicBool::new(true),
             muted: AtomicBool::new(false),
             monitor_enabled: AtomicBool::new(false),
             vu_level_bits: AtomicU32::new(0.0f32.to_bits()),
@@ -235,7 +235,10 @@ impl AudioLoopback {
         let mut pcm_i16 = Vec::with_capacity(960);
         if use_opus {
             if entry.opus_codec.decode(encoded, &mut pcm_i16).is_err() {
-                return;
+                pcm_i16.clear();
+                if entry.codec.decode(encoded, &mut pcm_i16).is_err() {
+                    return;
+                }
             }
         } else if entry.codec.decode(encoded, &mut pcm_i16).is_err() {
             // Fallback: try raw PCM16 if peer sent legacy frame
@@ -328,6 +331,7 @@ fn run_loopback_thread(
     let mut tx_acc: Vec<i16> = Vec::with_capacity(960);
     let mut tx_codec = ImaAdpcmVoiceCodec::new();
     let mut tx_opus = OpusVoiceCodec::new();
+    let mut silent_frames: u32 = 0;
     let p_in = params.clone();
 
     let mut push_mono = move |sample: f32| {
@@ -339,6 +343,7 @@ fn run_loopback_thread(
             hp_meter.reset();
             frame_acc.clear();
             tx_acc.clear();
+            silent_frames = 0;
             return;
         }
         let gain = f32::from_bits(p_in.mic_gain_bits.load(Ordering::Relaxed));
@@ -388,7 +393,20 @@ fn run_loopback_thread(
         if tx_acc.len() >= 960 {
             let mut enc = Vec::with_capacity(512);
             if p_in.opus_mode.load(Ordering::Relaxed) {
-                if tx_opus.encode(&tx_acc[..960], &mut enc).is_ok() && !enc.is_empty() {
+                let peak = tx_acc[..960]
+                    .iter()
+                    .map(|&s| s.saturating_abs())
+                    .max()
+                    .unwrap_or(0);
+                if peak < 12 {
+                    silent_frames = silent_frames.saturating_add(1);
+                } else {
+                    silent_frames = 0;
+                }
+                if silent_frames <= 5
+                    && tx_opus.encode(&tx_acc[..960], &mut enc).is_ok()
+                    && !enc.is_empty()
+                {
                     let _ = tx_producer.push(enc);
                 }
             } else if tx_codec.encode(&tx_acc[..960], &mut enc).is_ok()

@@ -19,31 +19,36 @@ jobs:
         include:
           - platform: windows-x86_64
             os: windows-latest
-            target: x86_64-pc-windows-msvc
+            rust_target: x86_64-pc-windows-msvc
+            build_target: x86_64-pc-windows-msvc
             artifact: atom_ffi.dll
             out_name: atom_core.dll
             use_zig: false
           - platform: linux-x86_64
-            os: ubuntu-latest
-            target: x86_64-unknown-linux-gnu.2.28
+            os: ubuntu-24.04
+            rust_target: x86_64-unknown-linux-gnu
+            build_target: x86_64-unknown-linux-gnu.2.28
             artifact: libatom_ffi.so
             out_name: libatom_core.so
             use_zig: true
           - platform: linux-aarch64
-            os: ubuntu-latest
-            target: aarch64-unknown-linux-gnu.2.28
+            os: ubuntu-24.04-arm
+            rust_target: aarch64-unknown-linux-gnu
+            build_target: aarch64-unknown-linux-gnu.2.28
             artifact: libatom_ffi.so
             out_name: libatom_core.so
             use_zig: true
           - platform: macos-aarch64
             os: macos-latest
-            target: aarch64-apple-darwin
+            rust_target: aarch64-apple-darwin
+            build_target: aarch64-apple-darwin
             artifact: libatom_ffi.dylib
             out_name: libatom_core.dylib
             use_zig: false
           - platform: macos-x86_64
             os: macos-latest
-            target: x86_64-apple-darwin
+            rust_target: x86_64-apple-darwin
+            build_target: x86_64-apple-darwin
             artifact: libatom_ffi.dylib
             out_name: libatom_core.dylib
             use_zig: false
@@ -51,29 +56,34 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Install Linux audio dependencies
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev pkg-config
+
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
-          targets: ${{ matrix.use_zig && '' || matrix.target }}
+          targets: ${{ matrix.rust_target }}
 
-      - name: Install cargo-zigbuild (Linux glibc 2.28)
+      - name: Install Zig
         if: matrix.use_zig
-        run: |
-          pip install ziglang
-          cargo install cargo-zigbuild
+        uses: goto-bus-stop/setup-zig@v2
+        with:
+          version: 0.14.0
+
+      - name: Install cargo-zigbuild
+        if: matrix.use_zig
+        uses: taiki-e/install-action@cargo-zigbuild
 
       - name: Build atom-core cdylib
         shell: bash
         run: |
           if [ "${{ matrix.use_zig }}" = "true" ]; then
-            TARGET_BASE="${{ matrix.target }}"
-            TARGET_DIR="${TARGET_BASE%.*}"
-            cargo zigbuild --release -p atom-ffi --target "${{ matrix.target }}"
-            cp "target/${TARGET_DIR}/release/${{ matrix.artifact }}" "${{ matrix.platform }}-${{ matrix.out_name }}"
+            cargo zigbuild --release -p atom-ffi --target "${{ matrix.build_target }}"
           else
-            cargo build --release -p atom-ffi --target "${{ matrix.target }}"
-            cp "target/${{ matrix.target }}/release/${{ matrix.artifact }}" "${{ matrix.platform }}-${{ matrix.out_name }}"
+            cargo build --release -p atom-ffi --target "${{ matrix.build_target }}"
           fi
+          cp "target/${{ matrix.rust_target }}/release/${{ matrix.artifact }}" "${{ matrix.platform }}-${{ matrix.out_name }}"
 
       - name: Generate SHA-256
         shell: bash
