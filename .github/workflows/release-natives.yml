@@ -65,6 +65,22 @@ jobs:
             out_name: libatom_core.so
             use_zig: true
             rustflags: "-C target-feature=-crt-static"
+          - platform: linux-riscv64
+            os: ubuntu-24.04
+            rust_target: riscv64gc-unknown-linux-gnu
+            build_target: riscv64gc-unknown-linux-gnu
+            artifact: libatom_ffi.so
+            out_name: libatom_core.so
+            use_zig: true
+            rustflags: ""
+          - platform: freebsd-x86_64
+            os: ubuntu-24.04
+            rust_target: x86_64-unknown-freebsd
+            build_target: x86_64-unknown-freebsd
+            artifact: libatom_ffi.so
+            out_name: libatom_core.so
+            use_zig: true
+            rustflags: ""
           - platform: macos-aarch64
             os: macos-latest
             rust_target: aarch64-apple-darwin

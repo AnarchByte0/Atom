@@ -14,6 +14,8 @@ public enum Platform {
     LINUX_AARCH64("linux-aarch64", "so", "lib"),
     LINUX_X86_64_MUSL("linux-x86_64-musl", "so", "lib"),
     LINUX_AARCH64_MUSL("linux-aarch64-musl", "so", "lib"),
+    LINUX_RISCV64("linux-riscv64", "so", "lib"),
+    FREEBSD_X86_64("freebsd-x86_64", "so", "lib"),
     MACOS_AARCH64("macos-aarch64", "dylib", "lib"),
     MACOS_X86_64("macos-x86_64", "dylib", "lib");
 
@@ -45,6 +47,12 @@ public enum Platform {
         }
         if (os.contains("mac") || os.contains("darwin")) {
             return isArm64 ? MACOS_AARCH64 : MACOS_X86_64;
+        }
+        if (os.contains("freebsd")) {
+            return FREEBSD_X86_64;
+        }
+        if (arch.contains("riscv64")) {
+            return LINUX_RISCV64;
         }
         if (isMuslLinux()) {
             return isArm64 ? LINUX_AARCH64_MUSL : LINUX_X86_64_MUSL;
