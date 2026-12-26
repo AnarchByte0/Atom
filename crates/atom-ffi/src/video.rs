@@ -201,6 +201,59 @@ pub unsafe extern "C" fn atom_video_encode_rgba(
     })
 }
 
+/// Encodes an RGBA8888 frame resized to `(dst_w, dst_h)` using `OpenH264Codec` (or `CompactYuvCodec` fallback),
+/// gated by `DynamicFpsController`. Used for demand-driven `LOW` (128x96) / `MID` (192x144) scaling.
+///
+/// # Safety
+/// All pointers must be valid.
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn atom_video_encode_scaled_rgba(
+    handle: *mut CameraHandle,
+    src_w: u32,
+    src_h: u32,
+    rgba_ptr: *const u8,
+    rgba_len: usize,
+    dst_w: u32,
+    dst_h: u32,
+    now_ms: u64,
+    vad_active: u8,
+    out_buf: *mut u8,
+    out_cap: usize,
+) -> i32 {
+    ffi_guard(|| {
+        if handle.is_null() || rgba_ptr.is_null() || out_buf.is_null() {
+            return AtomStatus::NullPtr as i32;
+        }
+        if dst_w == 0 || dst_h == 0 || dst_w == src_w && dst_h == src_h {
+            return unsafe {
+                atom_video_encode_rgba(
+                    handle, src_w, src_h, rgba_ptr, rgba_len, now_ms, vad_active, out_buf, out_cap,
+                )
+            };
+        }
+        let rgba = unsafe { std::slice::from_raw_parts(rgba_ptr, rgba_len) };
+        if rgba.len() < (src_w as usize) * (src_h as usize) * 4 {
+            return AtomStatus::InvalidArg as i32;
+        }
+        let mut scaled = vec![0u8; (dst_w as usize) * (dst_h as usize) * 4];
+        atom_video::resize_rgba_cover(rgba, src_w, src_h, dst_w, dst_h, &mut scaled);
+        unsafe {
+            atom_video_encode_rgba(
+                handle,
+                dst_w,
+                dst_h,
+                scaled.as_ptr(),
+                scaled.len(),
+                now_ms,
+                vad_active,
+                out_buf,
+                out_cap,
+            )
+        }
+    })
+}
+
 /// Decodes a `CompactYuvCodec` or H.264 packet back into RGBA8888 pixels for a specific sender.
 /// Returns bytes written `>0` or `<0` on error.
 ///

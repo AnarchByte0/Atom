@@ -1112,35 +1112,55 @@ public final class AtomFabricMod implements ClientModInitializer {
             } catch (Throwable ignored) {}
         }
 
-        // 2) Send compressed webcam frame (gated by DynamicFpsController + SFU PAUSE_VIDEO zero-upload)
+        // 2) Send demand-driven compressed webcam frame(s):
+        //    mode 1 = single LOW (128x96) when all viewers are far
+        //    mode 2 = single MID (192x144) when near viewers + <3 far viewers (no wasted 2nd stream!)
+        //    mode 3 = dual LOW+MID simulcast only when near viewers + >=3 far viewers exist
         if (newCamFrame && isCameraEnabled() && webcam.isLive() && !webcam.cameraHandle().equals(MemorySegment.NULL)) {
             try {
                 if (!api.clientIsVideoPaused(udpClientHandle)) {
                     if (api.clientTakeKeyframeRequest(udpClientHandle)) {
                         api.cameraRequestKeyframe(webcam.cameraHandle());
                     }
-                    int encLen = api.videoEncodeRgba(
-                            webcam.cameraHandle(),
-                            webcam.lastFrameW(),
-                            webcam.lastFrameH(),
-                            webcam.rgbaBuffer(),
-                            webcam.lastFrameBytes(),
-                            System.currentTimeMillis(),
-                            isSpeaking(),
-                            txVideoScratch,
-                            65536
-                    );
-                    if (encLen > 0) {
-                        byte[] payload = txVideoScratch.asSlice(0, encLen).toArray(ValueLayout.JAVA_BYTE);
-                        api.clientSendVideoFrame(
-                                udpClientHandle,
-                                AtomHandshake.VIDEO_CODEC_H264,
-                                AtomHandshake.SPATIAL_MID,
-                                AtomHandshake.TEMPORAL_15_FPS,
-                                true,
-                                (int) (System.nanoTime() / 1000L),
-                                payload
+                    int mode = api.clientTargetVideoMode(udpClientHandle);
+                    long nowMs = System.currentTimeMillis();
+                    boolean speaking = isSpeaking();
+                    int tsUs = (int) (System.nanoTime() / 1000L);
+                    if (mode == 1 || mode == 3) {
+                        int lowLen = api.videoEncodeScaledRgba(
+                                webcam.cameraHandle(),
+                                webcam.lastFrameW(), webcam.lastFrameH(),
+                                webcam.rgbaBuffer(), webcam.lastFrameBytes(),
+                                128, 96, nowMs, speaking, txVideoScratch, 65536
                         );
+                        if (lowLen > 0) {
+                            byte[] lowPayload = txVideoScratch.asSlice(0, lowLen).toArray(ValueLayout.JAVA_BYTE);
+                            api.clientSendVideoFrame(
+                                    udpClientHandle,
+                                    AtomHandshake.VIDEO_CODEC_H264,
+                                    AtomHandshake.SPATIAL_LOW,
+                                    AtomHandshake.TEMPORAL_15_FPS,
+                                    true, tsUs, lowPayload
+                            );
+                        }
+                    }
+                    if (mode == 2 || mode == 3) {
+                        int midLen = api.videoEncodeRgba(
+                                webcam.cameraHandle(),
+                                webcam.lastFrameW(), webcam.lastFrameH(),
+                                webcam.rgbaBuffer(), webcam.lastFrameBytes(),
+                                nowMs, speaking, txVideoScratch, 65536
+                        );
+                        if (midLen > 0) {
+                            byte[] midPayload = txVideoScratch.asSlice(0, midLen).toArray(ValueLayout.JAVA_BYTE);
+                            api.clientSendVideoFrame(
+                                    udpClientHandle,
+                                    AtomHandshake.VIDEO_CODEC_H264,
+                                    AtomHandshake.SPATIAL_MID,
+                                    AtomHandshake.TEMPORAL_15_FPS,
+                                    true, tsUs, midPayload
+                            );
+                        }
                     }
                 }
             } catch (Throwable ignored) {}

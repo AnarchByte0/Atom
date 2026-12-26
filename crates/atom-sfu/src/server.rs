@@ -52,6 +52,9 @@ struct PeerState {
     video_paused: bool,
     /// Active video codec last commanded to this sender via `SET_CODEC`.
     active_video_codec: VideoCodecId,
+    /// Demand-driven video stream mode:
+    /// 1 = single LOW (128x96), 2 = single MID (192x144), 3 = dual LOW+MID simulcast.
+    target_video_mode: u8,
     /// Pending sealed audio packets to coalesce and flush to this viewer.
     pending_audio: Vec<Vec<u8>>,
 }
@@ -187,6 +190,7 @@ impl SfuServer {
                 congestion_level: 0,
                 video_paused: true,
                 active_video_codec: VideoCodecId::H264,
+                target_video_mode: 2,
                 pending_audio: Vec::new(),
             },
         );
@@ -341,6 +345,7 @@ impl SfuServer {
                 return;
             }
             sender.addr = Some(src);
+            let sender_mode = sender.target_video_mode;
 
             let mut out = Vec::new();
             for (vid, viewer) in peers.iter() {
@@ -360,8 +365,10 @@ impl SfuServer {
                     continue;
                 }
                 let desired_sl = viewer.target_spatial_layer(vis.screen_px, &self.inner.config);
-                // If sender sends multiple simulcast layers, forward only the one matching viewer's screen_px
-                if vmeta.spatial_layer > desired_sl {
+                // When sender runs single-stream MID (mode 2, <3 far viewers), let far viewers receive it
+                // instead of wasting upload bandwidth on a second stream.
+                let allow_mid_fallback = sender_mode == 2 && vmeta.spatial_layer == SpatialLayer::Mid;
+                if vmeta.spatial_layer > desired_sl && !allow_mid_fallback {
                     continue;
                 }
                 out.push(addr);
@@ -430,7 +437,9 @@ impl SfuServer {
             let mut out = Vec::new();
             for sid in sender_ids {
                 let mut viewer_caps = Vec::new();
-                let mut has_visible_viewer = false;
+                let mut near_viewers = 0usize;
+                let mut far_viewers = 0usize;
+                let mid_px = self.inner.config.mid_px_threshold;
                 for (vid, v) in peers.iter() {
                     if *vid == sid {
                         continue;
@@ -439,13 +448,35 @@ impl SfuServer {
                         && vis.screen_px > 0
                         && (vis.flags & VisibilityEntry::FLAG_HIDDEN_BY_USER) == 0
                     {
-                        has_visible_viewer = true;
+                        if vis.screen_px >= mid_px {
+                            near_viewers += 1;
+                        } else {
+                            far_viewers += 1;
+                        }
                         viewer_caps.push(v.codec_caps);
                     }
                 }
+                let has_visible_viewer = near_viewers > 0 || far_viewers > 0;
+                // Demand-driven resolution:
+                // - Only far viewers -> single LOW (128x96)
+                // - Near viewers + <3 far viewers -> single MID (192x144) (no duplicate stream!)
+                // - Near viewers + >=3 far viewers -> dual LOW+MID simulcast
+                let desired_mode: u8 = if near_viewers == 0 && far_viewers > 0 {
+                    1
+                } else if near_viewers > 0 && far_viewers >= 3 {
+                    3
+                } else {
+                    2
+                };
 
                 let sender = peers.get_mut(&sid).unwrap();
                 if has_visible_viewer {
+                    if desired_mode != sender.target_video_mode {
+                        sender.target_video_mode = desired_mode;
+                        if let Some(pkt) = sender.build_control(StreamControlOpcode::SetTargetBitrate, sid, desired_mode as u32) {
+                            out.push(pkt);
+                        }
+                    }
                     let best_codec = select_best_codec(sender.codec_caps, viewer_caps);
                     if best_codec != sender.active_video_codec {
                         sender.active_video_codec = best_codec;

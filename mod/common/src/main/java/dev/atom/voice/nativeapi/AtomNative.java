@@ -34,6 +34,7 @@ public final class AtomNative {
     private final MethodHandle cameraSetFaceMask;
     private final MethodHandle cameraPollFrame;
     private final MethodHandle videoEncodeRgba;
+    private final MethodHandle videoEncodeScaledRgba;
     private final MethodHandle videoDecodeRgba;
     private final MethodHandle videoDecodeRgbaForPeer;
     private final MethodHandle videoDecodeYuv420ForPeer;
@@ -60,6 +61,7 @@ public final class AtomNative {
     private final MethodHandle clientPollVideoFrame;
     private final MethodHandle clientIsVideoPaused;
     private final MethodHandle clientTakeKeyframeRequest;
+    private final MethodHandle clientTargetVideoMode;
     private final MethodHandle clientDestroy;
 
     private final MethodHandle compatCreate;
@@ -130,6 +132,10 @@ public final class AtomNative {
                 FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT,
                         ValueLayout.ADDRESS, ValueLayout.JAVA_LONG, ValueLayout.JAVA_LONG, ValueLayout.JAVA_BYTE,
                         ValueLayout.ADDRESS, ValueLayout.JAVA_LONG));
+        this.videoEncodeScaledRgba = downcall("atom_video_encode_scaled_rgba",
+                FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT,
+                        ValueLayout.ADDRESS, ValueLayout.JAVA_LONG, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT,
+                        ValueLayout.JAVA_LONG, ValueLayout.JAVA_BYTE, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG));
         this.videoDecodeRgba = downcall("atom_video_decode_rgba",
                 FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG,
                         ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG));
@@ -182,6 +188,8 @@ public final class AtomNative {
         this.clientIsVideoPaused = downcall("atom_client_is_video_paused",
                 FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS));
         this.clientTakeKeyframeRequest = downcall("atom_client_take_keyframe_request",
+                FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS));
+        this.clientTargetVideoMode = downcall("atom_client_target_video_mode",
                 FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS));
         this.clientDestroy = downcall("atom_client_destroy",
                 FunctionDescriptor.ofVoid(ValueLayout.ADDRESS));
@@ -461,6 +469,24 @@ public final class AtomNative {
                 (byte) (vadActive ? 1 : 0), outBuf, outCap);
     }
 
+    public int videoEncodeScaledRgba(
+            MemorySegment camHandle,
+            int srcW,
+            int srcH,
+            MemorySegment rgbaBuf,
+            long rgbaLen,
+            int dstW,
+            int dstH,
+            long nowMs,
+            boolean vadActive,
+            MemorySegment outBuf,
+            long outCap
+    ) throws Throwable {
+        return (int) videoEncodeScaledRgba.invokeExact(
+                camHandle, srcW, srcH, rgbaBuf, rgbaLen, dstW, dstH, nowMs,
+                (byte) (vadActive ? 1 : 0), outBuf, outCap);
+    }
+
     public int videoDecodeRgba(
             byte[] encoded,
             MemorySegment outW,
@@ -516,6 +542,11 @@ public final class AtomNative {
 
     public boolean clientTakeKeyframeRequest(MemorySegment client) throws Throwable {
         return (int) clientTakeKeyframeRequest.invokeExact(client) == 1;
+    }
+
+    public int clientTargetVideoMode(MemorySegment client) throws Throwable {
+        int m = (int) clientTargetVideoMode.invokeExact(client);
+        return (m == 1 || m == 3) ? m : 2;
     }
 
     public int sfuRemovePeer(MemorySegment sfu, int senderId) throws Throwable {

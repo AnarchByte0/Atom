@@ -361,6 +361,21 @@ pub unsafe extern "C" fn atom_client_take_keyframe_request(handle: *mut ClientHa
     })
 }
 
+/// Returns SFU-selected video mode: `1` = single LOW (128x96), `2` = single MID (192x144),
+/// `3` = dual LOW+MID simulcast.
+///
+/// # Safety
+/// `handle` must be a valid pointer returned by `atom_client_create` or `atom_client_create_addr`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn atom_client_target_video_mode(handle: *const ClientHandle) -> i32 {
+    ffi_guard(|| {
+        if handle.is_null() {
+            return AtomStatus::NullPtr as i32;
+        }
+        unsafe { (*handle).0.target_video_mode() as i32 }
+    })
+}
+
 /// # Safety
 /// `handle` must be null or a valid pointer returned by `atom_client_create` (called at most once).
 #[unsafe(no_mangle)]

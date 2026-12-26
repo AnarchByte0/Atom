@@ -75,6 +75,7 @@ struct TelemetryCounters {
     last_keepalive_sent_ms: AtomicU64,
     video_paused: AtomicBool,
     keyframe_requested: AtomicBool,
+    target_video_mode: AtomicU8,
 }
 
 struct PeerCrypto {
@@ -375,6 +376,16 @@ impl AtomClient {
     pub fn take_keyframe_request(&self) -> bool {
         self.stats.keyframe_requested.swap(false, Ordering::Relaxed)
     }
+
+    /// Returns SFU-selected stream mode: `1` = single LOW (128x96), `2` = single MID (192x144),
+    /// `3` = dual LOW+MID simulcast (only when >= 3 far viewers exist).
+    pub fn target_video_mode(&self) -> u8 {
+        match self.stats.target_video_mode.load(Ordering::Relaxed) {
+            1 => 1,
+            3 => 3,
+            _ => 2,
+        }
+    }
 }
 
 impl Drop for AtomClient {
@@ -447,7 +458,14 @@ fn rx_loop(
                                 .active_video_codec
                                 .store(ctrl.param as u8, Ordering::Relaxed);
                         }
-                        _ => {}
+                        StreamControlOpcode::SetTargetBitrate => {
+                            let mode = match ctrl.param {
+                                1 => 1u8,
+                                3 => 3u8,
+                                _ => 2u8,
+                            };
+                            stats.target_video_mode.store(mode, Ordering::Relaxed);
+                        }
                     }
                 }
             }
