@@ -10,6 +10,12 @@ workspace = true
 [lib]
 crate-type = ["cdylib", "rlib"]
 
+[features]
+default = ["video", "compat", "sfu"]
+video = []
+compat = []
+sfu = []
+
 [dependencies]
 atom-protocol.workspace = true
 atom-audio.workspace = true

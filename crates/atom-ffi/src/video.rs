@@ -244,6 +244,45 @@ pub unsafe extern "C" fn atom_video_decode_rgba_for_peer(
     })
 }
 
+/// Decodes an H.264 frame into raw planar I420/YUV420 bytes (1.5 B/px, for GPU shader upload).
+/// Returns bytes written `>0` or `<0` on error.
+///
+/// # Safety
+/// All pointers must be valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn atom_video_decode_yuv420_for_peer(
+    sender_id: u16,
+    data_ptr: *const u8,
+    data_len: usize,
+    out_w: *mut u32,
+    out_h: *mut u32,
+    out_yuv: *mut u8,
+    out_cap: usize,
+) -> i32 {
+    ffi_guard(|| {
+        if data_ptr.is_null() || out_w.is_null() || out_h.is_null() || out_yuv.is_null() {
+            return AtomStatus::NullPtr as i32;
+        }
+        let data = unsafe { std::slice::from_raw_parts(data_ptr, data_len) };
+        let decoded = peer_h264_decoders().lock().ok().and_then(|mut map| {
+            let dec = map.entry(sender_id).or_default();
+            atom_video::VideoCodec::decode_to_i420(dec, data)
+        });
+        let Some((w, h, yuv)) = decoded else {
+            return AtomStatus::InvalidArg as i32;
+        };
+        if yuv.len() > out_cap {
+            return AtomStatus::BufferTooSmall as i32;
+        }
+        unsafe {
+            *out_w = w;
+            *out_h = h;
+            ptr::copy_nonoverlapping(yuv.as_ptr(), out_yuv, yuv.len());
+        }
+        yuv.len() as i32
+    })
+}
+
 /// Decodes a `CompactYuvCodec` or H.264 packet back into RGBA8888 pixels (peer 0 fallback).
 /// Returns bytes written `>0` or `<0` on error.
 ///

@@ -6,10 +6,10 @@ pub mod jitter;
 pub mod loopback;
 
 pub use codec::{AudioCodec, ImaAdpcmVoiceCodec, Pcm16Codec};
-pub use denoiser::{AudioDenoiser, DenoiserMode, RNNOISE_FRAME_SIZE, RnNoiseDenoiser};
+pub use denoiser::{AudioDenoiser, DenoiserMode, ProDenoiser, RNNOISE_FRAME_SIZE, RnNoiseDenoiser};
 pub use device::AudioDeviceManager;
-pub use dsp::{CaveReverb, OcclusionLowPass, SpatialPanner, Vad};
-pub use jitter::{AdaptiveJitterBuffer, JitterPop};
+pub use dsp::{BinauralHrtf, CaveReverb, CubicResampler, OcclusionLowPass, SpatialPanner, Vad};
+pub use jitter::{AdaptiveJitterBuffer, JitterPop, wsola_time_stretch};
 pub use loopback::AudioLoopback;
 
 use thiserror::Error;

@@ -36,6 +36,7 @@ public final class AtomNative {
     private final MethodHandle videoEncodeRgba;
     private final MethodHandle videoDecodeRgba;
     private final MethodHandle videoDecodeRgbaForPeer;
+    private final MethodHandle videoDecodeYuv420ForPeer;
     private final MethodHandle videoRemoveDecoder;
     private final MethodHandle cameraRequestKeyframe;
     private final MethodHandle cameraStop;
@@ -132,6 +133,9 @@ public final class AtomNative {
                 FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG,
                         ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG));
         this.videoDecodeRgbaForPeer = downcall("atom_video_decode_rgba_for_peer",
+                FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.JAVA_SHORT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG,
+                        ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG));
+        this.videoDecodeYuv420ForPeer = downcall("atom_video_decode_yuv420_for_peer",
                 FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.JAVA_SHORT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG,
                         ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG));
         this.videoRemoveDecoder = downcall("atom_video_remove_decoder",
@@ -478,6 +482,20 @@ public final class AtomNative {
         try (Arena arena = Arena.ofConfined()) {
             MemorySegment in = arena.allocateFrom(ValueLayout.JAVA_BYTE, encoded);
             return (int) videoDecodeRgbaForPeer.invokeExact((short) senderId, in, (long) encoded.length, outW, outH, outRgba, outCap);
+        }
+    }
+
+    public int videoDecodeYuv420ForPeer(
+            int senderId,
+            byte[] encoded,
+            MemorySegment outW,
+            MemorySegment outH,
+            MemorySegment outYuv,
+            long outCap
+    ) throws Throwable {
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment in = arena.allocateFrom(ValueLayout.JAVA_BYTE, encoded);
+            return (int) videoDecodeYuv420ForPeer.invokeExact((short) senderId, in, (long) encoded.length, outW, outH, outYuv, outCap);
         }
     }
 

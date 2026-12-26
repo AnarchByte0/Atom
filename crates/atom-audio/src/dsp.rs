@@ -148,3 +148,109 @@ impl Vad {
         }
     }
 }
+
+/// Lightweight binaural 3D HRTF processor (ITD delay line ±0.65 ms + ILD + rear/elevation shelf).
+#[derive(Debug, Clone)]
+pub struct BinauralHrtf {
+    delay_l: Vec<f32>,
+    delay_r: Vec<f32>,
+    idx_l: usize,
+    idx_r: usize,
+    rear_lp: f32,
+}
+
+impl BinauralHrtf {
+    pub fn new(sample_rate: u32) -> Self {
+        let max_itd = ((sample_rate as f32) * 0.0007).ceil() as usize + 2;
+        Self {
+            delay_l: vec![0.0; max_itd],
+            delay_r: vec![0.0; max_itd],
+            idx_l: 0,
+            idx_r: 0,
+            rear_lp: 0.0,
+        }
+    }
+
+    /// Processes a mono sample into stereo `(left, right)`.
+    /// `azimuth`: `-1.0` (left) .. `0.0` (center) .. `+1.0` (right).
+    /// `front_dot`: `+1.0` (in front) .. `-1.0` (behind listener).
+    pub fn process_sample(&mut self, sample: f32, azimuth: f32, front_dot: f32) -> (f32, f32) {
+        let az = azimuth.clamp(-1.0, 1.0);
+        // Subtle head-shadow low-pass when speaker is behind the listener
+        let rear_amt = ((1.0 - front_dot.clamp(-1.0, 1.0)) * 0.5) * 0.55;
+        let alpha = 1.0 - rear_amt;
+        self.rear_lp += alpha * (sample - self.rear_lp);
+        let filtered = self.rear_lp;
+
+        let max_d = (self.delay_l.len().saturating_sub(2)) as f32;
+        let dl = ((-az).max(0.0) * max_d).round() as usize;
+        let dr = (az.max(0.0) * max_d).round() as usize;
+
+        self.delay_l[self.idx_l] = filtered;
+        self.delay_r[self.idx_r] = filtered;
+
+        let read_l = (self.idx_l + self.delay_l.len() - dl) % self.delay_l.len();
+        let read_r = (self.idx_r + self.delay_r.len() - dr) % self.delay_r.len();
+        self.idx_l = (self.idx_l + 1) % self.delay_l.len();
+        self.idx_r = (self.idx_r + 1) % self.delay_r.len();
+
+        let ild_l = ((1.0 - az) * 0.5).sqrt();
+        let ild_r = ((1.0 + az) * 0.5).sqrt();
+        (self.delay_l[read_l] * ild_l, self.delay_r[read_r] * ild_r)
+    }
+}
+
+/// 4-tap Catmull-Rom cubic resampler for artifact-free 44.1 kHz ↔ 48 kHz conversion.
+#[derive(Debug, Clone, Default)]
+pub struct CubicResampler;
+
+impl CubicResampler {
+    pub fn resample_mono(input: &[f32], src_rate: u32, dst_rate: u32) -> Vec<f32> {
+        if input.is_empty() || src_rate == 0 || dst_rate == 0 {
+            return Vec::new();
+        }
+        if src_rate == dst_rate {
+            return input.to_vec();
+        }
+        let ratio = src_rate as f64 / dst_rate as f64;
+        let out_len = ((input.len() as f64) / ratio).round().max(1.0) as usize;
+        let mut out = Vec::with_capacity(out_len);
+        let max_i = input.len() as isize - 1;
+
+        for i in 0..out_len {
+            let pos = i as f64 * ratio;
+            let idx = pos.floor() as isize;
+            let t = (pos - idx as f64) as f32;
+
+            let p0 = input[(idx - 1).clamp(0, max_i) as usize];
+            let p1 = input[idx.clamp(0, max_i) as usize];
+            let p2 = input[(idx + 1).clamp(0, max_i) as usize];
+            let p3 = input[(idx + 2).clamp(0, max_i) as usize];
+
+            let a0 = -0.5 * p0 + 1.5 * p1 - 1.5 * p2 + 0.5 * p3;
+            let a1 = p0 - 2.5 * p1 + 2.0 * p2 - 0.5 * p3;
+            let a2 = -0.5 * p0 + 0.5 * p2;
+            let a3 = p1;
+            out.push(((a0 * t + a1) * t + a2) * t + a3);
+        }
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{BinauralHrtf, CubicResampler};
+
+    #[test]
+    fn hrtf_and_cubic_resampler_produce_expected_output() {
+        let mut hrtf = BinauralHrtf::new(48_000);
+        let (l, r) = hrtf.process_sample(1.0, 1.0, 1.0);
+        assert!(r >= l, "right azimuth favors right ear");
+
+        let src: Vec<f32> = (0..441)
+            .map(|i| (i as f32 * 0.05).sin())
+            .collect();
+        let dst = CubicResampler::resample_mono(&src, 44_100, 48_000);
+        assert_eq!(dst.len(), 480);
+    }
+}

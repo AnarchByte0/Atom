@@ -52,6 +52,20 @@ public final class GitHubModuleManager {
         return new GitHubModuleManager(uri, cacheRoot, Platform.detect());
     }
 
+    /** Verifies a detached Ed25519 signature over raw `manifest.json` bytes using JDK 25 built-in crypto. */
+    public static boolean verifyManifestSignature(byte[] manifestBytes, byte[] signatureBytes, byte[] x509PublicKeyDer) {
+        try {
+            var kf = java.security.KeyFactory.getInstance("Ed25519");
+            var pubKey = kf.generatePublic(new java.security.spec.X509EncodedKeySpec(x509PublicKeyDer));
+            var sig = java.security.Signature.getInstance("Ed25519");
+            sig.initVerify(pubKey);
+            sig.update(manifestBytes);
+            return sig.verify(signatureBytes);
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
     public ModuleManifest fetchManifest() throws IOException, InterruptedException {
         HttpRequest req = HttpRequest.newBuilder(manifestUri)
                 .timeout(Duration.ofSeconds(15))

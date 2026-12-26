@@ -89,3 +89,74 @@ impl AdaptiveJitterBuffer {
         }
     }
 }
+
+/// Lightweight WSOLA (Waveform Similarity Overlap-Add) time-stretching for NetEQ-lite.
+/// When `expand` is `true`, lengthens the signal by ~25% to conceal packet loss smoothly.
+/// When `expand` is `false`, shortens by ~25% to drain excess jitter buffer latency without clicks.
+pub fn wsola_time_stretch(prev: &[i16], curr: &[i16], expand: bool) -> Vec<i16> {
+    if curr.is_empty() {
+        return Vec::new();
+    }
+    let overlap = (curr.len() / 4).clamp(1, 240);
+    if prev.len() < overlap || curr.len() <= overlap {
+        return curr.to_vec();
+    }
+    let tail = &prev[prev.len() - overlap..];
+
+    // Cross-correlation search within first half of `curr` for best phase match
+    let search_limit = (curr.len() / 2).saturating_sub(overlap);
+    let mut best_off = 0usize;
+    let mut best_score = i64::MIN;
+    for off in (0..=search_limit).step_by(4) {
+        let mut score = 0i64;
+        for i in (0..overlap).step_by(2) {
+            score += (tail[i] as i64) * (curr[off + i] as i64);
+        }
+        if score > best_score {
+            best_score = score;
+            best_off = off;
+        }
+    }
+
+    let extra = if expand { overlap } else { 0 };
+    let out_len = if expand {
+        curr.len() + extra
+    } else {
+        curr.len().saturating_sub(overlap)
+    };
+    let mut out = Vec::with_capacity(out_len);
+
+    // Linear cross-fade overlap region
+    for i in 0..overlap {
+        let a = i as f32 / overlap as f32;
+        let s = tail[i] as f32 * (1.0 - a) + curr[best_off + i] as f32 * a;
+        out.push(s.round().clamp(i16::MIN as f32, i16::MAX as f32) as i16);
+    }
+
+    if expand {
+        out.extend_from_slice(curr);
+    } else if overlap * 2 < curr.len() {
+        out.extend_from_slice(&curr[overlap * 2..]);
+    }
+    out
+}
+
+#[cfg(test)]
+mod wsola_tests {
+    use super::wsola_time_stretch;
+
+    #[test]
+    fn wsola_expands_and_compresses_smoothly() {
+        let prev: Vec<i16> = (0..480)
+            .map(|i| ((i as f32 * 0.1).sin() * 8000.0) as i16)
+            .collect();
+        let curr: Vec<i16> = (480..960)
+            .map(|i| ((i as f32 * 0.1).sin() * 8000.0) as i16)
+            .collect();
+
+        let expanded = wsola_time_stretch(&prev, &curr, true);
+        let compressed = wsola_time_stretch(&prev, &curr, false);
+        assert!(expanded.len() > curr.len());
+        assert!(compressed.len() < curr.len());
+    }
+}

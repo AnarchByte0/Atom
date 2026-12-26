@@ -138,3 +138,67 @@ impl ReplayWindow {
         }
     }
 }
+
+/// Dual-epoch rotating cipher allowing seamless 15–30 min `key_epoch` rotation with zero drops.
+#[derive(Clone)]
+pub struct RotatingCipher {
+    current: MediaCipher,
+    previous: Option<MediaCipher>,
+}
+
+impl RotatingCipher {
+    pub fn new(key: &[u8; 32], key_epoch: u8) -> Self {
+        Self {
+            current: MediaCipher::new(key, key_epoch),
+            previous: None,
+        }
+    }
+
+    pub fn current(&self) -> &MediaCipher {
+        &self.current
+    }
+
+    pub fn rotate(&mut self, new_key: &[u8; 32], new_epoch: u8) {
+        let old = std::mem::replace(&mut self.current, MediaCipher::new(new_key, new_epoch));
+        self.previous = Some(old);
+    }
+
+    pub fn decrypt(
+        &self,
+        direction: Direction,
+        sender_id: u16,
+        explicit_nonce: u64,
+        aad: &[u8],
+        ciphertext_with_tag: &[u8],
+    ) -> Result<Vec<u8>, ProtocolError> {
+        if let Ok(pt) = self.current.decrypt(direction, sender_id, explicit_nonce, aad, ciphertext_with_tag) {
+            return Ok(pt);
+        }
+        if let Some(prev) = &self.previous {
+            return prev.decrypt(direction, sender_id, explicit_nonce, aad, ciphertext_with_tag);
+        }
+        Err(ProtocolError::AuthFailed)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rotating_cipher_accepts_previous_and_current_epoch() {
+        let k1 = [0x11u8; 32];
+        let k2 = [0x22u8; 32];
+        let old_sender = MediaCipher::new(&k1, 1);
+        let new_sender = MediaCipher::new(&k2, 2);
+
+        let mut rx = RotatingCipher::new(&k1, 1);
+        rx.rotate(&k2, 2);
+
+        let ct1 = old_sender.encrypt(Direction::Media, 5, 1, b"aad", b"hello1").unwrap();
+        let ct2 = new_sender.encrypt(Direction::Media, 5, 2, b"aad", b"hello2").unwrap();
+
+        assert_eq!(rx.decrypt(Direction::Media, 5, 1, b"aad", &ct1).unwrap(), b"hello1");
+        assert_eq!(rx.decrypt(Direction::Media, 5, 2, b"aad", &ct2).unwrap(), b"hello2");
+    }
+}

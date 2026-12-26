@@ -213,6 +213,17 @@ fn rle_decompress(input: &[u8], max_out: usize) -> Option<Vec<u8>> {
     }
 }
 
+/// Detects baseline platform codec capabilities (`H.264` SW always available; HW probes extensible).
+pub fn detect_platform_codec_caps() -> CodecCaps {
+    #[allow(unused_mut)]
+    let mut caps = CodecCaps(CodecCaps::H264_SW_ENC | CodecCaps::H264_SW_DEC);
+    #[cfg(target_os = "macos")]
+    {
+        caps.0 |= CodecCaps::H264_HW_DEC;
+    }
+    caps
+}
+
 /// Zero-transcode SFU codec negotiation (`AV1` + `H.264`, never `H.265/HEVC`).
 /// Selects `AV1` only when the sender has HW AV1 encode AND every active viewer can decode AV1 (HW or `dav1d`).
 pub fn select_best_codec(

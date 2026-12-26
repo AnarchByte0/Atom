@@ -2,7 +2,7 @@ pub mod crypto;
 pub mod header;
 pub mod packet;
 
-pub use crypto::{Direction, MediaCipher, ReplayWindow, generate_key};
+pub use crypto::{Direction, MediaCipher, ReplayWindow, RotatingCipher, generate_key};
 pub use header::{
     AudioMeta, AudioMode, HEADER_LEN, MAX_UDP_PAYLOAD, MediaMeta, NONCE_LEN, PacketHeader,
     PacketType, PROTOCOL_VERSION, SpatialLayer, StreamType, TAG_LEN, TemporalLayer, VideoCodecId,

@@ -110,10 +110,40 @@ impl PeerState {
     }
 }
 
+/// Reusable packet buffer slab to eliminate per-packet heap allocations on the SFU hot path.
+struct PacketPool {
+    free: Vec<Vec<u8>>,
+}
+
+impl PacketPool {
+    fn new(capacity: usize) -> Self {
+        Self {
+            free: (0..capacity).map(|_| Vec::with_capacity(MAX_UDP_PAYLOAD)).collect(),
+        }
+    }
+
+    #[inline]
+    fn acquire_copy(&mut self, src: &[u8]) -> Vec<u8> {
+        let mut buf = self.free.pop().unwrap_or_else(|| Vec::with_capacity(src.len()));
+        buf.clear();
+        buf.extend_from_slice(src);
+        buf
+    }
+
+    #[inline]
+    fn recycle(&mut self, mut buf: Vec<u8>) {
+        if self.free.len() < 1024 {
+            buf.clear();
+            self.free.push(buf);
+        }
+    }
+}
+
 struct SfuInner {
     socket: UdpSocket,
     config: SfuConfig,
     peers: RwLock<FxHashMap<u16, PeerState>>,
+    pool: parking_lot::Mutex<PacketPool>,
     shutdown: Notify,
 }
 
@@ -130,6 +160,7 @@ impl SfuServer {
                 socket,
                 config,
                 peers: RwLock::new(FxHashMap::default()),
+                pool: parking_lot::Mutex::new(PacketPool::new(128)),
                 shutdown: Notify::new(),
             }),
         })
@@ -209,6 +240,10 @@ impl SfuServer {
                     for datagram in CoalescedBatch::pack(&batch) {
                         out.push((addr, datagram));
                     }
+                    let mut pool = self.inner.pool.lock();
+                    for b in batch {
+                        pool.recycle(b);
+                    }
                 }
             }
             out
@@ -216,6 +251,7 @@ impl SfuServer {
 
         for (addr, pkt) in outgoing {
             let _ = self.inner.socket.send_to(&pkt, addr).await;
+            self.inner.pool.lock().recycle(pkt);
         }
     }
 
@@ -275,7 +311,7 @@ impl SfuServer {
         }
 
         let max_speakers = self.inner.config.max_speakers_per_viewer;
-        let owned = raw.to_vec();
+        let mut pool = self.inner.pool.lock();
         for (id, viewer) in peers.iter_mut() {
             if *id == header.sender_id || viewer.addr.is_none() {
                 continue;
@@ -283,7 +319,7 @@ impl SfuServer {
             if viewer.pending_audio.len() >= max_speakers {
                 continue;
             }
-            viewer.pending_audio.push(owned.clone());
+            viewer.pending_audio.push(pool.acquire_copy(raw));
         }
     }
 
