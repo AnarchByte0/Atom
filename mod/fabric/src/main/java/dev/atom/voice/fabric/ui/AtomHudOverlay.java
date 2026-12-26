@@ -228,27 +228,13 @@ public final class AtomHudOverlay implements HudElement {
         int vLen = Math.min(11, Math.max(7, hh / 2));
         float mult = Math.max(0.30f, Math.min(2.0f, cfg.hudIntensity));
 
-        if (deafenA > 0.02f && cfg.hudMuteTint) {
-            // Distinct dual-tone amber + crimson border for All Sound OFF (zero banding)
-            drawHorizontalGradientRect(g, hx, hy, hw, 1, 0xFFB02E, scaledAlpha(195 * deafenA, mult), 0.22f, 1.2f);
-            drawHorizontalGradientRect(g, hx, hy, hw, 1, 0xFFE299, scaledAlpha(95 * deafenA, mult), 0.0f, 2.8f);
-            drawHorizontalGradientRect(g, hx, hy + hh - 1, hw, 1, 0xE88A18, scaledAlpha(170 * deafenA, mult), 0.20f, 1.2f);
-            drawHorizontalGradientRect(g, hx, hy - 1, hw, 1, 0xFF5533, scaledAlpha(68 * deafenA, mult), 0.08f, 1.4f);
-            drawHorizontalGradientRect(g, hx, hy + hh, hw, 1, 0xCC3333, scaledAlpha(52 * deafenA, mult), 0.08f, 1.4f);
-            drawVerticalEdgeTaper(g, hx, hy + 1, hh - 2, 0xFFAA22, scaledAlpha(105 * deafenA, mult));
-            drawVerticalEdgeTaper(g, hx + hw - 1, hy + 1, hh - 2, 0xFFAA22, scaledAlpha(105 * deafenA, mult));
+        float deafS = cfg.hudMuteTint ? smoothstep(deafenA) : 0.0f;
+        float muteS = cfg.hudMuteTint ? smoothstep(muteA) * (1.0f - deafS) : 0.0f;
+        float speakS = cfg.hudSpeakGlow ? smoothstep(speakA) * (1.0f - deafS) * (1.0f - muteS) : 0.0f;
 
-            // Top-left amber L-bracket mirroring the camera's top-right red bracket
-            int coreA = scaledAlpha(235 * deafenA, mult);
-            int glowA = scaledAlpha(80 * deafenA, mult);
-            g.fill(hx - 1, hy - 1, hx + hLen, hy, (glowA << 24) | 0xFF8800);
-            g.fill(hx - 1, hy - 1, hx, hy + vLen, (glowA << 24) | 0xFF8800);
-            g.fill(hx, hy, hx + hLen, hy + 1, (coreA << 24) | 0xFFBB33);
-            g.fill(hx, hy, hx + 1, hy + vLen, (coreA << 24) | 0xFFBB33);
-            g.fill(hx, hy, hx + 2, hy + 2, (coreA << 24) | 0xFFDD77);
-        } else if (speakA > 0.02f && cfg.hudSpeakGlow) {
+        if (speakS > 0.005f) {
             float wave = 0.86f + 0.14f * (float) Math.sin(now / 180.0);
-            float strength = Math.min(1.0f, speakA * wave);
+            float strength = Math.min(1.0f, speakS * wave);
             // Smooth 64-step emerald core + soft center mint highlight + 2-layer outer bloom
             drawHorizontalGradientRect(g, hx, hy, hw, 1, 0x3BFF7A, scaledAlpha(230 * strength, mult), 0.22f, 1.15f);
             drawHorizontalGradientRect(g, hx, hy, hw, 1, 0xB8FFD4, scaledAlpha(120 * strength, mult), 0.0f, 2.8f);
@@ -258,14 +244,34 @@ public final class AtomHudOverlay implements HudElement {
             drawHorizontalGradientRect(g, hx, hy + hh, hw, 1, 0x1FDD55, scaledAlpha(85 * strength, mult), 0.10f, 1.35f);
             drawVerticalEdgeTaper(g, hx, hy + 1, hh - 2, 0x3BFF7A, scaledAlpha(120 * strength, mult));
             drawVerticalEdgeTaper(g, hx + hw - 1, hy + 1, hh - 2, 0x3BFF7A, scaledAlpha(120 * strength, mult));
-        } else if (muteA > 0.02f && cfg.hudMuteTint) {
-            drawHorizontalGradientRect(g, hx, hy, hw, 1, 0xFF5252, scaledAlpha(185 * muteA, mult), 0.04f, 1.85f);
-            drawHorizontalGradientRect(g, hx, hy, hw, 1, 0xFFAAAA, scaledAlpha(72 * muteA, mult), 0.0f, 3.0f);
-            drawHorizontalGradientRect(g, hx, hy + hh - 1, hw, 1, 0xE84040, scaledAlpha(155 * muteA, mult), 0.04f, 1.85f);
-            drawHorizontalGradientRect(g, hx, hy - 1, hw, 1, 0xFF4040, scaledAlpha(58 * muteA, mult), 0.0f, 2.0f);
-            drawHorizontalGradientRect(g, hx, hy + hh, hw, 1, 0xDD3333, scaledAlpha(44 * muteA, mult), 0.0f, 2.0f);
-            drawVerticalEdgeTaper(g, hx, hy + 1, hh - 2, 0xFF5252, scaledAlpha(85 * muteA, mult));
-            drawVerticalEdgeTaper(g, hx + hw - 1, hy + 1, hh - 2, 0xFF5252, scaledAlpha(85 * muteA, mult));
+        }
+        if (muteS > 0.005f) {
+            drawHorizontalGradientRect(g, hx, hy, hw, 1, 0xFF5252, scaledAlpha(185 * muteS, mult), 0.04f, 1.85f);
+            drawHorizontalGradientRect(g, hx, hy, hw, 1, 0xFFAAAA, scaledAlpha(72 * muteS, mult), 0.0f, 3.0f);
+            drawHorizontalGradientRect(g, hx, hy + hh - 1, hw, 1, 0xE84040, scaledAlpha(155 * muteS, mult), 0.04f, 1.85f);
+            drawHorizontalGradientRect(g, hx, hy - 1, hw, 1, 0xFF4040, scaledAlpha(58 * muteS, mult), 0.0f, 2.0f);
+            drawHorizontalGradientRect(g, hx, hy + hh, hw, 1, 0xDD3333, scaledAlpha(44 * muteS, mult), 0.0f, 2.0f);
+            drawVerticalEdgeTaper(g, hx, hy + 1, hh - 2, 0xFF5252, scaledAlpha(85 * muteS, mult));
+            drawVerticalEdgeTaper(g, hx + hw - 1, hy + 1, hh - 2, 0xFF5252, scaledAlpha(85 * muteS, mult));
+        }
+        if (deafS > 0.005f) {
+            // Smooth cross-faded dual-tone amber + crimson border for All Sound OFF
+            drawHorizontalGradientRect(g, hx, hy, hw, 1, 0xFFB02E, scaledAlpha(195 * deafS, mult), 0.22f, 1.2f);
+            drawHorizontalGradientRect(g, hx, hy, hw, 1, 0xFFE299, scaledAlpha(95 * deafS, mult), 0.0f, 2.8f);
+            drawHorizontalGradientRect(g, hx, hy + hh - 1, hw, 1, 0xE88A18, scaledAlpha(170 * deafS, mult), 0.20f, 1.2f);
+            drawHorizontalGradientRect(g, hx, hy - 1, hw, 1, 0xFF5533, scaledAlpha(68 * deafS, mult), 0.08f, 1.4f);
+            drawHorizontalGradientRect(g, hx, hy + hh, hw, 1, 0xCC3333, scaledAlpha(52 * deafS, mult), 0.08f, 1.4f);
+            drawVerticalEdgeTaper(g, hx, hy + 1, hh - 2, 0xFFAA22, scaledAlpha(105 * deafS, mult));
+            drawVerticalEdgeTaper(g, hx + hw - 1, hy + 1, hh - 2, 0xFFAA22, scaledAlpha(105 * deafS, mult));
+
+            // Top-left amber L-bracket mirroring the camera's top-right red bracket
+            int coreA = scaledAlpha(235 * deafS, mult);
+            int glowA = scaledAlpha(80 * deafS, mult);
+            g.fill(hx - 1, hy - 1, hx + hLen, hy, (glowA << 24) | 0xFF8800);
+            g.fill(hx - 1, hy - 1, hx, hy + vLen, (glowA << 24) | 0xFF8800);
+            g.fill(hx, hy, hx + hLen, hy + 1, (coreA << 24) | 0xFFBB33);
+            g.fill(hx, hy, hx + 1, hy + vLen, (coreA << 24) | 0xFFBB33);
+            g.fill(hx, hy, hx + 2, hy + 2, (coreA << 24) | 0xFFDD77);
         }
 
         // Top-right animated crimson camera viewfinder L-bracket
@@ -323,6 +329,11 @@ public final class AtomHudOverlay implements HudElement {
         }
     }
 
+    private static float smoothstep(float t) {
+        t = Math.max(0.0f, Math.min(1.0f, t));
+        return t * t * (3.0f - 2.0f * t);
+    }
+
     private static int scaledAlpha(float base, float mult) {
         return Math.max(0, Math.min(255, Math.round(base * mult)));
     }
@@ -332,19 +343,25 @@ public final class AtomHudOverlay implements HudElement {
             AtomConfig cfg, float speakA, float muteA, float deafenA, long now
     ) {
         float mult = Math.max(0.30f, Math.min(2.0f, cfg.hudIntensity));
-        if (deafenA > 0.02f && cfg.hudMuteTint) {
-            drawHorizontalGradientLine(g, x, y, w, 0xFFAA22, scaledAlpha(170 * deafenA, mult));
-            drawHorizontalGradientLine(g, x, y + 1, w, 0xFF4444, scaledAlpha(70 * deafenA, mult));
-        } else if (speakA > 0.02f && cfg.hudSpeakGlow) {
+        float deafS = cfg.hudMuteTint ? smoothstep(deafenA) : 0.0f;
+        float muteS = cfg.hudMuteTint ? smoothstep(muteA) * (1.0f - deafS) : 0.0f;
+        float speakS = cfg.hudSpeakGlow ? smoothstep(speakA) * (1.0f - deafS) * (1.0f - muteS) : 0.0f;
+
+        if (speakS > 0.005f) {
             float wave = 0.80f + 0.20f * (float) Math.sin(now / 180.0);
-            int coreAlpha = scaledAlpha(200 * speakA * wave, mult);
-            int auraAlpha = scaledAlpha(80 * speakA * wave, mult);
+            int coreAlpha = scaledAlpha(200 * speakS * wave, mult);
+            int auraAlpha = scaledAlpha(80 * speakS * wave, mult);
             drawHorizontalGradientLine(g, x, y, w, 0x2BFF66, coreAlpha);
             drawHorizontalGradientLine(g, x, y - 1, w, 0x2BFF66, auraAlpha);
             drawHorizontalGradientLine(g, x, y + 1, w, 0x22CC44, auraAlpha);
-        } else if (muteA > 0.02f && cfg.hudMuteTint) {
-            drawHorizontalGradientRect(g, x, y, w, 1, 0xFF5252, Math.round(155 * muteA), 0.0f, 1.8f);
-            drawHorizontalGradientRect(g, x, y - 1, w, 1, 0xFF3B3B, Math.round(45 * muteA), 0.0f, 2.0f);
+        }
+        if (muteS > 0.005f) {
+            drawHorizontalGradientRect(g, x, y, w, 1, 0xFF5252, scaledAlpha(155 * muteS, mult), 0.0f, 1.8f);
+            drawHorizontalGradientRect(g, x, y - 1, w, 1, 0xFF3B3B, scaledAlpha(45 * muteS, mult), 0.0f, 2.0f);
+        }
+        if (deafS > 0.005f) {
+            drawHorizontalGradientLine(g, x, y, w, 0xFFAA22, scaledAlpha(170 * deafS, mult));
+            drawHorizontalGradientLine(g, x, y + 1, w, 0xFF4444, scaledAlpha(70 * deafS, mult));
         }
     }
 
