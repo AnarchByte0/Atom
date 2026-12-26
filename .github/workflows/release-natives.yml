@@ -24,6 +24,15 @@ jobs:
             artifact: atom_ffi.dll
             out_name: atom_core.dll
             use_zig: false
+            rustflags: ""
+          - platform: windows-aarch64
+            os: windows-11-arm
+            rust_target: aarch64-pc-windows-msvc
+            build_target: aarch64-pc-windows-msvc
+            artifact: atom_ffi.dll
+            out_name: atom_core.dll
+            use_zig: false
+            rustflags: ""
           - platform: linux-x86_64
             os: ubuntu-24.04
             rust_target: x86_64-unknown-linux-gnu
@@ -31,6 +40,7 @@ jobs:
             artifact: libatom_ffi.so
             out_name: libatom_core.so
             use_zig: true
+            rustflags: ""
           - platform: linux-aarch64
             os: ubuntu-24.04-arm
             rust_target: aarch64-unknown-linux-gnu
@@ -38,6 +48,23 @@ jobs:
             artifact: libatom_ffi.so
             out_name: libatom_core.so
             use_zig: true
+            rustflags: ""
+          - platform: linux-x86_64-musl
+            os: ubuntu-24.04
+            rust_target: x86_64-unknown-linux-musl
+            build_target: x86_64-unknown-linux-musl
+            artifact: libatom_ffi.so
+            out_name: libatom_core.so
+            use_zig: true
+            rustflags: "-C target-feature=-crt-static"
+          - platform: linux-aarch64-musl
+            os: ubuntu-24.04-arm
+            rust_target: aarch64-unknown-linux-musl
+            build_target: aarch64-unknown-linux-musl
+            artifact: libatom_ffi.so
+            out_name: libatom_core.so
+            use_zig: true
+            rustflags: "-C target-feature=-crt-static"
           - platform: macos-aarch64
             os: macos-latest
             rust_target: aarch64-apple-darwin
@@ -45,6 +72,7 @@ jobs:
             artifact: libatom_ffi.dylib
             out_name: libatom_core.dylib
             use_zig: false
+            rustflags: ""
           - platform: macos-x86_64
             os: macos-latest
             rust_target: x86_64-apple-darwin
@@ -52,6 +80,7 @@ jobs:
             artifact: libatom_ffi.dylib
             out_name: libatom_core.dylib
             use_zig: false
+            rustflags: ""
 
     steps:
       - uses: actions/checkout@v4
@@ -77,6 +106,8 @@ jobs:
 
       - name: Build atom-core cdylib
         shell: bash
+        env:
+          RUSTFLAGS: ${{ matrix.rustflags }}
         run: |
           if [ "${{ matrix.use_zig }}" = "true" ]; then
             cargo zigbuild --release -p atom-ffi --target "${{ matrix.build_target }}"
@@ -121,11 +152,16 @@ jobs:
           for p in sorted(pathlib.Path("dist").iterdir()):
               if p.suffix == ".sha256":
                   continue
-              plat = p.name.split("-", 2)
-              platform_id = f"{plat[0]}-{plat[1]}"
+              name = p.name
+              for suffix in ("-atom_core.dll", "-libatom_core.so", "-libatom_core.dylib"):
+                  if name.endswith(suffix):
+                      platform_id = name[:-len(suffix)]
+                      break
+              else:
+                  continue
               data = p.read_bytes()
               manifest["modules"]["atom-core"][platform_id] = {
-                  "url": f"{base_url}/{p.name}",
+                  "url": f"{base_url}/{name}",
                   "sha256": hashlib.sha256(data).hexdigest(),
                   "size": len(data),
               }
