@@ -61,6 +61,7 @@ public final class AtomDropdown {
 
     public void render(GuiGraphicsExtractor g, Font font, int mouseX, int mouseY) {
         if (!isOpen()) return;
+        g.nextStratum();
         int visible = Math.min(MAX_VISIBLE, options.size());
         int ddH = visible * ITEM_H + 6;
         AtomUiDraw.drawMcPanel(g, x, y, w, ddH, 0xF8181818, AtomUiDraw.BORDER_ACCENT, AtomUiDraw.BORDER_LO);

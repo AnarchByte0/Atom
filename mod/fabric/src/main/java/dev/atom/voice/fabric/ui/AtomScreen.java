@@ -187,6 +187,7 @@ public final class AtomScreen extends Screen {
 
         super.extractRenderState(g, mouseX, mouseY, partialTick);
         if (!mod.isVideoSupportedOnServer() && AtomUiDraw.hit(mouseX, mouseY, camTabX, camTabY, camTabW, camTabH)) {
+            g.nextStratum();
             String tip = "Сервер (" + mod.client().hud.activeProtocol + ") не підтримує камеру";
             int tipW = font.width(tip) + 12;
             int tipX = Math.max(4, Math.min(this.width - tipW - 4, camTabX + (camTabW - tipW) / 2));
