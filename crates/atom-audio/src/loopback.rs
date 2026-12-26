@@ -400,12 +400,15 @@ fn run_loopback_thread(
                     .map(|&s| s.saturating_abs())
                     .max()
                     .unwrap_or(0);
-                if peak < 12 {
+                let speech_prob = f32::from_bits(p_in.speech_prob_bits.load(Ordering::Relaxed));
+                // Smart Zero-Upload DTX: skip Opus encoding completely when neural SpeechGate
+                // sees no voice and peak is quiet for >12 consecutive 20 ms frames (~240 ms hangover).
+                if peak < 12 || (speech_prob < 0.20 && peak < 64) {
                     silent_frames = silent_frames.saturating_add(1);
                 } else {
                     silent_frames = 0;
                 }
-                if silent_frames <= 5
+                if silent_frames <= 12
                     && tx_opus.encode(&tx_acc[..960], &mut enc).is_ok()
                     && !enc.is_empty()
                 {

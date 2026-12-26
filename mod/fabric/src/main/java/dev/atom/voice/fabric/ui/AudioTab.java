@@ -169,15 +169,22 @@ public final class AudioTab implements AtomTab {
         int barY = y + 36;
         AtomUiDraw.drawMcSlot(g, barX, barY, barW, 12);
         float level = mod.pollLiveVuLevel();
+        float speechProb = cfg.pushToTalk ? 1.0f : mod.pollSpeechProbability();
+        boolean aboveThr = level >= cfg.vadThreshold;
+        boolean isSpeech = cfg.pushToTalk || speechProb >= 0.45f;
         int fillW = Math.round((barW - 4) * Math.max(0f, Math.min(1f, level)));
         if (fillW > 0) {
-            boolean isSpeech = cfg.pushToTalk || mod.pollSpeechProbability() >= 0.45f;
-            g.fill(barX + 2, barY + 2, barX + 2 + fillW, barY + 10,
-                    (level >= cfg.vadThreshold && isSpeech) ? AtomUiDraw.ACCENT_GREEN : 0xFF707888);
+            int barColor = (aboveThr && isSpeech)
+                    ? AtomUiDraw.ACCENT_GREEN
+                    : (aboveThr ? AtomUiDraw.ACCENT_AMBER : 0xFF707888);
+            g.fill(barX + 2, barY + 2, barX + 2 + fillW, barY + 10, barColor);
         }
         if (!cfg.pushToTalk) {
             int thrX = barX + 2 + Math.round((barW - 4) * Math.max(0f, Math.min(1f, cfg.vadThreshold)));
             g.fill(thrX, barY - 1, thrX + 2, barY + 13, AtomUiDraw.ACCENT_AMBER);
+            String badge = (aboveThr && isSpeech) ? "Голос" : (aboveThr ? "Шум" : "Тиша");
+            int badgeColor = (aboveThr && isSpeech) ? 0xFF66FF88 : (aboveThr ? 0xFFFFBB33 : AtomUiDraw.TEXT_MUTED);
+            g.text(font, badge, barX + barW - font.width(badge) - 4, barY + 2, badgeColor, true);
         }
 
         // Compact section labels above denoiser/activation row
