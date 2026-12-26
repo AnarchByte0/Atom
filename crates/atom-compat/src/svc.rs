@@ -297,7 +297,47 @@ impl TransportBackend for SvcCompatBackend {
                     opus_payload,
                 }))
             }
-            SvcPacketType::LocationSound => Ok(None),
+            SvcPacketType::LocationSound => {
+                // [channelId(16B) | sender(16B) | x(f64) | y(f64) | z(f64) | varint(len) | opus | seq(i64) | dist(f32) | flags(u8)]
+                if plain.len() < off + 32 + 24 {
+                    return Err(CompatError::TooShort {
+                        got: plain.len(),
+                        min: off + 32 + 24,
+                    });
+                }
+                off += 16; // skip channelId
+                let mut sender_uuid = [0u8; 16];
+                sender_uuid.copy_from_slice(&plain[off..off + 16]);
+                off += 16;
+                off += 24; // skip x, y, z (f64 BE each)
+
+                let (opus_len, read) = read_varint(&plain[off..])?;
+                off += read;
+                let opus_len = opus_len.max(0) as usize;
+                if plain.len() < off + opus_len + 13 {
+                    return Err(CompatError::TooShort {
+                        got: plain.len(),
+                        min: off + opus_len + 13,
+                    });
+                }
+                let opus_payload = plain[off..off + opus_len].to_vec();
+                off += opus_len;
+                let sequence = i64::from_be_bytes(plain[off..off + 8].try_into().unwrap()) as u64;
+                off += 8;
+                let distance_raw = f32::from_be_bytes(plain[off..off + 4].try_into().unwrap());
+                let distance = if distance_raw.is_finite() && distance_raw > 0.0 {
+                    Some(distance_raw)
+                } else {
+                    None
+                };
+                Ok(Some(IncomingVoice {
+                    sender_uuid,
+                    sequence,
+                    whispering: false,
+                    distance,
+                    opus_payload,
+                }))
+            }
             SvcPacketType::Mic => {
                 let (opus_len, read) = read_varint(&plain[off..])?;
                 off += read;
