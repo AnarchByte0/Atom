@@ -79,9 +79,24 @@ public final class HeadVideoRenderLayer extends RenderLayer<AvatarRenderState, P
             double maxDistSq = (double) cfg.videoMaxDistance * (double) cfg.videoMaxDistance;
             if (!isSelf && state.distanceToCameraSq > maxDistSq) return;
 
+            // Smooth distance-based shrinking (1.0x -> 0.45x) and fade-out (1.0 -> 0.0)
+            // over the outer 40% of videoMaxDistance so far players never pop abruptly.
+            float distScale = 1.0f;
+            float distAlpha = 1.0f;
+            if (!isSelf && !inGuiPreview && cfg.videoMaxDistance > 0.5f) {
+                float dist = (float) Math.sqrt(Math.max(0.0, state.distanceToCameraSq));
+                float ratio = dist / cfg.videoMaxDistance;
+                if (ratio > 0.60f) {
+                    float t = Math.max(0.0f, Math.min(1.0f, (ratio - 0.60f) / 0.40f));
+                    float s = t * t * (3.0f - 2.0f * t);
+                    distScale = 1.0f - 0.55f * s;
+                    distAlpha = 1.0f - s;
+                }
+            }
+
             poseStack.pushPose();
 
-            float halfH = 0.36f * cfg.videoScale;
+            float halfH = 0.36f * cfg.videoScale * distScale;
             float halfW = halfH * cfg.videoAspectRatio.ratio();
 
             // In Minecraft entity model space, +Y points DOWN, so negative Y moves UP above the head.
@@ -110,7 +125,7 @@ public final class HeadVideoRenderLayer extends RenderLayer<AvatarRenderState, P
 
             // Flip upright (entity space Y is inverted)
             poseStack.rotateDegrees(Axis.ZP, 180.0f);
-            int alpha = Math.max(0, Math.min(255, Math.round(cfg.videoOpacity * 255.0f)));
+            int alpha = Math.max(0, Math.min(255, Math.round(cfg.videoOpacity * distAlpha * 255.0f)));
 
             boolean muted = mod.client().hud.micMuted || mod.client().hud.deafened;
             boolean speaking = cfg.videoVoiceGlow && !muted && mod.isSpeaking();

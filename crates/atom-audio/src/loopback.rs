@@ -1,7 +1,7 @@
 use crate::codec::{AudioCodec, ImaAdpcmVoiceCodec, OpusVoiceCodec};
 use crate::denoiser::{AudioDenoiser, RNNOISE_FRAME_SIZE, RnNoiseDenoiser};
 use crate::device::AudioDeviceManager;
-use crate::dsp::{CaveReverb, OcclusionLowPass};
+use crate::dsp::{BinauralHrtf, CaveReverb, OcclusionLowPass};
 use cpal::SampleFormat;
 use cpal::traits::{DeviceTrait, StreamTrait};
 use parking_lot::Mutex;
@@ -37,6 +37,7 @@ struct PeerPlayback {
     opus_codec: OpusVoiceCodec,
     lowpass: OcclusionLowPass,
     reverb: CaveReverb,
+    hrtf: BinauralHrtf,
     spatial: PeerSpatial,
     samples: VecDeque<f32>,
 }
@@ -48,6 +49,7 @@ impl PeerPlayback {
             opus_codec: OpusVoiceCodec::new(),
             lowpass: OcclusionLowPass::new(),
             reverb: CaveReverb::new(sample_rate),
+            hrtf: BinauralHrtf::new(sample_rate),
             spatial: PeerSpatial::default(),
             samples: VecDeque::with_capacity(960 * 6),
         }
@@ -497,10 +499,9 @@ fn run_loopback_thread(
                 if let Some(ps) = peer.samples.pop_front() {
                     let v = peer.spatial.volume;
                     let pan = peer.spatial.pan.clamp(-1.0, 1.0);
-                    let gl = ((1.0f32 - pan) * 0.5).sqrt() * v;
-                    let gr = ((1.0f32 + pan) * 0.5).sqrt() * v;
-                    left += ps * gl;
-                    right += ps * gr;
+                    let (hl, hr) = peer.hrtf.process_sample(ps, pan, 1.0);
+                    left += hl * v;
+                    right += hr * v;
                 }
             }
         }

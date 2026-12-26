@@ -442,6 +442,11 @@ fn rx_loop(
                         StreamControlOpcode::RequestKeyframe => {
                             stats.keyframe_requested.store(true, Ordering::Relaxed);
                         }
+                        StreamControlOpcode::SetCodec => {
+                            stats
+                                .active_video_codec
+                                .store(ctrl.param as u8, Ordering::Relaxed);
+                        }
                         _ => {}
                     }
                 }
