@@ -104,34 +104,22 @@ impl SvcCompatBackend {
         Ok(out)
     }
 
-    /// Encrypts a server->client packet (used in unit tests to verify real AES-128-GCM decoding).
+    /// Encrypts a server->client packet in exact SVC 2.6.x S2C format:
+    /// `[0xFF | varint(enc_len) | nonce(12B) | AES128-GCM(type | payload)]`.
     pub fn encrypt_s2c_for_test(&self, plaintext: &[u8]) -> Vec<u8> {
         let iv = self.next_nonce();
         let nonce = Nonce::from(iv);
         let ct = self.cipher.encrypt(&nonce, plaintext).expect("encrypt");
-        let mut out = Vec::with_capacity(NONCE_LEN + ct.len());
+        let enc_len = NONCE_LEN + ct.len();
+        let mut out = Vec::with_capacity(1 + 5 + enc_len);
+        out.push(SVC_MAGIC);
+        write_varint(enc_len as i32, &mut out);
         out.extend_from_slice(&iv);
         out.extend_from_slice(&ct);
         out
     }
 
-    fn decrypt_payload(&self, raw: &[u8]) -> Result<Vec<u8>, CompatError> {
-        // Accept both S2C `[12B nonce | ct]` and C2S `[0xFF | uuid(16B) | varint | 12B nonce | ct]`
-        let enc = if raw.len() >= 18 && raw[0] == SVC_MAGIC {
-            let mut idx = 17;
-            let (len, read) = read_varint(&raw[idx..])?;
-            idx += read;
-            let len = len.max(0) as usize;
-            if raw.len() < idx + len {
-                return Err(CompatError::TooShort {
-                    got: raw.len(),
-                    min: idx + len,
-                });
-            }
-            &raw[idx..idx + len]
-        } else {
-            raw
-        };
+    fn decrypt_raw_gcm(&self, enc: &[u8]) -> Result<Vec<u8>, CompatError> {
         if enc.len() < NONCE_LEN + 16 {
             return Err(CompatError::TooShort {
                 got: enc.len(),
@@ -146,6 +134,33 @@ impl SvcCompatBackend {
         self.cipher
             .decrypt(&nonce, &enc[NONCE_LEN..])
             .map_err(|_| CompatError::InvalidVersion(0xAD))
+    }
+
+    fn decrypt_payload(&self, raw: &[u8]) -> Result<Vec<u8>, CompatError> {
+        if raw.first() == Some(&SVC_MAGIC) {
+            // 1) Try exact SVC 2.6.x S2C framing: [0xFF | varint(len) | 12B nonce | ct]
+            if let Ok((len, read)) = read_varint(&raw[1..]) {
+                let len = len.max(0) as usize;
+                let start = 1 + read;
+                if start + len <= raw.len()
+                    && let Ok(pt) = self.decrypt_raw_gcm(&raw[start..start + len])
+                {
+                    return Ok(pt);
+                }
+            }
+            // 2) Fallback to C2S framing: [0xFF | uuid(16B) | varint(len) | 12B nonce | ct]
+            if raw.len() >= 18
+                && let Ok((len, read)) = read_varint(&raw[17..])
+            {
+                let len = len.max(0) as usize;
+                let start = 17 + read;
+                if start + len <= raw.len() {
+                    return self.decrypt_raw_gcm(&raw[start..start + len]);
+                }
+            }
+        }
+        // 3) Raw [12B nonce | ct]
+        self.decrypt_raw_gcm(raw)
     }
 
     /// Builds SVC `AuthenticatePacket` (type 5): `[5 | player_uuid(16B) | secret(16B)]`.
