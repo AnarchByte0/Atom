@@ -18,6 +18,9 @@ public final class AtomHudState {
 
     // Debug Telemetry Overlay fields
     public volatile String activeProtocol = "NONE";
+    public volatile boolean udpConnected = false;
+    public volatile boolean micUnavailable = false;
+    public volatile boolean cameraBusy = false;
     public volatile int udpPingMs = 0;
     public volatile float packetLossPercent = 0.0f;
     public volatile int rxBitrateKbps = 0;

@@ -108,6 +108,20 @@ pub unsafe extern "C" fn atom_compat_poll_audio(
     })
 }
 
+/// Returns `1` if the compat UDP session completed authentication, `0` otherwise.
+///
+/// # Safety
+/// `handle` must be a valid pointer returned by `atom_compat_create`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn atom_compat_is_authenticated(handle: *const CompatClientHandle) -> i32 {
+    ffi_guard(|| {
+        if handle.is_null() {
+            return AtomStatus::NullPtr as i32;
+        }
+        i32::from(unsafe { (*handle).0.is_authenticated() })
+    })
+}
+
 /// # Safety
 /// `handle` must be null or a valid pointer returned by `atom_compat_create`.
 #[unsafe(no_mangle)]

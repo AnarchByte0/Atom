@@ -66,6 +66,7 @@ public final class AtomNative {
     private final MethodHandle compatSendKeepalive;
     private final MethodHandle compatSendAudio;
     private final MethodHandle compatPollAudio;
+    private final MethodHandle compatIsAuthenticated;
     private final MethodHandle compatDestroy;
 
     public static final int EXPECTED_ABI_VERSION = 1;
@@ -193,6 +194,8 @@ public final class AtomNative {
                 FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_BYTE, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG));
         this.compatPollAudio = downcall("atom_compat_poll_audio",
                 FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG));
+        this.compatIsAuthenticated = downcall("atom_compat_is_authenticated",
+                FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS));
         this.compatDestroy = downcall("atom_compat_destroy",
                 FunctionDescriptor.ofVoid(ValueLayout.ADDRESS));
     }
@@ -568,6 +571,10 @@ public final class AtomNative {
 
     public int compatSendKeepalive(MemorySegment handle) throws Throwable {
         return (int) compatSendKeepalive.invokeExact(handle);
+    }
+
+    public boolean compatIsAuthenticated(MemorySegment handle) throws Throwable {
+        return (int) compatIsAuthenticated.invokeExact(handle) == 1;
     }
 
     public int compatSendAudio(MemorySegment handle, boolean whispering, byte[] payload) throws Throwable {

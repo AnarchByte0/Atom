@@ -114,6 +114,8 @@ public final class AtomHudOverlay implements HudElement {
             drawIcons(g, x, y, size, gap, cfg, showCamIcon, micMutedOnly, deafened, camOn, speakAnim, muteAnim, deafenAnim, now);
         }
 
+        drawStatusWarningBadges(g, hotbarLeft, hotbarTop, hud, mcRef.getCurrentServer() != null, now);
+
         if (cfg.showDebugTelemetry) {
             Font font = mcRef.font;
             if (font != null) {
@@ -383,6 +385,88 @@ public final class AtomHudOverlay implements HudElement {
                 g.fill(dx, dy, dx + dotSize, dy + dotSize, (coreA << 24) | 0xFF4444);
             }
         }
+    }
+
+    private static void drawStatusWarningBadges(
+            GuiGraphicsExtractor g, int hotbarLeft, int hotbarTop,
+            AtomHudState hud, boolean inMultiplayer, long now
+    ) {
+        boolean disconnected = inMultiplayer && !"NONE".equals(hud.activeProtocol) && !hud.udpConnected;
+        boolean micErr = hud.micUnavailable;
+        boolean camErr = hud.cameraBusy;
+        boolean highLoss = hud.udpConnected && hud.packetLossPercent >= 15.0f;
+        if (!disconnected && !micErr && !camErr && !highLoss) {
+            return;
+        }
+        float pulse = 0.55f + 0.45f * (0.5f + 0.5f * (float) Math.sin(now / 260.0));
+        int bx = Math.max(4, hotbarLeft - 22);
+        int by = hotbarTop + 4;
+        if (disconnected) {
+            drawDisconnectedPlugIcon(g, bx, by, pulse);
+            bx -= 18;
+        }
+        if (micErr) {
+            drawWarningGlyphBadge(g, bx, by, AtomUiDraw.ICON_MIC_OFF, 0xFFAA33, pulse);
+            bx -= 18;
+        }
+        if (camErr) {
+            drawWarningGlyphBadge(g, bx, by, AtomUiDraw.ICON_VIDEO_OFF, 0xFF5555, pulse);
+            bx -= 18;
+        }
+        if (highLoss && bx >= 4) {
+            drawLossWarningBadge(g, bx, by, pulse);
+        }
+    }
+
+    /** Crisp 14x14 pixel-art disconnected plug icon with pulsing crimson slash. */
+    private static void drawDisconnectedPlugIcon(GuiGraphicsExtractor g, int x, int y, float pulse) {
+        int bgA = Math.round(135);
+        g.fill(x - 1, y - 1, x + 15, y + 15, (bgA << 24) | 0x161214);
+        int plug = 0xFFE8E8E8;
+        int dark = 0xFF1A1A1A;
+        // Shadow/outline
+        g.fill(x + 3, y + 1, x + 6, y + 5, dark);
+        g.fill(x + 8, y + 1, x + 11, y + 5, dark);
+        g.fill(x + 2, y + 4, x + 12, y + 10, dark);
+        g.fill(x + 5, y + 9, x + 9, y + 13, dark);
+        // Prongs + body + cord
+        g.fill(x + 4, y + 1, x + 5, y + 4, plug);
+        g.fill(x + 9, y + 1, x + 10, y + 4, plug);
+        g.fill(x + 3, y + 4, x + 11, y + 8, plug);
+        g.fill(x + 4, y + 8, x + 10, y + 9, plug);
+        g.fill(x + 6, y + 9, x + 8, y + 12, plug);
+        // Pulsing red slash
+        int slashA = Math.round(255 * pulse);
+        int slash = (slashA << 24) | 0xFF3B3B;
+        for (int i = 0; i < 12; i++) {
+            int sx = x + 1 + i;
+            int sy = y + 12 - i;
+            g.fill(sx, sy, sx + 2, sy + 1, slash);
+        }
+    }
+
+    private static void drawWarningGlyphBadge(
+            GuiGraphicsExtractor g, int x, int y, int iconId, int accentRgb, float pulse
+    ) {
+        g.fill(x - 1, y - 1, x + 15, y + 15, 0x88161214);
+        int tint = (Math.round(230 * pulse) << 24) | accentRgb;
+        AtomUiDraw.drawIcon(g, iconId, x + 1, y + 1, 12, 0xAA000000);
+        AtomUiDraw.drawIcon(g, iconId, x, y, 12, tint);
+        // Tiny exclamation dot in top-right corner
+        int exA = Math.round(255 * pulse);
+        g.fill(x + 12, y, x + 14, y + 4, (exA << 24) | 0xFFCC22);
+        g.fill(x + 12, y + 5, x + 14, y + 7, (exA << 24) | 0xFFCC22);
+    }
+
+    private static void drawLossWarningBadge(GuiGraphicsExtractor g, int x, int y, float pulse) {
+        g.fill(x - 1, y - 1, x + 15, y + 15, 0x88161214);
+        int amber = (Math.round(240 * pulse) << 24) | 0xFFAA22;
+        int dim = 0x55555555;
+        g.fill(x + 2, y + 9, x + 4, y + 12, amber);
+        g.fill(x + 6, y + 6, x + 8, y + 12, dim);
+        g.fill(x + 10, y + 3, x + 12, y + 12, dim);
+        g.fill(x + 12, y, x + 14, y + 4, (Math.round(255 * pulse) << 24) | 0xFF4444);
+        g.fill(x + 12, y + 5, x + 14, y + 7, (Math.round(255 * pulse) << 24) | 0xFF4444);
     }
 
     private static int lerpColor(int a, int b, float t) {

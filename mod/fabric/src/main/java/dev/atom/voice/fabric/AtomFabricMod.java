@@ -861,6 +861,7 @@ public final class AtomFabricMod implements ClientModInitializer {
             if (!h.equals(MemorySegment.NULL)) {
                 this.udpClientHandle = h;
                 this.client.hud.activeProtocol = "ATOM";
+                this.client.hud.udpConnected = true;
                 if (!loopbackHandle.equals(MemorySegment.NULL)) {
                     client.nativeApi().loopbackSetOpusMode(loopbackHandle, true);
                 }
@@ -944,6 +945,7 @@ public final class AtomFabricMod implements ClientModInitializer {
             if (!h.equals(MemorySegment.NULL)) {
                 this.compatClientHandle = h;
                 this.client.hud.activeProtocol = "SVC";
+                this.client.hud.udpConnected = false;
                 if (webcam.isRunning()) {
                     webcam.stop(client.nativeApi());
                 }
@@ -1035,6 +1037,7 @@ public final class AtomFabricMod implements ClientModInitializer {
         compatClientHandle = MemorySegment.NULL;
         if (client != null) {
             client.hud.activeProtocol = "NONE";
+            client.hud.udpConnected = false;
             client.hud.udpPingMs = 0;
             client.hud.packetLossPercent = 0f;
             client.hud.rxBitrateKbps = 0;
@@ -1081,6 +1084,11 @@ public final class AtomFabricMod implements ClientModInitializer {
             if (tickCounter % 20 == 0) {
                 try { api.compatSendKeepalive(compatClientHandle); } catch (Throwable ignored) {}
             }
+            try {
+                client.hud.udpConnected = api.compatIsAuthenticated(compatClientHandle);
+            } catch (Throwable ignored) {}
+            client.hud.micUnavailable = loopbackHandle.equals(MemorySegment.NULL) && nativeReady;
+            client.hud.cameraBusy = false;
             return;
         }
 
@@ -1167,6 +1175,8 @@ public final class AtomFabricMod implements ClientModInitializer {
         }
 
         // 6) Keepalive + real telemetry every 20 ticks (~1 s)
+        client.hud.micUnavailable = loopbackHandle.equals(MemorySegment.NULL) && nativeReady;
+        client.hud.cameraBusy = isCameraEnabled() && isVideoSupportedOnServer() && !webcam.isLive();
         if (tickCounter % 20 == 0) {
             try {
                 api.clientSendKeepalive(udpClientHandle);
