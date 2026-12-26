@@ -4,6 +4,11 @@
   "version": "0.1.0+mc26.2-26.4.x",
   "name": "Atom",
   "description": "Next-gen Rust + Vulkan Voice and Video mod for Minecraft (modular GitHub native downloads).",
+  "contact": {
+    "homepage": "https://modrinth.com/project/atom-pro",
+    "sources": "https://github.com/AnarchByte0/Atom",
+    "issues": "https://github.com/AnarchByte0/Atom/issues"
+  },
   "icon": "assets/atom/icon.png",
   "environment": "client",
   "entrypoints": {
