@@ -147,8 +147,8 @@ jobs:
             ${{ matrix.platform }}-${{ matrix.out_name }}
             ${{ matrix.platform }}-${{ matrix.out_name }}.sha256
 
-  publish-manifest:
-    needs: build-natives
+  publish-release:
+    needs: [build-natives, build-mods]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
@@ -169,7 +169,7 @@ jobs:
           base_url = f"https://github.com/{repo}/releases/download/{tag}"
           manifest = {"version": version, "modules": {"atom-core": {}}}
           for p in sorted(pathlib.Path("dist").iterdir()):
-              if p.suffix == ".sha256":
+              if p.suffix in (".sha256", ".jar"):
                   continue
               name = p.name
               for suffix in ("-atom_core.dll", "-libatom_core.so", "-libatom_core.dylib"):
@@ -191,6 +191,42 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v')
         with:
           files: dist/*
+
+  publish-modrinth:
+    needs: [publish-release]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    env:
+      MODRINTH_TOKEN: ${{ secrets.MODRINTH_TOKEN }}
+      MODRINTH_PROJECT_ID: ${{ vars.MODRINTH_PROJECT_ID }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: java-mods-*
+          path: mods-dist
+          merge-multiple: true
+
+      - name: Publish to Modrinth
+        if: env.MODRINTH_TOKEN != '' && env.MODRINTH_PROJECT_ID != ''
+        uses: Kir-Antipov/mc-publish@v3.3
+        with:
+          modrinth-id: ${{ vars.MODRINTH_PROJECT_ID }}
+          modrinth-token: ${{ secrets.MODRINTH_TOKEN }}
+          version: ${{ github.ref_name }}
+          version-type: beta
+          game-versions: |
+            26.2
+            26.3
+          loaders: |
+            fabric
+            neoforge
+            paper
+            velocity
+          files: mods-dist/*.jar
+
+      - name: Skip Modrinth when secret is not configured
+        if: env.MODRINTH_TOKEN == '' || env.MODRINTH_PROJECT_ID == ''
+        run: echo "MODRINTH_TOKEN or MODRINTH_PROJECT_ID not set; skipping Modrinth upload."
 
   build-mods:
     name: Build Java 25 Mods (MC ${{ matrix.mc_version }} Vulkan)
@@ -214,9 +250,11 @@ jobs:
       - name: Compile common module (MC ${{ matrix.mc_version }})
         shell: bash
         run: |
-          mkdir -p "mod/build/common-${{ matrix.mc_version }}"
+          mkdir -p "mod/build/common-${{ matrix.mc_version }}" mods-dist
           find mod/common/src/main/java -name "*.java" > /tmp/atom-common.txt
           javac --release 25 -d "mod/build/common-${{ matrix.mc_version }}" @/tmp/atom-common.txt
+          VERSION="${GITHUB_REF_NAME#v}"
+          jar cf "mods-dist/atom-${VERSION}+mc${{ matrix.mc_version }}-common.jar" -C "mod/build/common-${{ matrix.mc_version }}" .
 
       - name: Build Fabric / NeoForge / Universal Server via Gradle (best-effort for snapshot MCs)
         working-directory: mod
@@ -224,3 +262,13 @@ jobs:
         shell: bash
         run: |
           gradle --no-daemon :common:build :fabric:build :neoforge:build :server:build -PmcVersion=${{ matrix.mc_version }}
+
+      - name: Collect Gradle JARs
+        shell: bash
+        run: |
+          find mod -path "*/build/libs/*.jar" ! -name "*-sources.jar" ! -name "*-javadoc.jar" -exec cp {} mods-dist/ \;
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: java-mods-${{ matrix.mc_version }}
+          path: mods-dist/*.jar
