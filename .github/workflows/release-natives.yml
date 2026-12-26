@@ -1,0 +1,161 @@
+name: Release Native Modules
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-natives:
+    name: Build (${{ matrix.platform }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: windows-x86_64
+            os: windows-latest
+            target: x86_64-pc-windows-msvc
+            artifact: atom_ffi.dll
+            out_name: atom_core.dll
+            use_zig: false
+          - platform: linux-x86_64
+            os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu.2.28
+            artifact: libatom_ffi.so
+            out_name: libatom_core.so
+            use_zig: true
+          - platform: linux-aarch64
+            os: ubuntu-latest
+            target: aarch64-unknown-linux-gnu.2.28
+            artifact: libatom_ffi.so
+            out_name: libatom_core.so
+            use_zig: true
+          - platform: macos-aarch64
+            os: macos-latest
+            target: aarch64-apple-darwin
+            artifact: libatom_ffi.dylib
+            out_name: libatom_core.dylib
+            use_zig: false
+          - platform: macos-x86_64
+            os: macos-latest
+            target: x86_64-apple-darwin
+            artifact: libatom_ffi.dylib
+            out_name: libatom_core.dylib
+            use_zig: false
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.use_zig && '' || matrix.target }}
+
+      - name: Install cargo-zigbuild (Linux glibc 2.28)
+        if: matrix.use_zig
+        run: |
+          pip install ziglang
+          cargo install cargo-zigbuild
+
+      - name: Build atom-core cdylib
+        shell: bash
+        run: |
+          if [ "${{ matrix.use_zig }}" = "true" ]; then
+            TARGET_BASE="${{ matrix.target }}"
+            TARGET_DIR="${TARGET_BASE%.*}"
+            cargo zigbuild --release -p atom-ffi --target "${{ matrix.target }}"
+            cp "target/${TARGET_DIR}/release/${{ matrix.artifact }}" "${{ matrix.platform }}-${{ matrix.out_name }}"
+          else
+            cargo build --release -p atom-ffi --target "${{ matrix.target }}"
+            cp "target/${{ matrix.target }}/release/${{ matrix.artifact }}" "${{ matrix.platform }}-${{ matrix.out_name }}"
+          fi
+
+      - name: Generate SHA-256
+        shell: bash
+        run: |
+          sha256sum "${{ matrix.platform }}-${{ matrix.out_name }}" > "${{ matrix.platform }}-${{ matrix.out_name }}.sha256"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-${{ matrix.platform }}
+          path: |
+            ${{ matrix.platform }}-${{ matrix.out_name }}
+            ${{ matrix.platform }}-${{ matrix.out_name }}.sha256
+
+  publish-manifest:
+    needs: build-natives
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Generate manifest.json
+        env:
+          REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          python3 - <<'PY'
+          import hashlib, json, os, pathlib
+          repo = os.environ["REPO"]
+          tag = os.environ["TAG"]
+          version = tag.lstrip("v")
+          base_url = f"https://github.com/{repo}/releases/download/{tag}"
+          manifest = {"version": version, "modules": {"atom-core": {}}}
+          for p in sorted(pathlib.Path("dist").iterdir()):
+              if p.suffix == ".sha256":
+                  continue
+              plat = p.name.split("-", 2)
+              platform_id = f"{plat[0]}-{plat[1]}"
+              data = p.read_bytes()
+              manifest["modules"]["atom-core"][platform_id] = {
+                  "url": f"{base_url}/{p.name}",
+                  "sha256": hashlib.sha256(data).hexdigest(),
+                  "size": len(data),
+              }
+          pathlib.Path("dist/manifest.json").write_text(json.dumps(manifest, indent=2))
+          PY
+
+      - uses: softprops/action-gh-release@v2
+        if: startsWith(github.ref, 'refs/tags/v')
+        with:
+          files: dist/*
+
+  build-mods:
+    name: Build Java 25 Mods (MC ${{ matrix.mc_version }} Vulkan)
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        mc_version: ["26.2", "26.3", "26.4.x"]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "25"
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.14"
+
+      - name: Compile common module (MC ${{ matrix.mc_version }})
+        shell: bash
+        run: |
+          mkdir -p "mod/build/common-${{ matrix.mc_version }}"
+          find mod/common/src/main/java -name "*.java" > /tmp/atom-common.txt
+          javac --release 25 -d "mod/build/common-${{ matrix.mc_version }}" @/tmp/atom-common.txt
+
+      - name: Build Fabric / NeoForge / Universal Server via Gradle (best-effort for snapshot MCs)
+        working-directory: mod
+        continue-on-error: true
+        shell: bash
+        run: |
+          gradle --no-daemon :common:build :fabric:build :neoforge:build :server:build -PmcVersion=${{ matrix.mc_version }}

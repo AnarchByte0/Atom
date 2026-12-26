@@ -1,0 +1,263 @@
+use crate::status::{AtomStatus, ffi_guard, ffi_guard_ptr, ffi_guard_void};
+use atom_audio::{AudioDeviceManager, AudioLoopback};
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::ptr;
+
+pub struct LoopbackHandle(AudioLoopback);
+
+#[unsafe(no_mangle)]
+pub extern "C" fn atom_audio_input_device_count() -> i32 {
+    ffi_guard(|| AudioDeviceManager::list_input_devices().len() as i32)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn atom_audio_output_device_count() -> i32 {
+    ffi_guard(|| AudioDeviceManager::list_output_devices().len() as i32)
+}
+
+/// Copies the UTF-8 name of input device `index` into `out_buf`. Returns bytes written or `<0`.
+///
+/// # Safety
+/// `out_buf` must be valid for writes of `out_cap` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn atom_audio_input_device_name(
+    index: u32,
+    out_buf: *mut u8,
+    out_cap: usize,
+) -> i32 {
+    ffi_guard(|| {
+        if out_buf.is_null() {
+            return AtomStatus::NullPtr as i32;
+        }
+        let list = AudioDeviceManager::list_input_devices();
+        let Some(name) = list.get(index as usize) else {
+            return AtomStatus::InvalidArg as i32;
+        };
+        let bytes = name.as_bytes();
+        let len = bytes.len().min(out_cap);
+        unsafe {
+            ptr::copy_nonoverlapping(bytes.as_ptr(), out_buf, len);
+        }
+        len as i32
+    })
+}
+
+/// Copies the UTF-8 name of output device `index` into `out_buf`. Returns bytes written or `<0`.
+///
+/// # Safety
+/// `out_buf` must be valid for writes of `out_cap` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn atom_audio_output_device_name(
+    index: u32,
+    out_buf: *mut u8,
+    out_cap: usize,
+) -> i32 {
+    ffi_guard(|| {
+        if out_buf.is_null() {
+            return AtomStatus::NullPtr as i32;
+        }
+        let list = AudioDeviceManager::list_output_devices();
+        let Some(name) = list.get(index as usize) else {
+            return AtomStatus::InvalidArg as i32;
+        };
+        let bytes = name.as_bytes();
+        let len = bytes.len().min(out_cap);
+        unsafe {
+            ptr::copy_nonoverlapping(bytes.as_ptr(), out_buf, len);
+        }
+        len as i32
+    })
+}
+
+/// Starts a real-time `cpal` microphone -> RNNoise -> speakers loopback (`-1` = OS default device).
+#[unsafe(no_mangle)]
+pub extern "C" fn atom_loopback_start(input_idx: i32, output_idx: i32) -> *mut LoopbackHandle {
+    ffi_guard_ptr(|| {
+        let in_i = (input_idx >= 0).then_some(input_idx as usize);
+        let out_i = (output_idx >= 0).then_some(output_idx as usize);
+        match AudioLoopback::start(in_i, out_i) {
+            Ok(lb) => Box::into_raw(Box::new(LoopbackHandle(lb))),
+            Err(_) => ptr::null_mut(),
+        }
+    })
+}
+
+/// # Safety
+/// `handle` must be valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn atom_loopback_set_params(
+    handle: *mut LoopbackHandle,
+    mic_gain: f32,
+    master_vol: f32,
+    rnnoise: u8,
+    muted: u8,
+) -> i32 {
+    ffi_guard(|| {
+        if handle.is_null() {
+            return AtomStatus::NullPtr as i32;
+        }
+        unsafe {
+            (*handle)
+                .0
+                .set_params(mic_gain, master_vol, rnnoise != 0, muted != 0);
+        }
+        AtomStatus::Ok as i32
+    })
+}
+
+/// Switches the loopback TX/RX codec between IMA-ADPCM (`0`, Atom SFU) and Opus (`1`, SVC/Plasmo).
+///
+/// # Safety
+/// `handle` must be valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn atom_loopback_set_opus_mode(
+    handle: *mut LoopbackHandle,
+    enabled: u8,
+) -> i32 {
+    ffi_guard(|| {
+        if handle.is_null() {
+            return AtomStatus::NullPtr as i32;
+        }
+        unsafe {
+            (*handle).0.set_opus_mode(enabled != 0);
+        }
+        AtomStatus::Ok as i32
+    })
+}
+
+/// # Safety
+/// `handle` must be null or a valid pointer.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn atom_loopback_level(handle: *const LoopbackHandle) -> f32 {
+    catch_unwind(AssertUnwindSafe(|| {
+        if handle.is_null() {
+            return 0.0;
+        }
+        unsafe { (*handle).0.vu_level() }
+    }))
+    .unwrap_or(0.0)
+}
+
+/// Returns the smoothed neural speech probability (0.0..=1.0) with impulse/thump rejection.
+///
+/// # Safety
+/// `handle` must be null or a valid pointer.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn atom_loopback_speech_prob(handle: *const LoopbackHandle) -> f32 {
+    catch_unwind(AssertUnwindSafe(|| {
+        if handle.is_null() {
+            return 0.0;
+        }
+        unsafe { (*handle).0.speech_prob() }
+    }))
+    .unwrap_or(0.0)
+}
+
+/// Polls an encoded TX audio frame (IMA-ADPCM with DTX) captured from the microphone.
+/// Returns `0` if none available, bytes written `>0`, or `<0` on error.
+///
+/// # Safety
+/// `handle` and `out_buf` must be valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn atom_loopback_poll_tx_audio(
+    handle: *mut LoopbackHandle,
+    out_buf: *mut u8,
+    out_cap: usize,
+) -> i32 {
+    ffi_guard(|| {
+        if handle.is_null() || out_buf.is_null() {
+            return AtomStatus::NullPtr as i32;
+        }
+        let Some(frame) = (unsafe { (*handle).0.poll_tx_audio() }) else {
+            return 0;
+        };
+        if frame.len() > out_cap {
+            return AtomStatus::BufferTooSmall as i32;
+        }
+        unsafe {
+            ptr::copy_nonoverlapping(frame.as_ptr(), out_buf, frame.len());
+        }
+        frame.len() as i32
+    })
+}
+
+/// Pushes an incoming peer audio frame into the 3D spatial playback mixer.
+///
+/// # Safety
+/// `handle` and `data_ptr` must be valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn atom_loopback_push_rx_audio(
+    handle: *mut LoopbackHandle,
+    peer_id: u16,
+    data_ptr: *const u8,
+    data_len: usize,
+) -> i32 {
+    ffi_guard(|| {
+        if handle.is_null() || data_ptr.is_null() {
+            return AtomStatus::NullPtr as i32;
+        }
+        let data = unsafe { std::slice::from_raw_parts(data_ptr, data_len) };
+        unsafe {
+            (*handle).0.push_rx_audio(peer_id, data);
+        }
+        AtomStatus::Ok as i32
+    })
+}
+
+/// Updates 3D spatial audio parameters for a remote peer.
+///
+/// # Safety
+/// `handle` must be valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn atom_loopback_set_peer_spatial(
+    handle: *mut LoopbackHandle,
+    peer_id: u16,
+    volume: f32,
+    pan: f32,
+    occlusion: f32,
+    room_size: f32,
+) -> i32 {
+    ffi_guard(|| {
+        if handle.is_null() {
+            return AtomStatus::NullPtr as i32;
+        }
+        unsafe {
+            (*handle)
+                .0
+                .set_peer_spatial(peer_id, volume, pan, occlusion, room_size);
+        }
+        AtomStatus::Ok as i32
+    })
+}
+
+/// Removes a remote peer from the 3D spatial playback mixer.
+///
+/// # Safety
+/// `handle` must be valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn atom_loopback_remove_peer(
+    handle: *mut LoopbackHandle,
+    peer_id: u16,
+) -> i32 {
+    ffi_guard(|| {
+        if handle.is_null() {
+            return AtomStatus::NullPtr as i32;
+        }
+        unsafe {
+            (*handle).0.remove_peer(peer_id);
+        }
+        AtomStatus::Ok as i32
+    })
+}
+
+/// # Safety
+/// `handle` must be null or a valid pointer returned by `atom_loopback_start` (called once).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn atom_loopback_stop(handle: *mut LoopbackHandle) {
+    ffi_guard_void(|| {
+        if handle.is_null() {
+            return;
+        }
+        let _ = unsafe { Box::from_raw(handle) };
+    });
+}

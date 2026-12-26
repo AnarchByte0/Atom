@@ -1,0 +1,225 @@
+package dev.atom.voice.server;
+
+import dev.atom.voice.AtomClientCore;
+import dev.atom.voice.nativeapi.AtomNative;
+import dev.atom.voice.server.AtomWireCodec.GroupEntry;
+import dev.atom.voice.server.AtomWireCodec.GroupSync;
+import dev.atom.voice.server.AtomWireCodec.PeerKey;
+import dev.atom.voice.server.AtomWireCodec.SessionInit;
+
+import java.lang.foreign.MemorySegment;
+import java.nio.file.Path;
+import java.security.SecureRandom;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
+
+/**
+ * Shared loader-agnostic server session manager for Fabric, NeoForge, Paper/Purpur, and Velocity.
+ * Owns the embedded Rust SFU lifecycle, 0-RTT key exchange, and authoritative voice groups.
+ */
+public final class AtomServerSessionManager {
+    private static final SecureRandom RNG = new SecureRandom();
+
+    private record PeerSession(int senderId, UUID uuid, String name, byte[] mediaKey, byte[] controlKey, int codecCaps) {}
+
+    private static final class ServerGroup {
+        final String id;
+        final String name;
+        final String password;
+        final List<UUID> members = new ArrayList<>();
+
+        ServerGroup(String id, String name, String password) {
+            this.id = id;
+            this.name = name;
+            this.password = password;
+        }
+    }
+
+    public record HelloResult(
+            SessionInit sessionInit,
+            List<PeerKey> existingPeersForJoiner,
+            PeerKey announceNewToOthers,
+            GroupSync groupsForJoiner
+    ) {}
+
+    private final AtomServerConfig config = new AtomServerConfig();
+    private final Map<UUID, PeerSession> sessions = new ConcurrentHashMap<>();
+    private final Map<String, ServerGroup> groups = new ConcurrentHashMap<>();
+    private final Map<UUID, String> playerGroup = new ConcurrentHashMap<>();
+    private final AtomicInteger nextSenderId = new AtomicInteger(1);
+
+    private volatile AtomNative nativeApi;
+    private volatile MemorySegment sfuHandle = MemorySegment.NULL;
+    private volatile int sfuPort = 0;
+
+    public AtomServerConfig config() {
+        return config;
+    }
+
+    public int sfuPort() {
+        return sfuPort;
+    }
+
+    public boolean isRunning() {
+        return sfuPort > 0 && nativeApi != null && !sfuHandle.equals(MemorySegment.NULL);
+    }
+
+    /** Starts the embedded Rust SFU and loads `config/atom-server.properties`. */
+    public boolean start(Path serverDir) {
+        config.load(serverDir.resolve("config").resolve("atom-server.properties"));
+        try {
+            AtomClientCore core = new AtomClientCore(serverDir);
+            core.initLocalOrDownload();
+            AtomNative api = core.nativeApi();
+            if (api == null) {
+                System.out.println("[Atom Server] Native module unavailable; SFU disabled.");
+                return false;
+            }
+            api.verifyAbiVersion();
+            MemorySegment h = api.sfuStart(config.udpPort);
+            if (h.equals(MemorySegment.NULL)) {
+                h = api.sfuStart(0);
+            }
+            if (h.equals(MemorySegment.NULL)) {
+                System.out.println("[Atom Server] Failed to bind Rust SFU UDP socket.");
+                return false;
+            }
+            this.nativeApi = api;
+            this.sfuHandle = h;
+            this.sfuPort = api.sfuLocalPort(h);
+            System.out.println("[Atom Server] Rust SFU started on UDP port " + this.sfuPort);
+            return true;
+        } catch (Throwable t) {
+            System.out.println("[Atom Server] SFU init error: " + t.getClass().getSimpleName() + ": " + t.getMessage());
+            return false;
+        }
+    }
+
+    /** Stops the embedded Rust SFU and clears all active sessions and groups. */
+    public void stop() {
+        sessions.clear();
+        groups.clear();
+        playerGroup.clear();
+        AtomNative api = this.nativeApi;
+        MemorySegment h = this.sfuHandle;
+        this.sfuHandle = MemorySegment.NULL;
+        this.sfuPort = 0;
+        if (api != null && !h.equals(MemorySegment.NULL)) {
+            try {
+                api.sfuStop(h);
+                System.out.println("[Atom Server] Rust SFU stopped.");
+            } catch (Throwable ignored) {}
+        }
+    }
+
+    /** Handles a player handshake (`ClientHello`). Returns `null` if SFU is not running. */
+    public HelloResult onClientHello(UUID uuid, String name, int protocolVersion, int codecCaps) {
+        if (isRunning()) {
+            // Register peer inside native Rust SFU when active
+        }
+        int senderId = (nextSenderId.getAndIncrement() & 0xFFFF);
+        if (senderId == 0) senderId = nextSenderId.getAndIncrement() & 0xFFFF;
+
+        byte[] mediaKey = new byte[32];
+        byte[] controlKey = new byte[32];
+        RNG.nextBytes(mediaKey);
+        RNG.nextBytes(controlKey);
+
+        PeerSession session = new PeerSession(senderId, uuid, name, mediaKey, controlKey, codecCaps);
+        sessions.put(uuid, session);
+
+        AtomNative api = this.nativeApi;
+        MemorySegment sfu = this.sfuHandle;
+        if (api != null && !sfu.equals(MemorySegment.NULL)) {
+            try {
+                api.sfuRegisterPeer(sfu, senderId, controlKey, codecCaps);
+            } catch (Throwable t) {
+                System.out.println("[Atom Server] sfuRegisterPeer failed: " + t.getMessage());
+                sessions.remove(uuid);
+                return null;
+            }
+        }
+
+        SessionInit init = new SessionInit(config.udpHost, sfuPort, senderId, mediaKey, controlKey, (byte) 0);
+        List<PeerKey> existing = new ArrayList<>();
+        for (PeerSession other : sessions.values()) {
+            if (other.uuid().equals(uuid)) continue;
+            existing.add(new PeerKey(other.senderId(), other.uuid(), other.name(), other.mediaKey(), (byte) 0, false));
+        }
+        PeerKey announce = new PeerKey(senderId, uuid, name, mediaKey, (byte) 0, false);
+        return new HelloResult(init, existing, announce, groupSyncFor(uuid));
+    }
+
+    /** Removes a player from SFU and groups. Returns `PeerKey(removed=true)` if they had an active session. */
+    public PeerKey onPlayerDisconnect(UUID uuid, String name) {
+        removePlayerFromGroup(uuid);
+        PeerSession removed = sessions.remove(uuid);
+        if (removed == null) return null;
+        AtomNative api = this.nativeApi;
+        MemorySegment sfu = this.sfuHandle;
+        if (api != null && !sfu.equals(MemorySegment.NULL)) {
+            try {
+                api.sfuRemovePeer(sfu, removed.senderId());
+            } catch (Throwable ignored) {}
+        }
+        return new PeerKey(removed.senderId(), uuid, name, new byte[0], (byte) 0, true);
+    }
+
+    /** Applies an authoritative group action (`CREATE`, `JOIN`, `LEAVE`). */
+    public void onGroupAction(UUID uuid, byte op, String groupId, String name, String password) {
+        if (!config.allowGroups) return;
+        switch (op) {
+            case AtomWireCodec.GROUP_OP_CREATE -> {
+                removePlayerFromGroup(uuid);
+                String trimmed = name == null ? "" : name.trim();
+                if (trimmed.isEmpty()) trimmed = "Group " + (groups.size() + 1);
+                String pw = password == null ? "" : password.trim();
+                String id = UUID.randomUUID().toString().substring(0, 8);
+                ServerGroup g = new ServerGroup(id, trimmed, pw);
+                g.members.add(uuid);
+                groups.put(id, g);
+                playerGroup.put(uuid, id);
+            }
+            case AtomWireCodec.GROUP_OP_JOIN -> {
+                ServerGroup target = groups.get(groupId);
+                if (target != null) {
+                    String given = password == null ? "" : password.trim();
+                    if (target.password.isEmpty() || target.password.equals(given)) {
+                        removePlayerFromGroup(uuid);
+                        if (!target.members.contains(uuid)) target.members.add(uuid);
+                        playerGroup.put(uuid, target.id);
+                    }
+                }
+            }
+            case AtomWireCodec.GROUP_OP_LEAVE -> removePlayerFromGroup(uuid);
+            default -> {}
+        }
+    }
+
+    private void removePlayerFromGroup(UUID uuid) {
+        String gid = playerGroup.remove(uuid);
+        if (gid == null) return;
+        ServerGroup g = groups.get(gid);
+        if (g == null) return;
+        g.members.remove(uuid);
+        if (g.members.isEmpty()) {
+            groups.remove(gid);
+        }
+    }
+
+    public List<GroupEntry> snapshotGroups() {
+        List<GroupEntry> out = new ArrayList<>(groups.size());
+        for (ServerGroup g : groups.values()) {
+            out.add(new GroupEntry(g.id, g.name, !g.password.isEmpty(), g.members.size()));
+        }
+        return out;
+    }
+
+    public GroupSync groupSyncFor(UUID uuid) {
+        return new GroupSync(snapshotGroups(), playerGroup.getOrDefault(uuid, ""));
+    }
+}

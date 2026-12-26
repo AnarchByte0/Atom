@@ -1,0 +1,534 @@
+package dev.atom.voice.nativeapi;
+
+import java.lang.foreign.*;
+import java.lang.invoke.MethodHandle;
+import java.nio.file.Path;
+
+/**
+ * Zero-JNI Java 25 Project Panama (FFM API) bindings to the Rust `atom_ffi` cdylib.
+ */
+public final class AtomNative {
+    private final SymbolLookup lookup;
+    private final Linker linker;
+
+    private final MethodHandle protocolVersion;
+    private final MethodHandle abiVersion;
+    private final MethodHandle audioInputDeviceCount;
+    private final MethodHandle audioOutputDeviceCount;
+    private final MethodHandle audioInputDeviceName;
+    private final MethodHandle audioOutputDeviceName;
+    private final MethodHandle loopbackStart;
+    private final MethodHandle loopbackSetParams;
+    private final MethodHandle loopbackSetOpusMode;
+    private final MethodHandle loopbackLevel;
+    private final MethodHandle loopbackSpeechProb;
+    private final MethodHandle loopbackPollTxAudio;
+    private final MethodHandle loopbackPushRxAudio;
+    private final MethodHandle loopbackSetPeerSpatial;
+    private final MethodHandle loopbackRemovePeer;
+    private final MethodHandle loopbackStop;
+
+    private final MethodHandle cameraDeviceCount;
+    private final MethodHandle cameraDeviceName;
+    private final MethodHandle cameraStart;
+    private final MethodHandle cameraSetFaceMask;
+    private final MethodHandle cameraPollFrame;
+    private final MethodHandle videoEncodeRgba;
+    private final MethodHandle videoDecodeRgba;
+    private final MethodHandle cameraStop;
+
+    private final MethodHandle sfuStart;
+    private final MethodHandle sfuLocalPort;
+    private final MethodHandle sfuRegisterPeer;
+    private final MethodHandle sfuRemovePeer;
+    private final MethodHandle sfuStop;
+
+    private final MethodHandle clientCreate;
+    private final MethodHandle clientCreateAddr;
+    private final MethodHandle clientAddPeerKey;
+    private final MethodHandle clientRemovePeerKey;
+    private final MethodHandle clientStats;
+    private final MethodHandle clientSendKeepalive;
+    private final MethodHandle clientSendVisibility;
+    private final MethodHandle clientSendAudio;
+    private final MethodHandle clientSendVideoFrame;
+    private final MethodHandle clientPollAudio;
+    private final MethodHandle clientPollVideoFrame;
+    private final MethodHandle clientDestroy;
+
+    private final MethodHandle compatCreate;
+    private final MethodHandle compatSendKeepalive;
+    private final MethodHandle compatSendAudio;
+    private final MethodHandle compatPollAudio;
+    private final MethodHandle compatDestroy;
+
+    public static final int EXPECTED_ABI_VERSION = 1;
+    public static final int STATUS_OK = 0;
+    public static final int STATUS_NULL_PTR = -1;
+    public static final int STATUS_INVALID_ARG = -2;
+    public static final int STATUS_BUFFER_TOO_SMALL = -3;
+    public static final int STATUS_NETWORK_ERROR = -4;
+    public static final int STATUS_INTERNAL_PANIC = -99;
+
+    public AtomNative(Path libraryPath) {
+        this.linker = Linker.nativeLinker();
+        this.lookup = SymbolLookup.libraryLookup(libraryPath, Arena.global());
+
+        this.protocolVersion = downcall("atom_protocol_version",
+                FunctionDescriptor.of(ValueLayout.JAVA_INT));
+        this.abiVersion = downcall("atom_abi_version",
+                FunctionDescriptor.of(ValueLayout.JAVA_INT));
+        this.audioInputDeviceCount = downcall("atom_audio_input_device_count",
+                FunctionDescriptor.of(ValueLayout.JAVA_INT));
+        this.audioOutputDeviceCount = downcall("atom_audio_output_device_count",
+                FunctionDescriptor.of(ValueLayout.JAVA_INT));
+        this.audioInputDeviceName = downcall("atom_audio_input_device_name",
+                FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG));
+        this.audioOutputDeviceName = downcall("atom_audio_output_device_name",
+                FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG));
+        this.loopbackStart = downcall("atom_loopback_start",
+                FunctionDescriptor.of(ValueLayout.ADDRESS, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT));
+        this.loopbackSetParams = downcall("atom_loopback_set_params",
+                FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_FLOAT, ValueLayout.JAVA_FLOAT, ValueLayout.JAVA_BYTE, ValueLayout.JAVA_BYTE));
+        this.loopbackSetOpusMode = optionalDowncall("atom_loopback_set_opus_mode",
+                FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_BYTE));
+        this.loopbackLevel = downcall("atom_loopback_level",
+                FunctionDescriptor.of(ValueLayout.JAVA_FLOAT, ValueLayout.ADDRESS));
+        this.loopbackSpeechProb = optionalDowncall("atom_loopback_speech_prob",
+                FunctionDescriptor.of(ValueLayout.JAVA_FLOAT, ValueLayout.ADDRESS));
+        this.loopbackPollTxAudio = downcall("atom_loopback_poll_tx_audio",
+                FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG));
+        this.loopbackPushRxAudio = downcall("atom_loopback_push_rx_audio",
+                FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_SHORT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG));
+        this.loopbackSetPeerSpatial = downcall("atom_loopback_set_peer_spatial",
+                FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_SHORT, ValueLayout.JAVA_FLOAT, ValueLayout.JAVA_FLOAT, ValueLayout.JAVA_FLOAT, ValueLayout.JAVA_FLOAT));
+        this.loopbackRemovePeer = downcall("atom_loopback_remove_peer",
+                FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_SHORT));
+        this.loopbackStop = downcall("atom_loopback_stop",
+                FunctionDescriptor.ofVoid(ValueLayout.ADDRESS));
+
+        this.cameraDeviceCount = downcall("atom_camera_device_count",
+                FunctionDescriptor.of(ValueLayout.JAVA_INT));
+        this.cameraDeviceName = downcall("atom_camera_device_name",
+                FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG));
+        this.cameraStart = downcall("atom_camera_start",
+                FunctionDescriptor.of(ValueLayout.ADDRESS, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT));
+        this.cameraSetFaceMask = downcall("atom_camera_set_face_mask",
+                FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_BYTE));
+        this.cameraPollFrame = downcall("atom_camera_poll_frame",
+                FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG,
+                        ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS,
+                        ValueLayout.ADDRESS, ValueLayout.JAVA_LONG));
+        this.videoEncodeRgba = downcall("atom_video_encode_rgba",
+                FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT,
+                        ValueLayout.ADDRESS, ValueLayout.JAVA_LONG, ValueLayout.JAVA_LONG, ValueLayout.JAVA_BYTE,
+                        ValueLayout.ADDRESS, ValueLayout.JAVA_LONG));
+        this.videoDecodeRgba = downcall("atom_video_decode_rgba",
+                FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG,
+                        ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG));
+        this.cameraStop = downcall("atom_camera_stop",
+                FunctionDescriptor.ofVoid(ValueLayout.ADDRESS));
+
+        this.sfuStart = downcall("atom_sfu_start",
+                FunctionDescriptor.of(ValueLayout.ADDRESS, ValueLayout.JAVA_SHORT));
+        this.sfuLocalPort = downcall("atom_sfu_local_port",
+                FunctionDescriptor.of(ValueLayout.JAVA_SHORT, ValueLayout.ADDRESS));
+        this.sfuRegisterPeer = downcall("atom_sfu_register_peer",
+                FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_SHORT, ValueLayout.ADDRESS, ValueLayout.JAVA_INT));
+        this.sfuRemovePeer = downcall("atom_sfu_remove_peer",
+                FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_SHORT));
+        this.sfuStop = downcall("atom_sfu_stop",
+                FunctionDescriptor.ofVoid(ValueLayout.ADDRESS));
+
+        this.clientCreate = downcall("atom_client_create",
+                FunctionDescriptor.of(ValueLayout.ADDRESS, ValueLayout.JAVA_SHORT, ValueLayout.JAVA_SHORT, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.JAVA_INT));
+        this.clientCreateAddr = downcall("atom_client_create_addr",
+                FunctionDescriptor.of(ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG, ValueLayout.JAVA_SHORT, ValueLayout.JAVA_SHORT, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.JAVA_INT));
+        this.clientAddPeerKey = downcall("atom_client_add_peer_key",
+                FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_SHORT, ValueLayout.ADDRESS));
+        this.clientRemovePeerKey = downcall("atom_client_remove_peer_key",
+                FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_SHORT));
+        this.clientStats = downcall("atom_client_stats",
+                FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS));
+        this.clientSendKeepalive = downcall("atom_client_send_keepalive",
+                FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS));
+        this.clientSendVisibility = downcall("atom_client_send_visibility",
+                FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_SHORT, ValueLayout.JAVA_SHORT, ValueLayout.JAVA_BYTE, ValueLayout.JAVA_BYTE));
+        this.clientSendAudio = downcall("atom_client_send_audio",
+                FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_BYTE, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG));
+        this.clientSendVideoFrame = downcall("atom_client_send_video_frame",
+                FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_BYTE, ValueLayout.JAVA_BYTE, ValueLayout.JAVA_BYTE, ValueLayout.JAVA_BYTE, ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG));
+        this.clientPollAudio = downcall("atom_client_poll_audio",
+                FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG));
+        this.clientPollVideoFrame = downcall("atom_client_poll_video_frame",
+                FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG));
+        this.clientDestroy = downcall("atom_client_destroy",
+                FunctionDescriptor.ofVoid(ValueLayout.ADDRESS));
+
+        this.compatCreate = downcall("atom_compat_create",
+                FunctionDescriptor.of(ValueLayout.ADDRESS, ValueLayout.JAVA_BYTE, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG, ValueLayout.JAVA_SHORT, ValueLayout.ADDRESS, ValueLayout.ADDRESS));
+        this.compatSendKeepalive = downcall("atom_compat_send_keepalive",
+                FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS));
+        this.compatSendAudio = downcall("atom_compat_send_audio",
+                FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_BYTE, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG));
+        this.compatPollAudio = downcall("atom_compat_poll_audio",
+                FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG));
+        this.compatDestroy = downcall("atom_compat_destroy",
+                FunctionDescriptor.ofVoid(ValueLayout.ADDRESS));
+    }
+
+    private MethodHandle downcall(String name, FunctionDescriptor descriptor) {
+        MemorySegment sym = lookup.find(name)
+                .orElseThrow(() -> new UnsatisfiedLinkError("Missing native symbol: " + name));
+        return linker.downcallHandle(sym, descriptor);
+    }
+
+    private MethodHandle optionalDowncall(String name, FunctionDescriptor descriptor) {
+        return lookup.find(name).map(sym -> linker.downcallHandle(sym, descriptor)).orElse(null);
+    }
+
+    public int protocolVersion() throws Throwable {
+        return (int) protocolVersion.invokeExact();
+    }
+
+    public int abiVersion() throws Throwable {
+        return (int) abiVersion.invokeExact();
+    }
+
+    public void verifyAbiVersion() throws Throwable {
+        int actual = abiVersion();
+        if (actual != EXPECTED_ABI_VERSION) {
+            throw new IllegalStateException("Atom native ABI mismatch: expected " + EXPECTED_ABI_VERSION + ", got " + actual);
+        }
+    }
+
+    public int audioInputDeviceCount() throws Throwable {
+        return (int) audioInputDeviceCount.invokeExact();
+    }
+
+    public int audioOutputDeviceCount() throws Throwable {
+        return (int) audioOutputDeviceCount.invokeExact();
+    }
+
+    public String audioInputDeviceName(int index) throws Throwable {
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment buf = arena.allocate(256);
+            int n = (int) audioInputDeviceName.invokeExact(index, buf, 256L);
+            if (n <= 0) return "Device " + index;
+            return new String(buf.asSlice(0, n).toArray(ValueLayout.JAVA_BYTE), java.nio.charset.StandardCharsets.UTF_8);
+        }
+    }
+
+    public String audioOutputDeviceName(int index) throws Throwable {
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment buf = arena.allocate(256);
+            int n = (int) audioOutputDeviceName.invokeExact(index, buf, 256L);
+            if (n <= 0) return "Device " + index;
+            return new String(buf.asSlice(0, n).toArray(ValueLayout.JAVA_BYTE), java.nio.charset.StandardCharsets.UTF_8);
+        }
+    }
+
+    public MemorySegment loopbackStart(int inputIdx, int outputIdx) throws Throwable {
+        return (MemorySegment) loopbackStart.invokeExact(inputIdx, outputIdx);
+    }
+
+    public int loopbackSetParams(MemorySegment handle, float micGain, float masterVol, boolean rnnoise, boolean muted) throws Throwable {
+        return (int) loopbackSetParams.invokeExact(handle, micGain, masterVol, (byte) (rnnoise ? 1 : 0), (byte) (muted ? 1 : 0));
+    }
+
+    public int loopbackSetOpusMode(MemorySegment handle, boolean enabled) throws Throwable {
+        if (loopbackSetOpusMode == null) return 0;
+        return (int) loopbackSetOpusMode.invokeExact(handle, (byte) (enabled ? 1 : 0));
+    }
+
+    public float loopbackLevel(MemorySegment handle) throws Throwable {
+        return (float) loopbackLevel.invokeExact(handle);
+    }
+
+    /** Returns smoothed neural speech probability (0..1), or 1.0f if running with an older native DLL. */
+    public float loopbackSpeechProb(MemorySegment handle) throws Throwable {
+        if (loopbackSpeechProb == null) return 1.0f;
+        return (float) loopbackSpeechProb.invokeExact(handle);
+    }
+
+    public void loopbackStop(MemorySegment handle) throws Throwable {
+        loopbackStop.invokeExact(handle);
+    }
+
+    public int cameraDeviceCount() throws Throwable {
+        return (int) cameraDeviceCount.invokeExact();
+    }
+
+    public String cameraDeviceName(int index) throws Throwable {
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment buf = arena.allocate(256);
+            int n = (int) cameraDeviceName.invokeExact(index, buf, 256L);
+            if (n <= 0) return "Camera " + index;
+            return new String(buf.asSlice(0, n).toArray(ValueLayout.JAVA_BYTE), java.nio.charset.StandardCharsets.UTF_8);
+        }
+    }
+
+    public MemorySegment cameraStart(int cameraIdx, int targetW, int targetH) throws Throwable {
+        return (MemorySegment) cameraStart.invokeExact(cameraIdx, targetW, targetH);
+    }
+
+    public int cameraSetFaceMask(MemorySegment handle, boolean enabled) throws Throwable {
+        return (int) cameraSetFaceMask.invokeExact(handle, (byte) (enabled ? 1 : 0));
+    }
+
+    public int cameraPollFrame(
+            MemorySegment handle,
+            long lastSeq,
+            MemorySegment outW,
+            MemorySegment outH,
+            MemorySegment outSeq,
+            MemorySegment outRgba,
+            long outCap
+    ) throws Throwable {
+        return (int) cameraPollFrame.invokeExact(handle, lastSeq, outW, outH, outSeq, outRgba, outCap);
+    }
+
+    public void cameraStop(MemorySegment handle) throws Throwable {
+        cameraStop.invokeExact(handle);
+    }
+
+    public MemorySegment sfuStart(int bindPort) throws Throwable {
+        return (MemorySegment) sfuStart.invokeExact((short) bindPort);
+    }
+
+    public int sfuLocalPort(MemorySegment sfu) throws Throwable {
+        return Short.toUnsignedInt((short) sfuLocalPort.invokeExact(sfu));
+    }
+
+    public int sfuRegisterPeer(MemorySegment sfu, int senderId, byte[] controlKey, int codecCaps) throws Throwable {
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment keySeg = arena.allocateFrom(ValueLayout.JAVA_BYTE, controlKey);
+            return (int) sfuRegisterPeer.invokeExact(sfu, (short) senderId, keySeg, codecCaps);
+        }
+    }
+
+    public void sfuStop(MemorySegment sfu) throws Throwable {
+        sfuStop.invokeExact(sfu);
+    }
+
+    public MemorySegment clientCreate(int serverPort, int senderId, byte[] mediaKey, byte[] controlKey, int codecCaps) throws Throwable {
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment mKey = arena.allocateFrom(ValueLayout.JAVA_BYTE, mediaKey);
+            MemorySegment cKey = arena.allocateFrom(ValueLayout.JAVA_BYTE, controlKey);
+            return (MemorySegment) clientCreate.invokeExact((short) serverPort, (short) senderId, mKey, cKey, codecCaps);
+        }
+    }
+
+    public int clientAddPeerKey(MemorySegment client, int peerId, byte[] mediaKey) throws Throwable {
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment mKey = arena.allocateFrom(ValueLayout.JAVA_BYTE, mediaKey);
+            return (int) clientAddPeerKey.invokeExact(client, (short) peerId, mKey);
+        }
+    }
+
+    public int clientSendKeepalive(MemorySegment client) throws Throwable {
+        return (int) clientSendKeepalive.invokeExact(client);
+    }
+
+    public int clientSendVisibility(MemorySegment client, int playerId, int screenPx, int occlusion, int flags) throws Throwable {
+        return (int) clientSendVisibility.invokeExact(client, (short) playerId, (short) screenPx, (byte) occlusion, (byte) flags);
+    }
+
+    public int clientSendAudio(MemorySegment client, byte mode, byte[] payload) throws Throwable {
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment buf = arena.allocateFrom(ValueLayout.JAVA_BYTE, payload);
+            return (int) clientSendAudio.invokeExact(client, mode, buf, (long) payload.length);
+        }
+    }
+
+    public int clientSendVideoFrame(
+            MemorySegment client,
+            byte codec,
+            byte spatialLayer,
+            byte temporalLayer,
+            boolean isKeyframe,
+            int timestampUs,
+            byte[] payload
+    ) throws Throwable {
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment buf = arena.allocateFrom(ValueLayout.JAVA_BYTE, payload);
+            return (int) clientSendVideoFrame.invokeExact(
+                    client, codec, spatialLayer, temporalLayer, (byte) (isKeyframe ? 1 : 0),
+                    timestampUs, buf, (long) payload.length);
+        }
+    }
+
+    public record PolledAudio(int senderId, byte[] payload) {}
+    public record PolledVideo(int senderId, int codec, int timestampUs, byte[] payload) {}
+
+    public PolledAudio clientPollAudio(MemorySegment client, int maxLen) throws Throwable {
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment outSender = arena.allocate(ValueLayout.JAVA_SHORT);
+            MemorySegment outBuf = arena.allocate(maxLen);
+            int n = (int) clientPollAudio.invokeExact(client, outSender, outBuf, (long) maxLen);
+            if (n < 0) {
+                throw new IllegalStateException("atom_client_poll_audio failed: " + n);
+            }
+            if (n == 0) {
+                return null;
+            }
+            int senderId = Short.toUnsignedInt(outSender.get(ValueLayout.JAVA_SHORT, 0));
+            return new PolledAudio(senderId, outBuf.asSlice(0, n).toArray(ValueLayout.JAVA_BYTE));
+        }
+    }
+
+    public PolledVideo clientPollVideoFrame(MemorySegment client, int maxLen) throws Throwable {
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment outSender = arena.allocate(ValueLayout.JAVA_SHORT);
+            MemorySegment outCodec = arena.allocate(ValueLayout.JAVA_BYTE);
+            MemorySegment outTs = arena.allocate(ValueLayout.JAVA_INT);
+            MemorySegment outBuf = arena.allocate(maxLen);
+            int n = (int) clientPollVideoFrame.invokeExact(client, outSender, outCodec, outTs, outBuf, (long) maxLen);
+            if (n < 0) {
+                throw new IllegalStateException("atom_client_poll_video_frame failed: " + n);
+            }
+            if (n == 0) {
+                return null;
+            }
+            return new PolledVideo(
+                    Short.toUnsignedInt(outSender.get(ValueLayout.JAVA_SHORT, 0)),
+                    Byte.toUnsignedInt(outCodec.get(ValueLayout.JAVA_BYTE, 0)),
+                    outTs.get(ValueLayout.JAVA_INT, 0),
+                    outBuf.asSlice(0, n).toArray(ValueLayout.JAVA_BYTE)
+            );
+        }
+    }
+
+    public void clientDestroy(MemorySegment client) throws Throwable {
+        clientDestroy.invokeExact(client);
+    }
+
+    public int loopbackPollTxAudio(MemorySegment handle, MemorySegment outBuf, long outCap) throws Throwable {
+        return (int) loopbackPollTxAudio.invokeExact(handle, outBuf, outCap);
+    }
+
+    public int loopbackPushRxAudio(MemorySegment handle, int peerId, byte[] data) throws Throwable {
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment buf = arena.allocateFrom(ValueLayout.JAVA_BYTE, data);
+            return (int) loopbackPushRxAudio.invokeExact(handle, (short) peerId, buf, (long) data.length);
+        }
+    }
+
+    public int loopbackSetPeerSpatial(MemorySegment handle, int peerId, float volume, float pan, float occlusion, float roomSize) throws Throwable {
+        return (int) loopbackSetPeerSpatial.invokeExact(handle, (short) peerId, volume, pan, occlusion, roomSize);
+    }
+
+    public int loopbackRemovePeer(MemorySegment handle, int peerId) throws Throwable {
+        return (int) loopbackRemovePeer.invokeExact(handle, (short) peerId);
+    }
+
+    public int videoEncodeRgba(
+            MemorySegment camHandle,
+            int width,
+            int height,
+            MemorySegment rgbaBuf,
+            long rgbaLen,
+            long nowMs,
+            boolean vadActive,
+            MemorySegment outBuf,
+            long outCap
+    ) throws Throwable {
+        return (int) videoEncodeRgba.invokeExact(
+                camHandle, width, height, rgbaBuf, rgbaLen, nowMs,
+                (byte) (vadActive ? 1 : 0), outBuf, outCap);
+    }
+
+    public int videoDecodeRgba(
+            byte[] encoded,
+            MemorySegment outW,
+            MemorySegment outH,
+            MemorySegment outRgba,
+            long outCap
+    ) throws Throwable {
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment in = arena.allocateFrom(ValueLayout.JAVA_BYTE, encoded);
+            return (int) videoDecodeRgba.invokeExact(in, (long) encoded.length, outW, outH, outRgba, outCap);
+        }
+    }
+
+    public int sfuRemovePeer(MemorySegment sfu, int senderId) throws Throwable {
+        return (int) sfuRemovePeer.invokeExact(sfu, (short) senderId);
+    }
+
+    public MemorySegment clientCreateAddr(String host, int serverPort, int senderId, byte[] mediaKey, byte[] controlKey, int codecCaps) throws Throwable {
+        byte[] hostBytes = (host == null ? "127.0.0.1" : host).getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment hSeg = arena.allocateFrom(ValueLayout.JAVA_BYTE, hostBytes);
+            MemorySegment mKey = arena.allocateFrom(ValueLayout.JAVA_BYTE, mediaKey);
+            MemorySegment cKey = arena.allocateFrom(ValueLayout.JAVA_BYTE, controlKey);
+            return (MemorySegment) clientCreateAddr.invokeExact(hSeg, (long) hostBytes.length, (short) serverPort, (short) senderId, mKey, cKey, codecCaps);
+        }
+    }
+
+    public int clientRemovePeerKey(MemorySegment client, int peerId) throws Throwable {
+        return (int) clientRemovePeerKey.invokeExact(client, (short) peerId);
+    }
+
+    public record ClientStats(int pingMs, float lossPct, int rxKbps, int txKbps, int videoCodec) {}
+
+    public ClientStats clientStats(MemorySegment client) throws Throwable {
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment pPing = arena.allocate(ValueLayout.JAVA_INT);
+            MemorySegment pLoss = arena.allocate(ValueLayout.JAVA_FLOAT);
+            MemorySegment pRx = arena.allocate(ValueLayout.JAVA_INT);
+            MemorySegment pTx = arena.allocate(ValueLayout.JAVA_INT);
+            MemorySegment pCodec = arena.allocate(ValueLayout.JAVA_BYTE);
+            int rc = (int) clientStats.invokeExact(client, pPing, pLoss, pRx, pTx, pCodec);
+            if (rc != STATUS_OK) {
+                return new ClientStats(0, 0f, 0, 0, 0);
+            }
+            return new ClientStats(
+                    pPing.get(ValueLayout.JAVA_INT, 0),
+                    pLoss.get(ValueLayout.JAVA_FLOAT, 0),
+                    pRx.get(ValueLayout.JAVA_INT, 0),
+                    pTx.get(ValueLayout.JAVA_INT, 0),
+                    Byte.toUnsignedInt(pCodec.get(ValueLayout.JAVA_BYTE, 0))
+            );
+        }
+    }
+
+    public MemorySegment compatCreate(int kind, String host, int port, byte[] playerUuid, byte[] secretUuid) throws Throwable {
+        byte[] hostBytes = (host == null ? "127.0.0.1" : host).getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment hSeg = arena.allocateFrom(ValueLayout.JAVA_BYTE, hostBytes);
+            MemorySegment pUuid = arena.allocateFrom(ValueLayout.JAVA_BYTE, playerUuid);
+            MemorySegment sUuid = arena.allocateFrom(ValueLayout.JAVA_BYTE, secretUuid);
+            return (MemorySegment) compatCreate.invokeExact((byte) kind, hSeg, (long) hostBytes.length, (short) port, pUuid, sUuid);
+        }
+    }
+
+    public int compatSendKeepalive(MemorySegment handle) throws Throwable {
+        return (int) compatSendKeepalive.invokeExact(handle);
+    }
+
+    public int compatSendAudio(MemorySegment handle, boolean whispering, byte[] payload) throws Throwable {
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment buf = arena.allocateFrom(ValueLayout.JAVA_BYTE, payload);
+            return (int) compatSendAudio.invokeExact(handle, (byte) (whispering ? 1 : 0), buf, (long) payload.length);
+        }
+    }
+
+    public void compatDestroy(MemorySegment handle) throws Throwable {
+        compatDestroy.invokeExact(handle);
+    }
+
+    public record PolledCompatAudio(byte[] senderUuid, byte[] payload) {}
+
+    public PolledCompatAudio compatPollAudio(MemorySegment handle, int maxLen) throws Throwable {
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment outUuid = arena.allocate(16);
+            MemorySegment outBuf = arena.allocate(maxLen);
+            int n = (int) compatPollAudio.invokeExact(handle, outUuid, outBuf, (long) maxLen);
+            if (n <= 0) return null;
+            return new PolledCompatAudio(
+                    outUuid.toArray(ValueLayout.JAVA_BYTE),
+                    outBuf.asSlice(0, n).toArray(ValueLayout.JAVA_BYTE)
+            );
+        }
+    }
+}

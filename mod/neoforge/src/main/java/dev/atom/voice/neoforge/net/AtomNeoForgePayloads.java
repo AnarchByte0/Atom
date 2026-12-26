@@ -1,0 +1,191 @@
+package dev.atom.voice.neoforge.net;
+
+import dev.atom.voice.server.AtomWireCodec;
+import net.minecraft.network.RegistryFriendlyByteBuf;
+import net.minecraft.network.codec.StreamCodec;
+import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
+import net.minecraft.resources.Identifier;
+import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
+import net.neoforged.neoforge.network.handling.IPayloadContext;
+import net.neoforged.neoforge.network.registration.PayloadRegistrar;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.UUID;
+import java.util.function.BiConsumer;
+
+/**
+ * NeoForge 26.3 `CustomPacketPayload` definitions matching Fabric, Paper, and Velocity byte-for-byte.
+ */
+public final class AtomNeoForgePayloads {
+    private AtomNeoForgePayloads() {}
+
+    public static void register(
+            RegisterPayloadHandlersEvent event,
+            BiConsumer<ClientHelloPayload, IPayloadContext> onHello,
+            BiConsumer<GroupActionPayload, IPayloadContext> onGroupAction,
+            BiConsumer<SessionInitPayload, IPayloadContext> onSessionInit,
+            BiConsumer<PeerKeyPayload, IPayloadContext> onPeerKey,
+            BiConsumer<GroupSyncPayload, IPayloadContext> onGroupSync
+    ) {
+        PayloadRegistrar registrar = event.registrar("1").optional();
+        registrar.playToServer(ClientHelloPayload.TYPE, ClientHelloPayload.CODEC, onHello::accept);
+        registrar.playToServer(GroupActionPayload.TYPE, GroupActionPayload.CODEC, onGroupAction::accept);
+        registrar.playToClient(SessionInitPayload.TYPE, SessionInitPayload.CODEC, onSessionInit::accept);
+        registrar.playToClient(PeerKeyPayload.TYPE, PeerKeyPayload.CODEC, onPeerKey::accept);
+        registrar.playToClient(GroupSyncPayload.TYPE, GroupSyncPayload.CODEC, onGroupSync::accept);
+    }
+
+    public record ClientHelloPayload(int protocolVersion, int codecCaps) implements CustomPacketPayload {
+        public static final Type<ClientHelloPayload> TYPE =
+                new Type<>(Identifier.fromNamespaceAndPath("atom", "client_hello"));
+        public static final StreamCodec<RegistryFriendlyByteBuf, ClientHelloPayload> CODEC = StreamCodec.of(
+                (buf, p) -> {
+                    buf.writeVarInt(p.protocolVersion());
+                    buf.writeInt(p.codecCaps());
+                },
+                buf -> new ClientHelloPayload(buf.readVarInt(), buf.readInt())
+        );
+
+        @Override
+        public Type<? extends CustomPacketPayload> type() {
+            return TYPE;
+        }
+    }
+
+    public record SessionInitPayload(
+            String udpHost,
+            int udpPort,
+            int senderId,
+            byte[] mediaKey,
+            byte[] controlKey,
+            byte keyEpoch
+    ) implements CustomPacketPayload {
+        public static final Type<SessionInitPayload> TYPE =
+                new Type<>(Identifier.fromNamespaceAndPath("atom", "session_init"));
+        public static final StreamCodec<RegistryFriendlyByteBuf, SessionInitPayload> CODEC = StreamCodec.of(
+                (buf, p) -> {
+                    buf.writeUtf(p.udpHost() == null ? "" : p.udpHost());
+                    buf.writeInt(p.udpPort());
+                    buf.writeShort(p.senderId());
+                    buf.writeByteArray(p.mediaKey());
+                    buf.writeByteArray(p.controlKey());
+                    buf.writeByte(p.keyEpoch());
+                },
+                buf -> new SessionInitPayload(
+                        buf.readUtf(),
+                        buf.readInt(),
+                        Short.toUnsignedInt(buf.readShort()),
+                        buf.readByteArray(32),
+                        buf.readByteArray(32),
+                        buf.readByte()
+                )
+        );
+
+        @Override
+        public Type<? extends CustomPacketPayload> type() {
+            return TYPE;
+        }
+    }
+
+    public record PeerKeyPayload(
+            int peerId,
+            UUID playerUuid,
+            String playerName,
+            byte[] mediaKey,
+            byte keyEpoch,
+            boolean removed
+    ) implements CustomPacketPayload {
+        public static final Type<PeerKeyPayload> TYPE =
+                new Type<>(Identifier.fromNamespaceAndPath("atom", "peer_key"));
+        public static final StreamCodec<RegistryFriendlyByteBuf, PeerKeyPayload> CODEC = StreamCodec.of(
+                (buf, p) -> {
+                    buf.writeShort(p.peerId());
+                    buf.writeUUID(p.playerUuid());
+                    buf.writeUtf(p.playerName() == null ? "" : p.playerName());
+                    buf.writeBoolean(p.removed());
+                    if (!p.removed()) {
+                        buf.writeByteArray(p.mediaKey());
+                        buf.writeByte(p.keyEpoch());
+                    }
+                },
+                buf -> {
+                    int peerId = Short.toUnsignedInt(buf.readShort());
+                    UUID uuid = buf.readUUID();
+                    String name = buf.readUtf();
+                    boolean removed = buf.readBoolean();
+                    byte[] key = removed ? new byte[0] : buf.readByteArray(32);
+                    byte epoch = removed ? 0 : buf.readByte();
+                    return new PeerKeyPayload(peerId, uuid, name, key, epoch, removed);
+                }
+        );
+
+        @Override
+        public Type<? extends CustomPacketPayload> type() {
+            return TYPE;
+        }
+
+        public static PeerKeyPayload fromCore(AtomWireCodec.PeerKey pk) {
+            return new PeerKeyPayload(pk.peerId(), pk.playerUuid(), pk.playerName(), pk.mediaKey(), pk.keyEpoch(), pk.removed());
+        }
+    }
+
+    public record GroupActionPayload(byte op, String groupId, String name, String password) implements CustomPacketPayload {
+        public static final Type<GroupActionPayload> TYPE =
+                new Type<>(Identifier.fromNamespaceAndPath("atom", "group_action"));
+        public static final StreamCodec<RegistryFriendlyByteBuf, GroupActionPayload> CODEC = StreamCodec.of(
+                (buf, p) -> {
+                    buf.writeByte(p.op());
+                    buf.writeUtf(p.groupId() == null ? "" : p.groupId());
+                    buf.writeUtf(p.name() == null ? "" : p.name());
+                    buf.writeUtf(p.password() == null ? "" : p.password());
+                },
+                buf -> new GroupActionPayload(buf.readByte(), buf.readUtf(), buf.readUtf(), buf.readUtf())
+        );
+
+        @Override
+        public Type<? extends CustomPacketPayload> type() {
+            return TYPE;
+        }
+    }
+
+    public record GroupEntry(String id, String name, boolean passwordProtected, int memberCount) {}
+
+    public record GroupSyncPayload(List<GroupEntry> groups, String activeGroupId) implements CustomPacketPayload {
+        public static final Type<GroupSyncPayload> TYPE =
+                new Type<>(Identifier.fromNamespaceAndPath("atom", "group_sync"));
+        public static final StreamCodec<RegistryFriendlyByteBuf, GroupSyncPayload> CODEC = StreamCodec.of(
+                (buf, p) -> {
+                    buf.writeVarInt(p.groups().size());
+                    for (GroupEntry g : p.groups()) {
+                        buf.writeUtf(g.id());
+                        buf.writeUtf(g.name());
+                        buf.writeBoolean(g.passwordProtected());
+                        buf.writeVarInt(g.memberCount());
+                    }
+                    buf.writeUtf(p.activeGroupId() == null ? "" : p.activeGroupId());
+                },
+                buf -> {
+                    int n = buf.readVarInt();
+                    List<GroupEntry> list = new ArrayList<>(Math.min(n, 256));
+                    for (int i = 0; i < n; i++) {
+                        list.add(new GroupEntry(buf.readUtf(), buf.readUtf(), buf.readBoolean(), buf.readVarInt()));
+                    }
+                    return new GroupSyncPayload(list, buf.readUtf());
+                }
+        );
+
+        @Override
+        public Type<? extends CustomPacketPayload> type() {
+            return TYPE;
+        }
+
+        public static GroupSyncPayload fromCore(AtomWireCodec.GroupSync sync) {
+            List<GroupEntry> list = new ArrayList<>(sync.groups().size());
+            for (AtomWireCodec.GroupEntry g : sync.groups()) {
+                list.add(new GroupEntry(g.id(), g.name(), g.passwordProtected(), g.memberCount()));
+            }
+            return new GroupSyncPayload(list, sync.activeGroupId());
+        }
+    }
+}

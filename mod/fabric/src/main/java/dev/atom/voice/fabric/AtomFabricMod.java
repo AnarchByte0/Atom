@@ -1,0 +1,1252 @@
+package dev.atom.voice.fabric;
+
+import com.mojang.blaze3d.platform.InputConstants;
+import dev.atom.voice.AtomClientCore;
+import dev.atom.voice.config.AtomConfig;
+import dev.atom.voice.fabric.compat.SoundPhysicsBridge;
+import dev.atom.voice.fabric.net.AtomPayloads;
+import dev.atom.voice.fabric.net.AtomPayloads.ClientHelloPayload;
+import dev.atom.voice.fabric.net.AtomPayloads.GroupActionPayload;
+import dev.atom.voice.fabric.net.AtomPayloads.GroupSyncPayload;
+import dev.atom.voice.fabric.net.AtomPayloads.PeerKeyPayload;
+import dev.atom.voice.fabric.net.AtomPayloads.SessionInitPayload;
+import dev.atom.voice.fabric.net.CompatPayloads;
+import dev.atom.voice.fabric.net.CompatPayloads.PlasmoV2Payload;
+import dev.atom.voice.fabric.net.CompatPayloads.SvcAddGroupPayload;
+import dev.atom.voice.fabric.net.CompatPayloads.SvcJoinedGroupPayload;
+import dev.atom.voice.fabric.net.CompatPayloads.SvcRemoveGroupPayload;
+import dev.atom.voice.fabric.net.CompatPayloads.SvcSecretPayload;
+import dev.atom.voice.fabric.render.HeadVideoRenderLayer;
+import dev.atom.voice.fabric.render.RemoteVideoManager;
+import dev.atom.voice.fabric.render.WebcamTextureManager;
+import dev.atom.voice.fabric.ui.AtomHudOverlay;
+import dev.atom.voice.fabric.ui.AtomScreen;
+import dev.atom.voice.nativeapi.AtomNative;
+import dev.atom.voice.net.AtomHandshake;
+import dev.atom.voice.ui.AtomGroupState;
+import dev.atom.voice.ui.AtomHudState;
+import net.fabricmc.api.ClientModInitializer;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
+import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
+import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
+import net.fabricmc.fabric.api.client.rendering.v1.LivingEntityRenderLayerRegistrationCallback;
+import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
+import net.fabricmc.fabric.api.client.rendering.v1.hud.VanillaHudElements;
+import net.fabricmc.loader.api.FabricLoader;
+import net.minecraft.client.KeyMapping;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.multiplayer.ServerData;
+import net.minecraft.client.player.AbstractClientPlayer;
+import net.minecraft.client.renderer.entity.player.AvatarRenderer;
+import net.minecraft.core.BlockPos;
+import net.minecraft.resources.Identifier;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.level.ClipContext;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.HitResult;
+import net.minecraft.world.phys.Vec3;
+
+import java.lang.foreign.Arena;
+import java.lang.foreign.MemorySegment;
+import java.lang.foreign.ValueLayout;
+import java.nio.ByteBuffer;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+
+/**
+ * Thin Fabric 26.3 adapter wiring keybinds (V/M/G/N/CAPS), HUD pill + Telemetry,
+ * modular 5-tab AtomScreen, config persistence, groups, real `cpal` audio devices,
+ * live mic loopback, and live `nokhwa` webcam capture into a `DynamicTexture`.
+ */
+public final class AtomFabricMod implements ClientModInitializer {
+    public static final String MOD_ID = "atom";
+    private static final String[] VOICE_MODES = {"Whisper", "Normal", "Shout", "Group"};
+    private static AtomFabricMod instance;
+
+    private AtomClientCore client;
+    private Path configFile;
+    private final AtomConfig config = new AtomConfig();
+    private final AtomGroupState groups = new AtomGroupState();
+
+    private volatile boolean nativeReady = false;
+    private volatile int abiVersion = 0;
+    private volatile int voiceModeIdx = 1;
+    private final List<String> inputDevices = new ArrayList<>();
+    private final List<String> outputDevices = new ArrayList<>();
+    private final List<String> cameraDevices = new ArrayList<>();
+
+    private MemorySegment loopbackHandle = MemorySegment.NULL;
+    private MemorySegment udpClientHandle = MemorySegment.NULL;
+    private MemorySegment compatClientHandle = MemorySegment.NULL;
+    private final Map<UUID, Integer> compatPeerIds = new HashMap<>();
+    private final Map<Integer, UUID> compatUuidByPeer = new HashMap<>();
+    private final Map<UUID, AtomGroupState.GroupInfo> svcGroups = new LinkedHashMap<>();
+    private UUID svcActiveGroupId = null;
+    private int nextCompatPeerId = 10000;
+    private volatile boolean serverSyncedGroups = false;
+    private final RemoteVideoManager remoteVideo = new RemoteVideoManager();
+    private final SoundPhysicsBridge soundPhysics = new SoundPhysicsBridge();
+    private final Arena netArena = Arena.ofShared();
+    private final MemorySegment txAudioScratch = netArena.allocate(4096);
+    private final MemorySegment txVideoScratch = netArena.allocate(65536);
+    private int tickCounter = 0;
+    private final WebcamTextureManager webcam = new WebcamTextureManager();
+    private volatile boolean micTesting = false;
+    private boolean micMutedBeforeDeafen = false;
+    private volatile boolean pttActive = false;
+    private volatile long lastPttDownMs = 0L;
+    private volatile long lastVadSpeakMs = 0L;
+    private boolean webcamAutoInitTried = false;
+    private boolean micMonitorAutoInitTried = false;
+    private volatile String lastError = "";
+
+    public enum KeyAction {
+        OPEN_UI("Меню Atom", InputConstants.KEY_V),
+        TOGGLE_MUTE("Мут мікрофона", InputConstants.KEY_M),
+        TOGGLE_DEAFEN("Вимкнути звук", InputConstants.KEY_H),
+        TOGGLE_CAMERA("Камера ON/OFF", InputConstants.KEY_N),
+        PUSH_TO_TALK("Рація (PTT)", InputConstants.KEY_CAPSLOCK);
+
+        private final String label;
+        private final int defaultKey;
+
+        KeyAction(String label, int defaultKey) {
+            this.label = label;
+            this.defaultKey = defaultKey;
+        }
+
+        public String label() { return label; }
+        public int defaultKey() { return defaultKey; }
+    }
+
+    private static final class ChordBinding {
+        final KeyAction action;
+        final KeyMapping vanilla;
+        boolean prevDown = false;
+
+        ChordBinding(KeyAction action, KeyMapping vanilla) {
+            this.action = action;
+            this.vanilla = vanilla;
+        }
+    }
+
+    private final java.util.EnumMap<KeyAction, ChordBinding> bindings = new java.util.EnumMap<>(KeyAction.class);
+
+    public static AtomFabricMod get() {
+        return instance;
+    }
+
+    @Override
+    public void onInitializeClient() {
+        instance = this;
+        Path gameDir = FabricLoader.getInstance().getGameDir();
+        this.configFile = gameDir.resolve("config").resolve("atom.properties");
+        this.config.load(this.configFile);
+        this.soundPhysics.init();
+        this.client = new AtomClientCore(gameDir);
+        this.client.hud.denoiserMode = this.config.denoiserMode;
+        this.client.hud.cameraEnabled = this.config.videoEnabled;
+
+        KeyMapping.Category category = KeyMapping.Category.register(
+                Identifier.fromNamespaceAndPath(MOD_ID, "category"));
+        bindings.put(KeyAction.OPEN_UI, new ChordBinding(KeyAction.OPEN_UI,
+                KeyMappingHelper.registerKeyMapping(new KeyMapping("key.atom.open_ui", InputConstants.KEY_V, category))));
+        bindings.put(KeyAction.TOGGLE_MUTE, new ChordBinding(KeyAction.TOGGLE_MUTE,
+                KeyMappingHelper.registerKeyMapping(new KeyMapping("key.atom.toggle_mute", InputConstants.KEY_M, category))));
+        bindings.put(KeyAction.TOGGLE_DEAFEN, new ChordBinding(KeyAction.TOGGLE_DEAFEN,
+                KeyMappingHelper.registerKeyMapping(new KeyMapping("key.atom.toggle_deafen", InputConstants.KEY_H, category))));
+        bindings.put(KeyAction.TOGGLE_CAMERA, new ChordBinding(KeyAction.TOGGLE_CAMERA,
+                KeyMappingHelper.registerKeyMapping(new KeyMapping("key.atom.toggle_camera", InputConstants.KEY_N, category))));
+        bindings.put(KeyAction.PUSH_TO_TALK, new ChordBinding(KeyAction.PUSH_TO_TALK,
+                KeyMappingHelper.registerKeyMapping(new KeyMapping("key.atom.push_to_talk", InputConstants.KEY_CAPSLOCK, category))));
+
+        HudElementRegistry.attachElementAfter(
+                VanillaHudElements.CHAT,
+                Identifier.fromNamespaceAndPath(MOD_ID, "hud_pill"),
+                new AtomHudOverlay()
+        );
+
+        // Register native 3D above-head video RenderLayer on player avatars
+        LivingEntityRenderLayerRegistrationCallback.EVENT.register((entityType, renderer, helper, context) -> {
+            if (renderer instanceof AvatarRenderer<?> avatarRenderer) {
+                helper.register(new HeadVideoRenderLayer(avatarRenderer));
+            }
+        });
+
+        AtomPayloads.register();
+        CompatPayloads.register(
+                secret -> onSvcSecret(Minecraft.getInstance(), secret),
+                this::onSvcAddGroup,
+                this::onSvcRemoveGroup,
+                this::onSvcJoinedGroup,
+                this::onPlasmoPacket
+        );
+
+        ClientPlayNetworking.registerGlobalReceiver(SessionInitPayload.TYPE, (payload, context) ->
+                context.client().execute(() -> onSessionInit(context.client(), payload)));
+        ClientPlayNetworking.registerGlobalReceiver(PeerKeyPayload.TYPE, (payload, context) ->
+                context.client().execute(() -> onPeerKey(payload)));
+        ClientPlayNetworking.registerGlobalReceiver(GroupSyncPayload.TYPE, (payload, context) ->
+                context.client().execute(() -> onGroupSync(payload)));
+
+        ClientPlayConnectionEvents.JOIN.register((handler, sender, mc) -> {
+            serverSyncedGroups = false;
+            try {
+                if (ClientPlayNetworking.canSend(ClientHelloPayload.TYPE)) {
+                    ClientPlayNetworking.send(new ClientHelloPayload(1, AtomHandshake.UNIVERSAL_BASELINE));
+                } else {
+                    detectCompatProtocol();
+                    if (CompatPayloads.canSendSvcRequest()) {
+                        CompatPayloads.sendSvcRequestSecret();
+                    }
+                }
+            } catch (Throwable ignored) {}
+        });
+
+        ClientPlayConnectionEvents.DISCONNECT.register((handler, mc) -> disconnectMultiplayer());
+
+        ClientTickEvents.END_CLIENT_TICK.register(mc -> {
+            if (nativeReady) {
+                if (mc.player == null) {
+                    if (webcam.isRunning()) {
+                        webcam.stop(client.nativeApi());
+                    }
+                    stopMicMonitor();
+                    disconnectMultiplayer();
+                    webcamAutoInitTried = false;
+                    micMonitorAutoInitTried = false;
+                    return;
+                }
+                if (!webcamAutoInitTried) {
+                    webcamAutoInitTried = true;
+                    if (isCameraEnabled() && isVideoSupportedOnServer() && !webcam.isRunning()) {
+                        webcam.start(client.nativeApi(), config.cameraDeviceIndex, config.backgroundFaceMask);
+                    }
+                }
+                if (!micMonitorAutoInitTried) {
+                    micMonitorAutoInitTried = true;
+                    ensureMicMonitorRunning();
+                }
+                boolean newCamFrame = webcam.tickUpload(client.nativeApi(), config.videoMaxFps);
+                tickMultiplayer(mc, newCamFrame);
+            }
+            if (mc.player == null) {
+                return;
+            }
+            boolean noScreen = (mc.gui.screen() == null);
+            if (consumeAction(KeyAction.OPEN_UI, noScreen)) {
+                mc.setScreenAndShow(new AtomScreen(null));
+            }
+            if (consumeAction(KeyAction.TOGGLE_MUTE, noScreen)) {
+                toggleMicMute();
+            }
+            if (consumeAction(KeyAction.TOGGLE_DEAFEN, noScreen)) {
+                toggleDeafen();
+            }
+            if (consumeAction(KeyAction.TOGGLE_CAMERA, noScreen) && isVideoSupportedOnServer()) {
+                setCameraEnabled(!isCameraEnabled());
+            }
+            pollPttActive(mc);
+        });
+
+        try {
+            boolean fromCache = client.initLocalOrDownload();
+            AtomNative api = client.nativeApi();
+            int proto = api.protocolVersion();
+            this.abiVersion = api.abiVersion();
+            refreshDevices();
+            this.nativeReady = true;
+
+            MemorySegment sfu = api.sfuStart(0);
+            int sfuPort = 0;
+            if (!sfu.equals(MemorySegment.NULL)) {
+                sfuPort = api.sfuLocalPort(sfu);
+                api.sfuStop(sfu);
+            }
+
+            System.out.println("[Atom] Initialized successfully (source="
+                    + (fromCache ? "local-cache" : "github-release")
+                    + ", proto=v" + proto
+                    + ", abi=v" + this.abiVersion
+                    + ", audioDevs=" + inputDevices.size() + "/" + outputDevices.size()
+                    + ", cameras=" + cameraDevices.size()
+                    + ", sfuSelfTestPort=" + sfuPort + ")");
+        } catch (Throwable t) {
+            this.nativeReady = false;
+            this.lastError = t.getClass().getSimpleName();
+            System.out.println("[Atom] Native engine unavailable during test init: "
+                    + t.getClass().getSimpleName() + ": " + t.getMessage());
+        }
+    }
+
+    public void refreshDevices() {
+        inputDevices.clear();
+        outputDevices.clear();
+        cameraDevices.clear();
+        AtomNative api = client.nativeApi();
+        if (api == null) return;
+        try {
+            int inCount = api.audioInputDeviceCount();
+            for (int i = 0; i < inCount; i++) {
+                inputDevices.add(api.audioInputDeviceName(i));
+            }
+            int outCount = api.audioOutputDeviceCount();
+            for (int i = 0; i < outCount; i++) {
+                outputDevices.add(api.audioOutputDeviceName(i));
+            }
+            int camCount = api.cameraDeviceCount();
+            for (int i = 0; i < camCount; i++) {
+                cameraDevices.add(api.cameraDeviceName(i));
+            }
+            if (config.inputDeviceIndex >= inputDevices.size()) config.inputDeviceIndex = -1;
+            if (config.outputDeviceIndex >= outputDevices.size()) config.outputDeviceIndex = -1;
+            if (config.cameraDeviceIndex >= cameraDevices.size()) config.cameraDeviceIndex = -1;
+        } catch (Throwable ignored) {}
+    }
+
+    public String currentInputDeviceLabel() {
+        if (config.inputDeviceIndex < 0 || config.inputDeviceIndex >= inputDevices.size()) return "За замовч.";
+        return inputDevices.get(config.inputDeviceIndex);
+    }
+
+    public String currentOutputDeviceLabel() {
+        if (config.outputDeviceIndex < 0 || config.outputDeviceIndex >= outputDevices.size()) return "За замовч.";
+        return outputDevices.get(config.outputDeviceIndex);
+    }
+
+    public String currentCameraLabel() {
+        if (cameraDevices.isEmpty() || config.cameraDeviceIndex < 0 || config.cameraDeviceIndex >= cameraDevices.size()) {
+            return "За замовч.";
+        }
+        return cameraDevices.get(config.cameraDeviceIndex);
+    }
+
+    public List<String> inputDevices() {
+        return java.util.Collections.unmodifiableList(inputDevices);
+    }
+
+    public List<String> outputDevices() {
+        return java.util.Collections.unmodifiableList(outputDevices);
+    }
+
+    public List<String> cameraDevices() {
+        return java.util.Collections.unmodifiableList(cameraDevices);
+    }
+
+    public void selectInputDevice(int index) {
+        if (index < -1 || index >= inputDevices.size()) index = -1;
+        config.inputDeviceIndex = index;
+        if (!loopbackHandle.equals(MemorySegment.NULL)) {
+            boolean wasTesting = micTesting;
+            stopMicMonitor();
+            ensureMicMonitorRunning();
+            micTesting = wasTesting;
+            syncLoopbackParams();
+        }
+        saveConfig();
+    }
+
+    public void selectOutputDevice(int index) {
+        if (index < -1 || index >= outputDevices.size()) index = -1;
+        config.outputDeviceIndex = index;
+        if (!loopbackHandle.equals(MemorySegment.NULL)) {
+            boolean wasTesting = micTesting;
+            stopMicMonitor();
+            ensureMicMonitorRunning();
+            micTesting = wasTesting;
+            syncLoopbackParams();
+        }
+        saveConfig();
+    }
+
+    public void selectCameraDevice(int index) {
+        if (index < -1 || index >= cameraDevices.size()) index = -1;
+        config.cameraDeviceIndex = index;
+        if (isCameraEnabled() && nativeReady && client.nativeApi() != null) {
+            webcam.start(client.nativeApi(), config.cameraDeviceIndex, config.backgroundFaceMask);
+        }
+        saveConfig();
+    }
+
+    public boolean isCameraEnabled() {
+        return config.videoEnabled || client.hud.cameraEnabled;
+    }
+
+    public boolean isVideoSupportedOnServer() {
+        if (client == null) return true;
+        String proto = client.hud.activeProtocol;
+        return !"SVC".equals(proto) && !"PLASMO".equals(proto);
+    }
+
+    public void setCameraEnabled(boolean enabled) {
+        config.videoEnabled = enabled;
+        client.hud.cameraEnabled = enabled;
+        if (enabled && nativeReady && client.nativeApi() != null) {
+            if (!webcam.start(client.nativeApi(), config.cameraDeviceIndex, config.backgroundFaceMask)) {
+                lastError = webcam.statusText();
+            } else {
+                lastError = "";
+            }
+        } else {
+            webcam.stop(client.nativeApi());
+            if (enabled && !nativeReady) {
+                lastError = "Rust engine offline";
+            }
+        }
+        saveConfig();
+    }
+
+    public void setFaceMask(boolean enabled) {
+        config.backgroundFaceMask = enabled;
+        webcam.setFaceMask(client.nativeApi(), enabled);
+        saveConfig();
+    }
+
+    public boolean canTestMic() {
+        return nativeReady && client != null;
+    }
+
+    public void toggleMicMute() {
+        if (client == null || client.hud.deafened) {
+            return;
+        }
+        client.hud.micMuted = !client.hud.micMuted;
+        syncLoopbackParams();
+    }
+
+    public void toggleDeafen() {
+        if (client == null) {
+            return;
+        }
+        if (!client.hud.deafened) {
+            micMutedBeforeDeafen = client.hud.micMuted;
+            client.hud.deafened = true;
+            client.hud.micMuted = true;
+        } else {
+            client.hud.deafened = false;
+            client.hud.micMuted = micMutedBeforeDeafen;
+        }
+        syncLoopbackParams();
+    }
+
+    public void toggleMicTest() {
+        if (micTesting) {
+            micTesting = false;
+            syncLoopbackParams();
+        } else {
+            if (!canTestMic()) {
+                return;
+            }
+            ensureMicMonitorRunning();
+            if (!loopbackHandle.equals(MemorySegment.NULL)) {
+                micTesting = true;
+                syncLoopbackParams();
+            }
+        }
+    }
+
+    private void ensureMicMonitorRunning() {
+        if (!nativeReady || client.nativeApi() == null || !loopbackHandle.equals(MemorySegment.NULL)) {
+            return;
+        }
+        try {
+            MemorySegment h = client.nativeApi().loopbackStart(config.inputDeviceIndex, config.outputDeviceIndex);
+            if (h.equals(MemorySegment.NULL)) {
+                lastError = "Не вдалося відкрити мікро";
+                return;
+            }
+            loopbackHandle = h;
+            lastError = "";
+            syncLoopbackParams();
+            System.out.println("[Atom] Live mic VAD monitor started (in=" + currentInputDeviceLabel()
+                    + ", out=" + currentOutputDeviceLabel() + ")");
+        } catch (Throwable t) {
+            lastError = t.getClass().getSimpleName();
+            System.out.println("[Atom] Mic monitor failed: " + t.getClass().getSimpleName() + ": " + t.getMessage());
+        }
+    }
+
+    public void stopMicTest() {
+        micTesting = false;
+        syncLoopbackParams();
+    }
+
+    private void stopMicMonitor() {
+        if (client != null && client.nativeApi() != null && !loopbackHandle.equals(MemorySegment.NULL)) {
+            try {
+                client.nativeApi().loopbackStop(loopbackHandle);
+                System.out.println("[Atom] Mic monitor stopped");
+            } catch (Throwable ignored) {}
+        }
+        loopbackHandle = MemorySegment.NULL;
+        micTesting = false;
+    }
+
+    public void syncLoopbackParams() {
+        if (loopbackHandle.equals(MemorySegment.NULL) || client.nativeApi() == null) return;
+        try {
+            boolean rnnoise = config.denoiserMode != AtomHudState.DenoiserMode.OFF;
+            boolean pttBlocked = config.pushToTalk && !pttActive;
+            // Allow local mic testing even when muted or fully deafened (network TX still checks mute/deafen)
+            boolean muted = !micTesting && (client.hud.micMuted || client.hud.deafened || pttBlocked);
+            // Speakers remain 100% silent unless explicit "Тест мікро" is enabled
+            float outVol = micTesting ? config.masterVolume : 0.0f;
+            client.nativeApi().loopbackSetParams(loopbackHandle, config.microphoneGain, outVol, rnnoise, muted);
+        } catch (Throwable ignored) {}
+    }
+
+    public float pollLiveVuLevel() {
+        if (!micTesting && client != null && (client.hud.micMuted || client.hud.deafened)) return 0f;
+        if (loopbackHandle.equals(MemorySegment.NULL) || client.nativeApi() == null) return 0f;
+        try {
+            return client.nativeApi().loopbackLevel(loopbackHandle);
+        } catch (Throwable t) {
+            return 0f;
+        }
+    }
+
+    public float pollSpeechProbability() {
+        if (!micTesting && client != null && (client.hud.micMuted || client.hud.deafened)) return 0f;
+        if (loopbackHandle.equals(MemorySegment.NULL) || client.nativeApi() == null) return 0f;
+        try {
+            return client.nativeApi().loopbackSpeechProb(loopbackHandle);
+        } catch (Throwable t) {
+            return 1f;
+        }
+    }
+
+    public void resetConfig() {
+        config.resetToDefaults();
+        client.hud.denoiserMode = config.denoiserMode;
+        setCameraEnabled(config.videoEnabled);
+        syncLoopbackParams();
+        saveConfig();
+    }
+
+    private String rawChord(KeyAction action) {
+        return switch (action) {
+            case OPEN_UI -> config.keyOpenUi;
+            case TOGGLE_MUTE -> config.keyToggleMute;
+            case TOGGLE_DEAFEN -> config.keyToggleDeafen;
+            case TOGGLE_CAMERA -> config.keyToggleCamera;
+            case PUSH_TO_TALK -> config.keyPushToTalk;
+        };
+    }
+
+    private void setRawChord(KeyAction action, String value) {
+        String v = value == null ? "" : value;
+        switch (action) {
+            case OPEN_UI -> config.keyOpenUi = v;
+            case TOGGLE_MUTE -> config.keyToggleMute = v;
+            case TOGGLE_DEAFEN -> config.keyToggleDeafen = v;
+            case TOGGLE_CAMERA -> config.keyToggleCamera = v;
+            case PUSH_TO_TALK -> config.keyPushToTalk = v;
+        }
+    }
+
+    private static boolean isModifierKey(InputConstants.Key key) {
+        if (key == null || key.getType() != InputConstants.Type.KEYBOARD) return false;
+        int c = key.getValue();
+        return c == InputConstants.KEY_LCONTROL || c == InputConstants.KEY_RCONTROL
+                || c == InputConstants.KEY_LSHIFT || c == InputConstants.KEY_RSHIFT
+                || c == InputConstants.KEY_LALT || c == InputConstants.KEY_RALT
+                || c == InputConstants.KEY_LGUI || c == InputConstants.KEY_RGUI;
+    }
+
+    private List<InputConstants.Key> parseChord(KeyAction action) {
+        String raw = rawChord(action);
+        if (raw == null || raw.isBlank()) return List.of();
+        if ("NONE".equalsIgnoreCase(raw.trim())) return List.of();
+        List<InputConstants.Key> list = new ArrayList<>();
+        for (String part : raw.split("\\+")) {
+            String trimmed = part.trim();
+            if (trimmed.isEmpty()) continue;
+            try {
+                InputConstants.Key k = InputConstants.getKey(trimmed);
+                if (k != null && !k.equals(InputConstants.UNKNOWN) && !list.contains(k)) {
+                    list.add(k);
+                }
+            } catch (Throwable ignored) {}
+        }
+        return list;
+    }
+
+    private boolean isKeyDown(InputConstants.Key key, KeyMapping vanilla) {
+        if (key == null || key.equals(InputConstants.UNKNOWN)) return false;
+        try {
+            if (key.getType() == InputConstants.Type.KEYBOARD) {
+                return key.getValue() > 0 && InputConstants.isKeyDown(key.getValue());
+            }
+            if (vanilla != null && key.equals(KeyMappingHelper.getBoundKeyOf(vanilla))) {
+                return vanilla.isDown();
+            }
+            Minecraft mc = Minecraft.getInstance();
+            return switch (key.getValue()) {
+                case InputConstants.MOUSE_BUTTON_LEFT -> mc.mouseHandler.isLeftPressed();
+                case InputConstants.MOUSE_BUTTON_RIGHT -> mc.mouseHandler.isRightPressed();
+                case InputConstants.MOUSE_BUTTON_MIDDLE -> mc.mouseHandler.isMiddlePressed();
+                default -> false;
+            };
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    private boolean consumeAction(KeyAction action, boolean noScreen) {
+        ChordBinding b = bindings.get(action);
+        if (b == null) return false;
+        String raw = rawChord(action);
+        if ("NONE".equalsIgnoreCase(raw)) {
+            while (b.vanilla.consumeClick()) {}
+            b.prevDown = false;
+            return false;
+        }
+        List<InputConstants.Key> chord = parseChord(action);
+        if (chord.size() <= 1) {
+            b.prevDown = false;
+            return b.vanilla.consumeClick();
+        }
+        while (b.vanilla.consumeClick()) {}
+        if (!noScreen) {
+            b.prevDown = false;
+            return false;
+        }
+        boolean allDown = true;
+        for (InputConstants.Key k : chord) {
+            if (!isKeyDown(k, b.vanilla)) {
+                allDown = false;
+                break;
+            }
+        }
+        boolean triggered = allDown && !b.prevDown;
+        b.prevDown = allDown;
+        return triggered;
+    }
+
+    public String actionBindLabel(KeyAction action) {
+        String raw = rawChord(action);
+        if ("NONE".equalsIgnoreCase(raw)) return "Не признач.";
+        List<InputConstants.Key> chord = parseChord(action);
+        if (!chord.isEmpty()) {
+            StringBuilder sb = new StringBuilder();
+            for (InputConstants.Key k : chord) {
+                if (!sb.isEmpty()) sb.append(" + ");
+                sb.append(k.getDisplayName().getString());
+            }
+            return sb.toString();
+        }
+        ChordBinding b = bindings.get(action);
+        if (b == null) return "Не признач.";
+        try {
+            return b.vanilla.getTranslatedKeyMessage().getString();
+        } catch (Throwable t) {
+            return "Не признач.";
+        }
+    }
+
+    public void setActionChord(KeyAction action, List<InputConstants.Key> keys) {
+        ChordBinding b = bindings.get(action);
+        if (b == null) return;
+        List<InputConstants.Key> sorted = new ArrayList<>();
+        for (InputConstants.Key k : keys) {
+            if (isModifierKey(k) && !sorted.contains(k)) sorted.add(k);
+        }
+        for (InputConstants.Key k : keys) {
+            if (!isModifierKey(k) && !sorted.contains(k)) sorted.add(k);
+        }
+        if (sorted.size() > 3) {
+            sorted = sorted.subList(0, 3);
+        }
+        if (sorted.isEmpty()) {
+            setRawChord(action, "NONE");
+            try {
+                b.vanilla.setKey(InputConstants.UNKNOWN);
+                KeyMapping.resetMapping();
+            } catch (Throwable ignored) {}
+        } else {
+            StringBuilder sb = new StringBuilder();
+            for (InputConstants.Key k : sorted) {
+                if (!sb.isEmpty()) sb.append('+');
+                sb.append(k.getName());
+            }
+            setRawChord(action, sb.toString());
+            // Sync last key (typically the main key or Mouse 4/5) to vanilla KeyMapping for SDL3 mouse tracking
+            try {
+                b.vanilla.setKey(sorted.get(sorted.size() - 1));
+                KeyMapping.resetMapping();
+            } catch (Throwable ignored) {}
+        }
+        saveConfig();
+        try { Minecraft.getInstance().options.save(); } catch (Throwable ignored) {}
+    }
+
+    public void resetActionBind(KeyAction action) {
+        ChordBinding b = bindings.get(action);
+        if (b == null) return;
+        setRawChord(action, "");
+        try {
+            b.vanilla.setKey(InputConstants.Type.KEYBOARD.getOrCreate(action.defaultKey()));
+            KeyMapping.resetMapping();
+        } catch (Throwable ignored) {}
+        saveConfig();
+        try { Minecraft.getInstance().options.save(); } catch (Throwable ignored) {}
+    }
+
+    public void saveConfig() {
+        if (configFile != null) config.save(configFile);
+    }
+
+    public AtomClientCore client() { return client; }
+    public AtomConfig config() { return config; }
+    public AtomGroupState groupState() { return groups; }
+    public boolean isNativeReady() { return nativeReady; }
+    public boolean isSoundPhysicsActive() { return soundPhysics.isActive(); }
+    public boolean isMicTesting() { return micTesting; }
+    /**
+     * Direct hardware key polling (sub-millisecond latency) with a configurable release tail
+     * so the last syllable is never clipped when releasing Push-to-Talk.
+     */
+    private boolean pollPttActive(net.minecraft.client.Minecraft mc) {
+        ChordBinding b = bindings.get(KeyAction.PUSH_TO_TALK);
+        if (b == null) return false;
+        String raw = rawChord(KeyAction.PUSH_TO_TALK);
+        boolean down = false;
+        if (!"NONE".equalsIgnoreCase(raw)) {
+            List<InputConstants.Key> chord = parseChord(KeyAction.PUSH_TO_TALK);
+            if (chord.size() >= 2) {
+                down = true;
+                for (InputConstants.Key k : chord) {
+                    if (!isKeyDown(k, b.vanilla)) {
+                        down = false;
+                        break;
+                    }
+                }
+            } else {
+                try {
+                    InputConstants.Key bound = KeyMappingHelper.getBoundKeyOf(b.vanilla);
+                    if (bound != null && bound.getType() == InputConstants.Type.KEYBOARD) {
+                        int code = bound.getValue();
+                        boolean isPrintable = code >= InputConstants.KEY_SPACE && code <= InputConstants.KEY_Z;
+                        if (code > 0 && (!isPrintable || b.vanilla.isDown())) {
+                            down = InputConstants.isKeyDown(code);
+                        }
+                    } else {
+                        down = b.vanilla.isDown();
+                    }
+                } catch (Throwable t) {
+                    down = b.vanilla.isDown();
+                }
+            }
+        }
+        long now = System.currentTimeMillis();
+        if (down) {
+            lastPttDownMs = now;
+        }
+        boolean next = down || (lastPttDownMs > 0L && (now - lastPttDownMs) <= Math.max(0, config.pttHoldMs));
+        if (next != pttActive) {
+            pttActive = next;
+            if (config.pushToTalk) {
+                syncLoopbackParams();
+            }
+        }
+        return next;
+    }
+
+    public boolean isSpeaking() {
+        if (client == null || client.hud.micMuted || client.hud.deafened) return false;
+        net.minecraft.client.Minecraft mc = net.minecraft.client.Minecraft.getInstance();
+        if (config.pushToTalk) {
+            return pollPttActive(mc);
+        }
+        long now = System.currentTimeMillis();
+        if (pollLiveVuLevel() >= config.vadThreshold && pollSpeechProbability() >= 0.45f) {
+            lastVadSpeakMs = now;
+            return true;
+        }
+        // Smooth 240 ms VAD hangover so the indicator doesn't stutter between words
+        return lastVadSpeakMs > 0L && (now - lastVadSpeakMs) <= 240L;
+    }
+
+    /** Normalized speaking intensity (0..1) driving dynamic HUD glow strength. */
+    public float liveVoiceStrength() {
+        if (!isSpeaking()) return 0.0f;
+        float vu = pollLiveVuLevel();
+        if (config.pushToTalk && vu < config.vadThreshold) {
+            return 0.55f; // clear gentle glow while holding PTT even before loud speech
+        }
+        float norm = vu / Math.max(0.05f, config.vadThreshold * 2.5f);
+        return Math.max(0.35f, Math.min(1.0f, norm));
+    }
+    public String lastError() { return lastError; }
+    public int abiVersion() { return abiVersion; }
+    public int audioInCount() { return inputDevices.size(); }
+    public int audioOutCount() { return outputDevices.size(); }
+    public int cameraCount() { return cameraDevices.size(); }
+    public RemoteVideoManager remoteVideo() { return remoteVideo; }
+
+    public boolean isEntityVideoHidden(int entityId) {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.level == null) return false;
+        if (!(mc.level.getEntity(entityId) instanceof Player p)) return false;
+        return config.hiddenVideoPlayers.contains(p.getUUID());
+    }
+
+    public void createGroup(String name, String password) {
+        if (!compatClientHandle.equals(MemorySegment.NULL) && CompatPayloads.isSvcRegistered()) {
+            CompatPayloads.sendSvcCreateGroup(name, password);
+            return;
+        }
+        if (serverSyncedGroups && !udpClientHandle.equals(MemorySegment.NULL)) {
+            try {
+                ClientPlayNetworking.send(new GroupActionPayload(GroupActionPayload.OP_CREATE, "", name, password));
+                return;
+            } catch (Throwable ignored) {}
+        }
+        groups.createGroup(name, password);
+    }
+
+    public boolean joinGroup(String groupId, String password) {
+        if (!compatClientHandle.equals(MemorySegment.NULL) && CompatPayloads.isSvcRegistered()) {
+            try {
+                CompatPayloads.sendSvcJoinGroup(UUID.fromString(groupId), password);
+                return true;
+            } catch (IllegalArgumentException ignored) {}
+        }
+        if (serverSyncedGroups && !udpClientHandle.equals(MemorySegment.NULL)) {
+            try {
+                ClientPlayNetworking.send(new GroupActionPayload(GroupActionPayload.OP_JOIN, groupId, "", password));
+                return true;
+            } catch (Throwable ignored) {}
+        }
+        return groups.joinGroup(groupId, password);
+    }
+
+    public void leaveGroup() {
+        if (!compatClientHandle.equals(MemorySegment.NULL) && CompatPayloads.isSvcRegistered()) {
+            CompatPayloads.sendSvcLeaveGroup();
+            return;
+        }
+        if (serverSyncedGroups && !udpClientHandle.equals(MemorySegment.NULL)) {
+            try {
+                ClientPlayNetworking.send(new GroupActionPayload(GroupActionPayload.OP_LEAVE, "", "", ""));
+                return;
+            } catch (Throwable ignored) {}
+        }
+        groups.leaveGroup();
+    }
+
+    private void onSessionInit(Minecraft mc, SessionInitPayload init) {
+        disconnectMultiplayer();
+        if (!nativeReady || client == null || client.nativeApi() == null) return;
+        String host = init.udpHost();
+        if (host == null || host.isBlank()) {
+            ServerData data = mc.getCurrentServer();
+            if (data != null && data.ip != null && !data.ip.isBlank()) {
+                String raw = data.ip.trim();
+                int colon = raw.lastIndexOf(':');
+                host = (colon > 0 && !raw.contains("]")) ? raw.substring(0, colon) : raw;
+            } else {
+                host = "127.0.0.1";
+            }
+        }
+        try {
+            MemorySegment h = client.nativeApi().clientCreateAddr(
+                    host, init.udpPort(), init.senderId(), init.mediaKey(), init.controlKey(), AtomHandshake.UNIVERSAL_BASELINE);
+            if (!h.equals(MemorySegment.NULL)) {
+                this.udpClientHandle = h;
+                this.client.hud.activeProtocol = "ATOM";
+                client.nativeApi().clientSendKeepalive(h);
+                System.out.println("[Atom] Connected UDP to " + host + ":" + init.udpPort() + " (senderId=" + init.senderId() + ")");
+            }
+        } catch (Throwable t) {
+            System.out.println("[Atom] UDP connect failed: " + t.getMessage());
+        }
+    }
+
+    private void onPeerKey(PeerKeyPayload pk) {
+        if (!nativeReady || client == null || client.nativeApi() == null) return;
+        AtomNative api = client.nativeApi();
+        if (pk.removed()) {
+            remoteVideo.removePeer(pk.peerId());
+            if (!udpClientHandle.equals(MemorySegment.NULL)) {
+                try { api.clientRemovePeerKey(udpClientHandle, pk.peerId()); } catch (Throwable ignored) {}
+            }
+            if (!loopbackHandle.equals(MemorySegment.NULL)) {
+                try { api.loopbackRemovePeer(loopbackHandle, pk.peerId()); } catch (Throwable ignored) {}
+            }
+        } else {
+            remoteVideo.registerPeer(pk.peerId(), pk.playerUuid(), pk.playerName());
+            if (!udpClientHandle.equals(MemorySegment.NULL)) {
+                try { api.clientAddPeerKey(udpClientHandle, pk.peerId(), pk.mediaKey()); } catch (Throwable ignored) {}
+            }
+        }
+    }
+
+    private void onGroupSync(GroupSyncPayload sync) {
+        serverSyncedGroups = true;
+        List<AtomGroupState.GroupInfo> list = new ArrayList<>(sync.groups().size());
+        for (AtomPayloads.GroupEntry e : sync.groups()) {
+            list.add(new AtomGroupState.GroupInfo(e.id(), e.name(), e.passwordProtected(), e.memberCount()));
+        }
+        groups.replaceFromServer(list, sync.activeGroupId());
+    }
+
+    private void detectCompatProtocol() {
+        try {
+            var sendable = ClientPlayNetworking.getSendable();
+            for (Identifier id : sendable) {
+                String s = id.toString();
+                if (s.startsWith("voicechat:")) {
+                    client.hud.activeProtocol = "SVC";
+                    if (webcam.isRunning() && client.nativeApi() != null) {
+                        webcam.stop(client.nativeApi());
+                    }
+                    return;
+                }
+                if (s.startsWith("plasmo:voice")) {
+                    client.hud.activeProtocol = "PLASMO";
+                    if (webcam.isRunning() && client.nativeApi() != null) {
+                        webcam.stop(client.nativeApi());
+                    }
+                    return;
+                }
+            }
+        } catch (Throwable ignored) {}
+        if (client != null) client.hud.activeProtocol = "NONE";
+    }
+
+    private void onSvcSecret(Minecraft mc, SvcSecretPayload secret) {
+        if (!nativeReady || client == null || client.nativeApi() == null) return;
+        disconnectMultiplayer();
+        String host = secret.voiceHost();
+        if (host == null || host.isBlank()) {
+            ServerData data = mc.getCurrentServer();
+            if (data != null && data.ip != null && !data.ip.isBlank()) {
+                String raw = data.ip.trim();
+                int colon = raw.lastIndexOf(':');
+                host = (colon > 0 && !raw.contains("]")) ? raw.substring(0, colon) : raw;
+            } else {
+                host = "127.0.0.1";
+            }
+        }
+        try {
+            MemorySegment h = client.nativeApi().compatCreate(
+                    0, host, secret.serverPort(), uuidToBytes(secret.playerUuid()), secret.secret());
+            if (!h.equals(MemorySegment.NULL)) {
+                this.compatClientHandle = h;
+                this.client.hud.activeProtocol = "SVC";
+                if (webcam.isRunning()) {
+                    webcam.stop(client.nativeApi());
+                }
+                if (!loopbackHandle.equals(MemorySegment.NULL)) {
+                    client.nativeApi().loopbackSetOpusMode(loopbackHandle, true);
+                }
+                client.nativeApi().compatSendKeepalive(h);
+                System.out.println("[Atom] Connected standalone SVC 2.6.x (AES-128-GCM + Opus) to "
+                        + host + ":" + secret.serverPort());
+            }
+        } catch (Throwable t) {
+            System.out.println("[Atom] SVC compat connect failed: " + t.getMessage());
+        }
+    }
+
+    private void onSvcAddGroup(SvcAddGroupPayload g) {
+        if (g.hidden()) return;
+        serverSyncedGroups = true;
+        svcGroups.put(g.id(), new AtomGroupState.GroupInfo(g.id().toString(), g.name(), g.hasPassword(), 1));
+        syncSvcGroupsToState();
+    }
+
+    private void onSvcRemoveGroup(SvcRemoveGroupPayload g) {
+        svcGroups.remove(g.groupId());
+        if (g.groupId().equals(svcActiveGroupId)) {
+            svcActiveGroupId = null;
+        }
+        syncSvcGroupsToState();
+    }
+
+    private void onSvcJoinedGroup(SvcJoinedGroupPayload g) {
+        if (!g.wrongPassword()) {
+            svcActiveGroupId = g.groupId();
+            syncSvcGroupsToState();
+        }
+    }
+
+    private void syncSvcGroupsToState() {
+        groups.replaceFromServer(new ArrayList<>(svcGroups.values()),
+                svcActiveGroupId == null ? "" : svcActiveGroupId.toString());
+    }
+
+    private void onPlasmoPacket(PlasmoV2Payload packet) {
+        if (client != null && "NONE".equals(client.hud.activeProtocol)) {
+            client.hud.activeProtocol = "PLASMO";
+            if (webcam.isRunning() && client.nativeApi() != null) {
+                webcam.stop(client.nativeApi());
+            }
+        }
+    }
+
+    private static byte[] uuidToBytes(UUID id) {
+        ByteBuffer bb = ByteBuffer.allocate(16);
+        bb.putLong(id.getMostSignificantBits());
+        bb.putLong(id.getLeastSignificantBits());
+        return bb.array();
+    }
+
+    private static UUID bytesToUuid(byte[] bytes) {
+        if (bytes == null || bytes.length < 16) return new UUID(0L, 0L);
+        ByteBuffer bb = ByteBuffer.wrap(bytes, 0, 16);
+        return new UUID(bb.getLong(), bb.getLong());
+    }
+
+    private int compatPeerIdFor(UUID uuid) {
+        return compatPeerIds.computeIfAbsent(uuid, k -> {
+            int id = nextCompatPeerId++;
+            compatUuidByPeer.put(id, k);
+            return id;
+        });
+    }
+
+    private void disconnectMultiplayer() {
+        serverSyncedGroups = false;
+        remoteVideo.clear();
+        compatPeerIds.clear();
+        compatUuidByPeer.clear();
+        svcGroups.clear();
+        svcActiveGroupId = null;
+        if (client != null && client.nativeApi() != null) {
+            if (!udpClientHandle.equals(MemorySegment.NULL)) {
+                try { client.nativeApi().clientDestroy(udpClientHandle); } catch (Throwable ignored) {}
+            }
+            if (!compatClientHandle.equals(MemorySegment.NULL)) {
+                try { client.nativeApi().compatDestroy(compatClientHandle); } catch (Throwable ignored) {}
+            }
+            if (!loopbackHandle.equals(MemorySegment.NULL)) {
+                try { client.nativeApi().loopbackSetOpusMode(loopbackHandle, false); } catch (Throwable ignored) {}
+            }
+        }
+        udpClientHandle = MemorySegment.NULL;
+        compatClientHandle = MemorySegment.NULL;
+        if (client != null) {
+            client.hud.activeProtocol = "NONE";
+            client.hud.udpPingMs = 0;
+            client.hud.packetLossPercent = 0f;
+            client.hud.rxBitrateKbps = 0;
+            client.hud.txBitrateKbps = 0;
+        }
+    }
+
+    private void tickMultiplayer(Minecraft mc, boolean newCamFrame) {
+        if (client == null || client.nativeApi() == null) return;
+        AtomNative api = client.nativeApi();
+
+        // Standalone SVC / Plasmo Voice compat loop (Opus 48 kHz + AES-128-GCM + 3D mixer + SPR)
+        if (!compatClientHandle.equals(MemorySegment.NULL)) {
+            tickCounter++;
+            if (!loopbackHandle.equals(MemorySegment.NULL)) {
+                try {
+                    boolean speaking = isSpeaking();
+                    boolean whisper = (voiceModeIdx == 0);
+                    int drained = 0;
+                    while (drained++ < 4) {
+                        int n = api.loopbackPollTxAudio(loopbackHandle, txAudioScratch, 4096);
+                        if (n <= 0) break;
+                        if (speaking && !client.hud.micMuted && !client.hud.deafened) {
+                            byte[] pkt = txAudioScratch.asSlice(0, n).toArray(ValueLayout.JAVA_BYTE);
+                            api.compatSendAudio(compatClientHandle, whisper, pkt);
+                        }
+                    }
+                } catch (Throwable ignored) {}
+            }
+            try {
+                for (int i = 0; i < 16; i++) {
+                    AtomNative.PolledCompatAudio a = api.compatPollAudio(compatClientHandle, 4096);
+                    if (a == null) break;
+                    if (client.hud.deafened || loopbackHandle.equals(MemorySegment.NULL)) continue;
+                    UUID senderUuid = bytesToUuid(a.senderUuid());
+                    if (config.mutedPlayers.contains(senderUuid)) continue;
+                    int peerId = compatPeerIdFor(senderUuid);
+                    api.loopbackPushRxAudio(loopbackHandle, peerId, a.payload());
+                }
+            } catch (Throwable ignored) {}
+            if (tickCounter % 2 == 0 && mc.level != null && mc.player != null) {
+                runSceneScanner(mc, api);
+            }
+            if (tickCounter % 20 == 0) {
+                try { api.compatSendKeepalive(compatClientHandle); } catch (Throwable ignored) {}
+            }
+            return;
+        }
+
+        if (udpClientHandle.equals(MemorySegment.NULL)) return;
+        tickCounter++;
+
+        // 1) Drain outgoing mic audio frames when speaking
+        if (!loopbackHandle.equals(MemorySegment.NULL)) {
+            try {
+                boolean speaking = isSpeaking();
+                byte mode = groups.activeGroup() != null ? AtomHandshake.AUDIO_MODE_GROUP : (byte) voiceModeIdx;
+                int drained = 0;
+                while (drained++ < 4) {
+                    int n = api.loopbackPollTxAudio(loopbackHandle, txAudioScratch, 4096);
+                    if (n <= 0) break;
+                    if (speaking && !client.hud.micMuted && !client.hud.deafened) {
+                        byte[] pkt = txAudioScratch.asSlice(0, n).toArray(ValueLayout.JAVA_BYTE);
+                        api.clientSendAudio(udpClientHandle, mode, pkt);
+                    }
+                }
+            } catch (Throwable ignored) {}
+        }
+
+        // 2) Send compressed webcam frame (gated by DynamicFpsController)
+        if (newCamFrame && isCameraEnabled() && webcam.isLive() && !webcam.cameraHandle().equals(MemorySegment.NULL)) {
+            try {
+                int encLen = api.videoEncodeRgba(
+                        webcam.cameraHandle(),
+                        webcam.lastFrameW(),
+                        webcam.lastFrameH(),
+                        webcam.rgbaBuffer(),
+                        webcam.lastFrameBytes(),
+                        System.currentTimeMillis(),
+                        isSpeaking(),
+                        txVideoScratch,
+                        65536
+                );
+                if (encLen > 0) {
+                    byte[] payload = txVideoScratch.asSlice(0, encLen).toArray(ValueLayout.JAVA_BYTE);
+                    api.clientSendVideoFrame(
+                            udpClientHandle,
+                            AtomHandshake.VIDEO_CODEC_H264,
+                            AtomHandshake.SPATIAL_MID,
+                            AtomHandshake.TEMPORAL_15_FPS,
+                            true,
+                            (int) (System.nanoTime() / 1000L),
+                            payload
+                    );
+                }
+            } catch (Throwable ignored) {}
+        }
+
+        // 3) Poll incoming peer audio frames -> 3D spatial mixer
+        try {
+            for (int i = 0; i < 16; i++) {
+                AtomNative.PolledAudio a = api.clientPollAudio(udpClientHandle, 4096);
+                if (a == null) break;
+                if (client.hud.deafened || loopbackHandle.equals(MemorySegment.NULL)) continue;
+                UUID peerUuid = remoteVideo.uuidForSender(a.senderId());
+                if (peerUuid != null && config.mutedPlayers.contains(peerUuid)) continue;
+                api.loopbackPushRxAudio(loopbackHandle, a.senderId(), a.payload());
+            }
+        } catch (Throwable ignored) {}
+
+        // 4) Poll incoming peer video frames -> RemoteVideoManager
+        try {
+            for (int i = 0; i < 4; i++) {
+                AtomNative.PolledVideo v = api.clientPollVideoFrame(udpClientHandle, 65536);
+                if (v == null) break;
+                UUID peerUuid = remoteVideo.uuidForSender(v.senderId());
+                if (peerUuid != null && config.hiddenVideoPlayers.contains(peerUuid)) continue;
+                remoteVideo.onEncodedFrame(api, v.senderId(), v.payload());
+            }
+        } catch (Throwable ignored) {}
+
+        // 5) Scene Scanner every 2 ticks (~100 ms): distance, pan, occlusion, cave reverb, screen_px
+        if (tickCounter % 2 == 0 && mc.level != null && mc.player != null) {
+            runSceneScanner(mc, api);
+        }
+
+        // 6) Keepalive + real telemetry every 20 ticks (~1 s)
+        if (tickCounter % 20 == 0) {
+            try {
+                api.clientSendKeepalive(udpClientHandle);
+                AtomNative.ClientStats s = api.clientStats(udpClientHandle);
+                client.hud.udpPingMs = s.pingMs();
+                client.hud.packetLossPercent = s.lossPct();
+                client.hud.rxBitrateKbps = s.rxKbps();
+                client.hud.txBitrateKbps = s.txKbps();
+                client.hud.activeVideoCodec = s.videoCodec() == 1 ? "AV1" : "H.264";
+            } catch (Throwable ignored) {}
+        }
+    }
+
+    private void runSceneScanner(Minecraft mc, AtomNative api) {
+        Vec3 eye = mc.player.getEyePosition();
+        float yawRad = (float) Math.toRadians(mc.player.getYRot());
+        double rightX = -Math.cos(yawRad);
+        double rightZ = -Math.sin(yawRad);
+        float maxDist = Math.max(8f, config.videoMaxDistance * 2.5f);
+        float attenFactor = soundPhysics.attenuationFactor();
+        float roomSize = soundPhysics.evaluateReverbRoomSize(mc, eye);
+        if (roomSize < 0f) {
+            roomSize = estimateCaveRoomSize(mc, mc.player.blockPosition());
+        }
+
+        for (AbstractClientPlayer p : mc.level.players()) {
+            if (p.getUUID().equals(mc.player.getUUID())) continue;
+            Integer senderId = !compatClientHandle.equals(MemorySegment.NULL)
+                    ? compatPeerIds.get(p.getUUID())
+                    : remoteVideo.senderIdForUuid(p.getUUID());
+            if (senderId == null) continue;
+
+            Vec3 targetEye = p.getEyePosition();
+            double dx = targetEye.x - eye.x;
+            double dy = targetEye.y - eye.y;
+            double dz = targetEye.z - eye.z;
+            double dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
+
+            float pan = dist > 0.01 ? (float) ((dx * rightX + dz * rightZ) / dist) : 0f;
+            double normDist = Math.max(0.0, Math.min(1.0, dist / maxDist));
+            float baseVol = Math.max(0f, 1.0f - (float) Math.pow(normDist, 1.0 / attenFactor));
+            float vol = config.mutedPlayers.contains(p.getUUID()) ? 0f : baseVol * config.playerVolume(p.getUUID());
+
+            float occlusion = soundPhysics.evaluateOcclusion(mc, eye, targetEye);
+            if (occlusion < 0f) {
+                occlusion = 0f;
+                try {
+                    BlockHitResult hit = mc.level.clip(new ClipContext(eye, targetEye, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, mc.player));
+                    if (hit.getType() == HitResult.Type.BLOCK) {
+                        occlusion = 0.72f;
+                    }
+                } catch (Throwable ignored) {}
+            }
+
+            int screenPx = (int) Math.max(0, Math.min(480, 180.0 / Math.max(1.0, dist)));
+            int visFlags = config.hiddenVideoPlayers.contains(p.getUUID()) ? 1 : 0;
+
+            try {
+                if (!loopbackHandle.equals(MemorySegment.NULL)) {
+                    api.loopbackSetPeerSpatial(loopbackHandle, senderId, vol, pan, occlusion, roomSize);
+                }
+                if (!udpClientHandle.equals(MemorySegment.NULL)) {
+                    api.clientSendVisibility(udpClientHandle, senderId, screenPx, Math.round(occlusion * 255f), visFlags);
+                }
+            } catch (Throwable ignored) {}
+        }
+    }
+
+    private float estimateCaveRoomSize(Minecraft mc, BlockPos pos) {
+        if (mc.level == null) return 0f;
+        try {
+            if (mc.level.canSeeSky(pos.above())) return 0f;
+            int solid = 0;
+            for (int dx = -2; dx <= 2; dx += 2) {
+                for (int dz = -2; dz <= 2; dz += 2) {
+                    if (!mc.level.getBlockState(pos.offset(dx, 2, dz)).isAir()) solid++;
+                }
+            }
+            return Math.min(1f, solid / 9f);
+        } catch (Throwable t) {
+            return 0f;
+        }
+    }
+
+    public WebcamTextureManager webcam() { return webcam; }
+    public String voiceModeLabel() { return VOICE_MODES[voiceModeIdx]; }
+    public void cycleVoiceMode() { voiceModeIdx = (voiceModeIdx + 1) % VOICE_MODES.length; }
+}

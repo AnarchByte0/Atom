@@ -1,0 +1,121 @@
+use crate::status::{AtomStatus, ffi_guard, ffi_guard_ptr, ffi_guard_void};
+use atom_compat::{BackendKind, CompatUdpClient};
+use std::ptr;
+use std::slice;
+
+pub struct CompatClientHandle(CompatUdpClient);
+
+/// Creates a live SVC (`kind=1`) or Plasmo Voice (`kind=2`) UDP compatibility client.
+///
+/// # Safety
+/// `host_ptr` must point to `host_len` UTF-8 bytes; UUID pointers must point to 16 readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn atom_compat_create(
+    kind: u8,
+    host_ptr: *const u8,
+    host_len: usize,
+    port: u16,
+    player_uuid_ptr: *const u8,
+    secret_uuid_ptr: *const u8,
+) -> *mut CompatClientHandle {
+    ffi_guard_ptr(|| {
+        if host_ptr.is_null() || player_uuid_ptr.is_null() || secret_uuid_ptr.is_null() {
+            return ptr::null_mut();
+        }
+        let host_bytes = unsafe { slice::from_raw_parts(host_ptr, host_len) };
+        let Ok(host) = std::str::from_utf8(host_bytes) else {
+            return ptr::null_mut();
+        };
+        let mut player_uuid = [0u8; 16];
+        let mut secret_uuid = [0u8; 16];
+        unsafe {
+            player_uuid.copy_from_slice(slice::from_raw_parts(player_uuid_ptr, 16));
+            secret_uuid.copy_from_slice(slice::from_raw_parts(secret_uuid_ptr, 16));
+        }
+        let backend_kind = match kind {
+            2 => BackendKind::PlasmoCompat,
+            _ => BackendKind::SvcCompat,
+        };
+        match CompatUdpClient::connect(backend_kind, host, port, player_uuid, secret_uuid) {
+            Ok(client) => Box::into_raw(Box::new(CompatClientHandle(client))),
+            Err(_) => ptr::null_mut(),
+        }
+    })
+}
+
+/// # Safety
+/// `handle` must be valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn atom_compat_send_keepalive(handle: *mut CompatClientHandle) -> i32 {
+    ffi_guard(|| {
+        if handle.is_null() {
+            return AtomStatus::NullPtr as i32;
+        }
+        match unsafe { (*handle).0.send_keepalive() } {
+            Ok(()) => AtomStatus::Ok as i32,
+            Err(_) => AtomStatus::NetworkError as i32,
+        }
+    })
+}
+
+/// # Safety
+/// `handle` and `payload_ptr` must be valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn atom_compat_send_audio(
+    handle: *mut CompatClientHandle,
+    whispering: u8,
+    payload_ptr: *const u8,
+    payload_len: usize,
+) -> i32 {
+    ffi_guard(|| {
+        if handle.is_null() || payload_ptr.is_null() {
+            return AtomStatus::NullPtr as i32;
+        }
+        let payload = unsafe { slice::from_raw_parts(payload_ptr, payload_len) };
+        match unsafe { (*handle).0.send_audio(whispering != 0, payload) } {
+            Ok(()) => AtomStatus::Ok as i32,
+            Err(_) => AtomStatus::NetworkError as i32,
+        }
+    })
+}
+
+/// Polls an incoming compat voice frame. Returns `0` if none, bytes written `>0`, or `<0` on error.
+///
+/// # Safety
+/// All pointers must be valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn atom_compat_poll_audio(
+    handle: *mut CompatClientHandle,
+    out_sender_uuid: *mut u8,
+    out_buf: *mut u8,
+    out_cap: usize,
+) -> i32 {
+    ffi_guard(|| {
+        if handle.is_null() || out_sender_uuid.is_null() || out_buf.is_null() {
+            return AtomStatus::NullPtr as i32;
+        }
+        let Some(frame) = (unsafe { (*handle).0.poll_audio() }) else {
+            return 0;
+        };
+        if frame.opus_payload.len() > out_cap {
+            return AtomStatus::BufferTooSmall as i32;
+        }
+        unsafe {
+            ptr::copy_nonoverlapping(frame.sender_uuid.as_ptr(), out_sender_uuid, 16);
+            ptr::copy_nonoverlapping(frame.opus_payload.as_ptr(), out_buf, frame.opus_payload.len());
+        }
+        frame.opus_payload.len() as i32
+    })
+}
+
+/// # Safety
+/// `handle` must be null or a valid pointer returned by `atom_compat_create`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn atom_compat_destroy(handle: *mut CompatClientHandle) {
+    ffi_guard_void(|| {
+        if handle.is_null() {
+            return;
+        }
+        let _ = unsafe { Box::from_raw(handle) };
+    });
+}

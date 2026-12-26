@@ -1,0 +1,188 @@
+package dev.atom.voice.fabric.ui;
+
+import dev.atom.voice.config.AtomConfig;
+import dev.atom.voice.fabric.AtomFabricMod;
+import dev.atom.voice.fabric.ui.AtomWidgets.AtomButton;
+import dev.atom.voice.fabric.ui.AtomWidgets.AtomSlider;
+import dev.atom.voice.ui.AtomHudState;
+import net.minecraft.client.gui.Font;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
+
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * Dedicated Audio settings tab (`Звук`): mic/sound toggles, mic test + VU meter,
+ * device pickers, gain/volume/VAD sliders, denoiser, and activation mode.
+ * All hotkeys (including 2-key / 3-key combos) are configured in vanilla Controls -> Atom.
+ */
+public final class AudioTab implements AtomTab {
+    private static final String DD_INPUT = "audio_in";
+    private static final String DD_OUTPUT = "audio_out";
+
+    @Override
+    public String title() {
+        return "Звук";
+    }
+
+    @Override
+    public void build(Context ctx, int x, int y, int w, int h) {
+        AtomFabricMod mod = ctx.mod();
+        AtomHudState hud = mod.client().hud;
+        AtomConfig cfg = mod.config();
+        AtomDropdown dd = ctx.dropdown();
+
+        // Row 1: 2 unified audio hardware toggles (y+4, h=20, w=195 matching CameraTab)
+        int btnY = y + 4;
+        int btnW = (w - 6) / 2;
+
+        ctx.addWidget().accept(AtomButton.iconToggle(x, btnY, btnW, 20,
+                () -> hud.micMuted ? "Мікрофон: OFF" : "Мікрофон: ON",
+                () -> hud.micMuted ? AtomUiDraw.ICON_MIC_OFF : AtomUiDraw.ICON_MIC,
+                () -> hud.micMuted ? AtomUiDraw.ACCENT_RED : AtomUiDraw.ACCENT_GREEN,
+                () -> true,
+                mod::toggleMicMute)
+                .withEnabled(() -> !hud.deafened));
+
+        ctx.addWidget().accept(AtomButton.iconToggle(x + btnW + 6, btnY, w - btnW - 6, 20,
+                () -> hud.deafened ? "Звук: OFF" : "Звук: ON",
+                () -> hud.deafened ? AtomUiDraw.ICON_HEADPHONE_OFF : AtomUiDraw.ICON_HEADPHONES,
+                () -> hud.deafened ? AtomUiDraw.ACCENT_RED : AtomUiDraw.ACCENT_GREEN,
+                () -> true,
+                mod::toggleDeafen));
+
+        // Row 2: Mic test button (y+32, h=20)
+        ctx.addWidget().accept(AtomButton.danger(x, y + 32, 88, 20,
+                () -> mod.isMicTesting() ? "Зупинити" : "Тест мікро",
+                mod::isMicTesting,
+                mod::toggleMicTest)
+                .withEnabled(() -> mod.isMicTesting() || mod.canTestMic()));
+
+        // Row 3: Audio device dropdowns + refresh button (y+60, h=20)
+        int devY = y + 60;
+        int refreshW = 20;
+        int devW = (w - 12 - refreshW) / 2;
+        ctx.addWidget().accept(AtomButton.textPill(x, devY, devW, 20,
+                () -> (dd.isOpen(DD_INPUT) ? "▴ " : "▾ ") + "Вхід: " + mod.currentInputDeviceLabel(),
+                true, () -> {
+                    List<AtomDropdown.Option> opts = new ArrayList<>();
+                    opts.add(new AtomDropdown.Option("За замовчуванням (ОС)", cfg.inputDeviceIndex == -1,
+                            () -> mod.selectInputDevice(-1)));
+                    List<String> devs = mod.inputDevices();
+                    for (int i = 0; i < devs.size(); i++) {
+                        final int idx = i;
+                        opts.add(new AtomDropdown.Option(devs.get(i), cfg.inputDeviceIndex == idx,
+                                () -> mod.selectInputDevice(idx)));
+                    }
+                    dd.toggle(DD_INPUT, x, devY + 22, devW, ctx.screenW(), ctx.screenH(), opts);
+                }));
+
+        ctx.addWidget().accept(AtomButton.textPill(x + devW + 6, devY, devW, 20,
+                () -> (dd.isOpen(DD_OUTPUT) ? "▴ " : "▾ ") + "Вихід: " + mod.currentOutputDeviceLabel(),
+                true, () -> {
+                    List<AtomDropdown.Option> opts = new ArrayList<>();
+                    opts.add(new AtomDropdown.Option("За замовчуванням (ОС)", cfg.outputDeviceIndex == -1,
+                            () -> mod.selectOutputDevice(-1)));
+                    List<String> devs = mod.outputDevices();
+                    for (int i = 0; i < devs.size(); i++) {
+                        final int idx = i;
+                        opts.add(new AtomDropdown.Option(devs.get(i), cfg.outputDeviceIndex == idx,
+                                () -> mod.selectOutputDevice(idx)));
+                    }
+                    dd.toggle(DD_OUTPUT, x + devW + 6, devY + 22, devW, ctx.screenW(), ctx.screenH(), opts);
+                }));
+
+        ctx.addWidget().accept(AtomButton.textPill(x + w - refreshW, devY, refreshW, 20,
+                () -> "↻", false, () -> { dd.close(); mod.refreshDevices(); }));
+
+        // Row 4: Mic gain + Master volume sliders (y+88, h=22)
+        int slHalfW = (w - 10) / 2;
+        ctx.addWidget().accept(new AtomSlider(x, y + 88, slHalfW, 22,
+                "Мікрофон",
+                () -> cfg.microphoneGain / 2.0,
+                () -> Math.round(cfg.microphoneGain * 100) + "%",
+                f -> { cfg.microphoneGain = (float) (f * 2.0); mod.syncLoopbackParams(); },
+                mod::saveConfig));
+
+        ctx.addWidget().accept(new AtomSlider(x + slHalfW + 10, y + 88, w - slHalfW - 10, 22,
+                "Гучність",
+                () -> cfg.masterVolume / 2.0,
+                () -> Math.round(cfg.masterVolume * 100) + "%",
+                f -> { cfg.masterVolume = (float) (f * 2.0); mod.syncLoopbackParams(); },
+                mod::saveConfig));
+
+        // Row 5: VAD / PTT slider (y+118, h=22)
+        if (cfg.pushToTalk) {
+            ctx.addWidget().accept(new AtomSlider(x, y + 118, w, 22,
+                    "Хвіст PTT",
+                    () -> cfg.pttHoldMs / 500.0,
+                    () -> cfg.pttHoldMs + " мс",
+                    f -> cfg.pttHoldMs = (int) Math.round(f * 500.0),
+                    mod::saveConfig));
+        } else {
+            ctx.addWidget().accept(new AtomSlider(x, y + 118, w, 22,
+                    "Поріг голосу",
+                    () -> cfg.vadThreshold,
+                    () -> Math.round(cfg.vadThreshold * 100) + "%",
+                    f -> cfg.vadThreshold = (float) f,
+                    mod::saveConfig));
+        }
+
+        // Row 6: Denoiser (Вимк / RNNoise) + Activation (Голос / Клавіша) at y+162, h=20
+        int denY = y + 162;
+        int denTotalW = (w - 6) / 2;
+        int segW = (denTotalW - 4) / 2;
+        ctx.addWidget().accept(AtomButton.tab(x, denY, segW, 20, "Вимк",
+                () -> cfg.denoiserMode == AtomHudState.DenoiserMode.OFF,
+                () -> {
+                    cfg.denoiserMode = AtomHudState.DenoiserMode.OFF;
+                    hud.denoiserMode = AtomHudState.DenoiserMode.OFF;
+                    mod.syncLoopbackParams();
+                    mod.saveConfig();
+                }));
+        ctx.addWidget().accept(AtomButton.tab(x + segW + 4, denY, denTotalW - segW - 4, 20, "RNNoise",
+                () -> cfg.denoiserMode != AtomHudState.DenoiserMode.OFF,
+                () -> {
+                    cfg.denoiserMode = AtomHudState.DenoiserMode.RNNOISE;
+                    hud.denoiserMode = AtomHudState.DenoiserMode.RNNOISE;
+                    mod.syncLoopbackParams();
+                    mod.saveConfig();
+                }));
+
+        int actX = x + denTotalW + 6;
+        int actW = w - denTotalW - 6;
+        int actSegW = (actW - 4) / 2;
+        ctx.addWidget().accept(AtomButton.tab(actX, denY, actSegW, 20, "Голос",
+                () -> !cfg.pushToTalk,
+                () -> { cfg.pushToTalk = false; mod.syncLoopbackParams(); mod.saveConfig(); ctx.rebuild().run(); }));
+        ctx.addWidget().accept(AtomButton.tab(actX + actSegW + 4, denY, actW - actSegW - 4, 20, "Клавіша",
+                () -> cfg.pushToTalk,
+                () -> { cfg.pushToTalk = true; mod.syncLoopbackParams(); mod.saveConfig(); ctx.rebuild().run(); }));
+    }
+
+    @Override
+    public void render(GuiGraphicsExtractor g, Font font, AtomFabricMod mod, int x, int y, int w, int h, int mouseX, int mouseY) {
+        AtomConfig cfg = mod.config();
+        // Live VU meter next to Mic Test button
+        int barX = x + 94;
+        int barW = w - 94;
+        int barY = y + 36;
+        AtomUiDraw.drawMcSlot(g, barX, barY, barW, 12);
+        float level = mod.pollLiveVuLevel();
+        int fillW = Math.round((barW - 4) * Math.max(0f, Math.min(1f, level)));
+        if (fillW > 0) {
+            boolean isSpeech = cfg.pushToTalk || mod.pollSpeechProbability() >= 0.45f;
+            g.fill(barX + 2, barY + 2, barX + 2 + fillW, barY + 10,
+                    (level >= cfg.vadThreshold && isSpeech) ? AtomUiDraw.ACCENT_GREEN : 0xFF707888);
+        }
+        if (!cfg.pushToTalk) {
+            int thrX = barX + 2 + Math.round((barW - 4) * Math.max(0f, Math.min(1f, cfg.vadThreshold)));
+            g.fill(thrX, barY - 1, thrX + 2, barY + 13, AtomUiDraw.ACCENT_AMBER);
+        }
+
+        // Compact section labels above denoiser/activation row
+        int actX = x + (w - 6) / 2 + 6;
+        g.text(font, "Шумодав", x + 1, y + 150, AtomUiDraw.TEXT_MUTED, true);
+        g.text(font, "Активація", actX + 1, y + 150, AtomUiDraw.TEXT_MUTED, true);
+    }
+}

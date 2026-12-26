@@ -1,0 +1,111 @@
+use crate::status::{AtomStatus, ffi_guard, ffi_guard_ptr, ffi_guard_void};
+use atom_protocol::CodecCaps;
+use atom_sfu::{SfuConfig, SfuServer};
+use std::net::SocketAddr;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::slice;
+use std::time::Duration;
+use tokio::runtime::Runtime;
+
+pub struct SfuHandle {
+    runtime: Runtime,
+    server: SfuServer,
+    local_port: u16,
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn atom_sfu_start(bind_port: u16) -> *mut SfuHandle {
+    ffi_guard_ptr(|| {
+        let Ok(runtime) = Runtime::new() else {
+            return std::ptr::null_mut();
+        };
+        let bind_addr: SocketAddr = format!("0.0.0.0:{bind_port}").parse().unwrap();
+        let cfg = SfuConfig {
+            bind_addr,
+            coalesce_interval: Duration::from_millis(5),
+            ..Default::default()
+        };
+        let Ok(server) = runtime.block_on(SfuServer::bind(cfg)) else {
+            return std::ptr::null_mut();
+        };
+        let Ok(local_addr) = server.local_addr() else {
+            return std::ptr::null_mut();
+        };
+        let srv_bg = server.clone();
+        runtime.spawn(async move {
+            srv_bg.run().await;
+        });
+        Box::into_raw(Box::new(SfuHandle {
+            runtime,
+            server,
+            local_port: local_addr.port(),
+        }))
+    })
+}
+
+/// # Safety
+/// `handle` must be null or a valid pointer returned by `atom_sfu_start`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn atom_sfu_local_port(handle: *const SfuHandle) -> u16 {
+    catch_unwind(AssertUnwindSafe(|| {
+        if handle.is_null() {
+            return 0;
+        }
+        unsafe { (*handle).local_port }
+    }))
+    .unwrap_or(0)
+}
+
+/// # Safety
+/// `handle` must be valid, `control_key_ptr` must point to 32 readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn atom_sfu_register_peer(
+    handle: *mut SfuHandle,
+    sender_id: u16,
+    control_key_ptr: *const u8,
+    codec_caps: u32,
+) -> i32 {
+    ffi_guard(|| {
+        if handle.is_null() || control_key_ptr.is_null() {
+            return AtomStatus::NullPtr as i32;
+        }
+        let key_slice = unsafe { slice::from_raw_parts(control_key_ptr, 32) };
+        let mut key = [0u8; 32];
+        key.copy_from_slice(key_slice);
+        unsafe {
+            (*handle)
+                .server
+                .register_peer(sender_id, key, 0, CodecCaps(codec_caps));
+        }
+        AtomStatus::Ok as i32
+    })
+}
+
+/// # Safety
+/// `handle` must be valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn atom_sfu_remove_peer(handle: *mut SfuHandle, sender_id: u16) -> i32 {
+    ffi_guard(|| {
+        if handle.is_null() {
+            return AtomStatus::NullPtr as i32;
+        }
+        unsafe {
+            (*handle).server.remove_peer(sender_id);
+        }
+        AtomStatus::Ok as i32
+    })
+}
+
+/// # Safety
+/// `handle` must be null or a valid pointer returned by `atom_sfu_start` (called at most once).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn atom_sfu_stop(handle: *mut SfuHandle) {
+    ffi_guard_void(|| {
+        if handle.is_null() {
+            return;
+        }
+        let boxed = unsafe { Box::from_raw(handle) };
+        boxed.server.shutdown();
+        boxed.runtime.shutdown_timeout(Duration::from_millis(200));
+    });
+}

@@ -1,0 +1,27 @@
+{
+  "schemaVersion": 1,
+  "id": "atom",
+  "version": "0.1.0+mc26.2-26.4.x",
+  "name": "Atom",
+  "description": "Next-gen Rust + Vulkan Voice and Video mod for Minecraft (modular GitHub native downloads).",
+  "icon": "assets/atom/icon.png",
+  "environment": "client",
+  "entrypoints": {
+    "client": [
+      "dev.atom.voice.fabric.AtomFabricMod"
+    ],
+    "modmenu": [
+      "dev.atom.voice.fabric.ui.AtomModMenuIntegration"
+    ]
+  },
+  "depends": {
+    "fabricloader": ">=0.16.0",
+    "fabric-api": "*",
+    "minecraft": ">=26.2 <26.5",
+    "java": ">=25"
+  },
+  "suggests": {
+    "sound_physics_remastered": ">=1.5.0",
+    "modmenu": "*"
+  }
+}

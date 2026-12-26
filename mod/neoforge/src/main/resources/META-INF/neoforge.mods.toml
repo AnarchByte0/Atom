@@ -1,0 +1,23 @@
+modLoader = "javafml"
+loaderVersion = "[4,)"
+license = "MIT OR Apache-2.0"
+
+[[mods]]
+modId = "atom"
+version = "0.1.0"
+displayName = "Atom"
+description = '''Next-gen Rust + Vulkan Voice and Video client mod for Minecraft (modular GitHub native downloads).'''
+
+[[dependencies.atom]]
+modId = "minecraft"
+type = "required"
+versionRange = "[26.2,26.5)"
+ordering = "NONE"
+side = "CLIENT"
+
+[[dependencies.atom]]
+modId = "sound_physics_remastered"
+type = "optional"
+versionRange = "[1.5.0,)"
+ordering = "AFTER"
+side = "CLIENT"

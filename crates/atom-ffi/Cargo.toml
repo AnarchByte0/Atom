@@ -1,0 +1,20 @@
+[package]
+name = "atom-ffi"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+atom-protocol.workspace = true
+atom-audio.workspace = true
+atom-video.workspace = true
+atom-sfu.workspace = true
+atom-client.workspace = true
+atom-compat = { path = "../atom-compat" }
+tokio.workspace = true

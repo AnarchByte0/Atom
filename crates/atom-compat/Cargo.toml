@@ -1,0 +1,13 @@
+[package]
+name = "atom-compat"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+thiserror.workspace = true
+rtrb.workspace = true
+aes-gcm.workspace = true

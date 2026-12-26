@@ -1,0 +1,375 @@
+package dev.atom.voice.fabric.ui;
+
+import dev.atom.voice.config.AtomConfig;
+import dev.atom.voice.fabric.AtomFabricMod;
+import dev.atom.voice.ui.AtomHudState;
+import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElement;
+import net.minecraft.client.DeltaTracker;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.Font;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
+
+/**
+ * Smooth, customizable activity HUD shared by both the live game overlay
+ * and the interactive HUD preset demo inside `SystemTab`.
+ *
+ * Distinct visual states on `HOTBAR_ONLY` ("Лише хотбар"):
+ * - Speaking (VAD or PTT): center-weighted vivid emerald gradient glow + outer bloom.
+ * - Mic Muted only: vivid crimson border + outer bloom along top & bottom edges.
+ * - All Sound OFF (Deafened): warm amber-crimson border + top-left amber L-bracket.
+ * - Camera ON: pulsing crimson L-bracket on the top-right corner.
+ */
+public final class AtomHudOverlay implements HudElement {
+    private static final int MARGIN = 8;
+    private static final int HOTBAR_W = 182;
+    private static final int HOTBAR_H = 22;
+    private static final int ABOVE_HOTBAR_CLEARANCE = 44;
+
+    private static float speakAnim = 0.0f;
+    private static float muteAnim = 0.0f;
+    private static float deafenAnim = 0.0f;
+    private static long lastFrameMs = 0L;
+
+    @Override
+    public void extractRenderState(GuiGraphicsExtractor g, DeltaTracker deltaTracker) {
+        AtomFabricMod mod = AtomFabricMod.get();
+        if (mod == null || mod.client() == null) {
+            return;
+        }
+        AtomConfig cfg = mod.config();
+        if (cfg.hudPosition == AtomConfig.HudPosition.HIDDEN) {
+            return;
+        }
+        boolean usesHotbarIndicator = cfg.hudPosition == AtomConfig.HudPosition.HOTBAR_ONLY
+                || cfg.hudPosition == AtomConfig.HudPosition.HOTBAR_DOCKED;
+        if (!usesHotbarIndicator && !cfg.hudShowMic && !cfg.hudShowCamera) {
+            return;
+        }
+
+        long now = System.currentTimeMillis();
+        float dt = lastFrameMs == 0L ? 0.016f : Math.min(0.1f, (now - lastFrameMs) / 1000.0f);
+        lastFrameMs = now;
+
+        AtomHudState hud = mod.client().hud;
+        boolean deafened = hud.deafened;
+        boolean micMutedOnly = hud.micMuted && !deafened;
+        boolean videoSupported = mod.isVideoSupportedOnServer();
+        boolean camOn = mod.isCameraEnabled() && videoSupported;
+        boolean showCamIcon = cfg.hudShowCamera && videoSupported;
+        float voiceStrength = mod.liveVoiceStrength();
+        boolean speaking = voiceStrength > 0.0f;
+
+        float speakRate = speaking ? 14.0f : 5.0f;
+        speakAnim += ((speaking ? voiceStrength : 0.0f) - speakAnim) * Math.min(1.0f, dt * speakRate);
+        muteAnim += ((micMutedOnly ? 1.0f : 0.0f) - muteAnim) * Math.min(1.0f, dt * 8.0f);
+        deafenAnim += ((deafened ? 1.0f : 0.0f) - deafenAnim) * Math.min(1.0f, dt * 8.0f);
+
+        int hotbarLeft = (g.guiWidth() - HOTBAR_W) / 2;
+        int hotbarTop = g.guiHeight() - HOTBAR_H;
+        Minecraft mcRef = Minecraft.getInstance();
+        boolean offhand = mcRef.player != null && !mcRef.player.getOffhandItem().isEmpty();
+
+        int size = Math.max(10, Math.round(16 * Math.max(0.70f, Math.min(1.75f, cfg.hudScale))));
+        int gap = cfg.hudPosition == AtomConfig.HudPosition.ABOVE_HOTBAR
+                ? Math.max(2, Math.round(size * 0.22f))
+                : Math.max(4, Math.round(size * 0.35f));
+        int count = (cfg.hudShowMic ? 1 : 0) + (showCamIcon ? 1 : 0);
+        int w = count == 0 ? 0 : count * size + (count - 1) * gap;
+        int h = size;
+
+        int baseX = switch (cfg.hudPosition) {
+            case HOTBAR_DOCKED -> cfg.hudDockRight
+                    ? (hotbarLeft + HOTBAR_W + 6)
+                    : (hotbarLeft - 6 - w - (offhand ? 29 : 0));
+            case ABOVE_HOTBAR, HOTBAR_ONLY -> (g.guiWidth() - w) / 2;
+            case BOTTOM_RIGHT, TOP_RIGHT -> g.guiWidth() - w - MARGIN;
+            default -> MARGIN;
+        };
+        int baseY = switch (cfg.hudPosition) {
+            case HOTBAR_DOCKED -> hotbarTop + (HOTBAR_H - h) / 2;
+            case ABOVE_HOTBAR, HOTBAR_ONLY -> g.guiHeight() - ABOVE_HOTBAR_CLEARANCE - h;
+            case TOP_LEFT, TOP_RIGHT -> MARGIN;
+            default -> g.guiHeight() - h - MARGIN;
+        };
+
+        int maxX = Math.max(2, g.guiWidth() - w - 2);
+        int maxY = Math.max(2, g.guiHeight() - h - 2);
+        int x = Math.max(2, Math.min(maxX, baseX + cfg.hudOffsetX));
+        int y = Math.max(2, Math.min(maxY, baseY + cfg.hudOffsetY));
+
+        if (cfg.hudPosition == AtomConfig.HudPosition.HOTBAR_ONLY) {
+            drawHotbarOnlyIndicator(g, hotbarLeft, hotbarTop, HOTBAR_W, HOTBAR_H, cfg, speakAnim, muteAnim, deafenAnim, camOn, now);
+        } else if (cfg.hudPosition == AtomConfig.HudPosition.HOTBAR_DOCKED) {
+            drawActivityGlowBar(g, hotbarLeft, hotbarTop - 1, HOTBAR_W, cfg, speakAnim, muteAnim, deafenAnim, now);
+        } else if (cfg.hudPosition == AtomConfig.HudPosition.ABOVE_HOTBAR && count > 0) {
+            drawActivityGlowBar(g, x - 2, y + h + 1, w + 4, cfg, speakAnim, muteAnim, deafenAnim, now);
+        } else if (cfg.isCornerHud() && count > 0) {
+            int barY = (cfg.hudPosition == AtomConfig.HudPosition.TOP_LEFT
+                    || cfg.hudPosition == AtomConfig.HudPosition.TOP_RIGHT)
+                    ? (y + h + 2) : (y - 3);
+            drawActivityGlowBar(g, x - 2, barY, w + 4, cfg, speakAnim, muteAnim, deafenAnim, now);
+        }
+
+        if (count > 0) {
+            drawIcons(g, x, y, size, gap, cfg, showCamIcon, micMutedOnly, deafened, camOn, speakAnim, muteAnim, deafenAnim, now);
+        }
+
+        if (cfg.showDebugTelemetry) {
+            Font font = mcRef.font;
+            if (font != null) {
+                String tel = "UDP " + hud.udpPingMs + "ms | "
+                        + String.format("%.1f%%", hud.packetLossPercent)
+                        + " | " + hud.rxBitrateKbps + "/" + hud.txBitrateKbps + " kb/s"
+                        + " | " + hud.activeVideoCodec;
+                int tw = font.width(tel) + 12;
+                int tx = switch (cfg.hudPosition) {
+                    case HOTBAR_DOCKED, HOTBAR_ONLY -> hotbarLeft;
+                    case ABOVE_HOTBAR -> (g.guiWidth() - tw) / 2;
+                    case BOTTOM_RIGHT, TOP_RIGHT -> g.guiWidth() - tw - MARGIN;
+                    default -> MARGIN;
+                };
+                int ty = (cfg.hudPosition == AtomConfig.HudPosition.TOP_LEFT
+                        || cfg.hudPosition == AtomConfig.HudPosition.TOP_RIGHT)
+                        ? y + h + 6
+                        : ((cfg.hudPosition == AtomConfig.HudPosition.HOTBAR_DOCKED
+                        || cfg.hudPosition == AtomConfig.HudPosition.HOTBAR_ONLY) ? g.guiHeight() - 62 : y - 18);
+                AtomUiDraw.drawMcSlot(g, tx, ty, tw, 15);
+                g.text(font, tel, tx + 6, ty + 4, AtomUiDraw.TEXT_MUTED, true);
+            }
+        }
+    }
+
+    /** Renders a live scaled preview of the active HUD preset inside the `HUD` settings tab. */
+    public static void renderHudDemo(
+            GuiGraphicsExtractor g, Font font,
+            int bx, int by, int bw, int bh,
+            AtomConfig cfg, boolean demoMicMuted, boolean demoDeafened, boolean demoSpeaking, boolean demoCamOn
+    ) {
+        AtomUiDraw.drawMcSlot(g, bx, by, bw, bh);
+        long now = System.currentTimeMillis();
+        float sAnim = demoSpeaking ? (0.72f + 0.28f * (float) Math.sin(now / 220.0)) : 0.0f;
+        float mAnim = (demoMicMuted && !demoDeafened) ? 1.0f : 0.0f;
+        float dAnim = demoDeafened ? 1.0f : 0.0f;
+
+        if (cfg.hudPosition == AtomConfig.HudPosition.HIDDEN) {
+            String hidden = "HUD сховано";
+            g.text(font, hidden, bx + (bw - font.width(hidden)) / 2, by + (bh - 8) / 2, AtomUiDraw.TEXT_MUTED, true);
+            return;
+        }
+
+        // Miniature vanilla hotbar (9 slots, 16px each = 144x18)
+        int hbW = 144;
+        int hbH = 18;
+        int hbX = bx + (bw - hbW) / 2;
+        int hbY = by + bh - hbH - 6;
+        g.fill(hbX - 1, hbY - 1, hbX + hbW + 1, hbY + hbH + 1, 0xFF000000);
+        g.fill(hbX, hbY, hbX + hbW, hbY + hbH, 0xFF2B2B2B);
+        for (int i = 0; i < 9; i++) {
+            int sx = hbX + i * 16;
+            g.outline(sx, hbY, 16, 18, i == 0 ? 0xFFFFFFFF : 0xFF4A4A4A);
+        }
+
+        if (cfg.hudPosition == AtomConfig.HudPosition.HOTBAR_ONLY) {
+            drawHotbarOnlyIndicator(g, hbX, hbY, hbW, hbH, cfg, sAnim, mAnim, dAnim, demoCamOn, now);
+        }
+
+        int count = (cfg.hudShowMic ? 1 : 0) + (cfg.hudShowCamera ? 1 : 0);
+        if (count == 0) {
+            return;
+        }
+
+        int size = Math.max(10, Math.min(18, Math.round(13 * cfg.hudScale)));
+        int gap = cfg.hudPosition == AtomConfig.HudPosition.ABOVE_HOTBAR
+                ? Math.max(2, Math.round(size * 0.22f))
+                : Math.max(3, Math.round(size * 0.30f));
+        int w = count * size + (count - 1) * gap;
+
+        int ix = switch (cfg.hudPosition) {
+            case HOTBAR_DOCKED -> cfg.hudDockRight ? (hbX + hbW + 6) : (hbX - 6 - w);
+            case ABOVE_HOTBAR, HOTBAR_ONLY -> bx + (bw - w) / 2;
+            case BOTTOM_RIGHT, TOP_RIGHT -> bx + bw - w - 8;
+            default -> bx + 8;
+        };
+        int iy = switch (cfg.hudPosition) {
+            case HOTBAR_DOCKED -> hbY + (hbH - size) / 2;
+            case ABOVE_HOTBAR, HOTBAR_ONLY -> hbY - size - 6;
+            case TOP_LEFT, TOP_RIGHT -> by + 6;
+            default -> by + bh - size - 6;
+        };
+
+        if (cfg.hudPosition == AtomConfig.HudPosition.HOTBAR_DOCKED) {
+            drawActivityGlowBar(g, hbX, hbY - 2, hbW, cfg, sAnim, mAnim, dAnim, now);
+        } else if (cfg.hudPosition == AtomConfig.HudPosition.ABOVE_HOTBAR) {
+            drawActivityGlowBar(g, ix - 2, iy + size + 1, w + 4, cfg, sAnim, mAnim, dAnim, now);
+        } else if (cfg.isCornerHud()) {
+            int barY = (cfg.hudPosition == AtomConfig.HudPosition.TOP_LEFT
+                    || cfg.hudPosition == AtomConfig.HudPosition.TOP_RIGHT)
+                    ? (iy + size + 2) : (iy - 3);
+            drawActivityGlowBar(g, ix - 2, barY, w + 4, cfg, sAnim, mAnim, dAnim, now);
+        }
+
+        drawIcons(g, ix, iy, size, gap, cfg, cfg.hudShowCamera, demoMicMuted && !demoDeafened, demoDeafened, demoCamOn, sAnim, mAnim, dAnim, now);
+    }
+
+    /**
+     * Refined pure-hotbar indicator:
+     * - Speaking (VAD/PTT): center-weighted vivid emerald gradient glow + outer bloom.
+     * - Mic Muted only: vivid center-weighted crimson border + outer bloom along top & bottom edges.
+     * - All Sound OFF (Deafened): warm amber-crimson border + top-left amber L-bracket.
+     * - Camera ON: pulsing top-right corner crimson viewfinder L-bracket.
+     */
+    private static void drawHotbarOnlyIndicator(
+            GuiGraphicsExtractor g, int hx, int hy, int hw, int hh,
+            AtomConfig cfg, float speakA, float muteA, float deafenA, boolean camOn, long now
+    ) {
+        int hLen = Math.min(18, Math.max(10, hw / 10));
+        int vLen = Math.min(11, Math.max(7, hh / 2));
+
+        if (deafenA > 0.02f && cfg.hudMuteTint) {
+            // Distinct dual-tone amber + crimson border for All Sound OFF
+            drawHorizontalGradientLine(g, hx, hy, hw, 0xFFAA22, Math.round(160 * deafenA));
+            drawHorizontalGradientLine(g, hx, hy + hh - 1, hw, 0xEE8811, Math.round(135 * deafenA));
+            drawHorizontalGradientLine(g, hx, hy - 1, hw, 0xFF4444, Math.round(48 * deafenA));
+            drawHorizontalGradientLine(g, hx, hy + hh, hw, 0xCC3333, Math.round(40 * deafenA));
+
+            // Top-left amber L-bracket mirroring the camera's top-right red bracket
+            int coreA = Math.round(225 * deafenA);
+            int glowA = Math.round(70 * deafenA);
+            g.fill(hx - 1, hy - 1, hx + hLen, hy, (glowA << 24) | 0xFF8800);
+            g.fill(hx - 1, hy - 1, hx, hy + vLen, (glowA << 24) | 0xFF8800);
+            g.fill(hx, hy, hx + hLen, hy + 1, (coreA << 24) | 0xFFBB33);
+            g.fill(hx, hy, hx + 1, hy + vLen, (coreA << 24) | 0xFFBB33);
+            g.fill(hx, hy, hx + 2, hy + 2, (coreA << 24) | 0xFFDD77);
+        } else if (speakA > 0.02f && cfg.hudSpeakGlow) {
+            float wave = 0.84f + 0.16f * (float) Math.sin(now / 180.0);
+            float strength = Math.min(1.0f, speakA * wave);
+            drawHorizontalGradientRect(g, hx, hy, hw, 1, 0x2BFF66, Math.round(195 * strength), 0.25f, 1.0f);
+            drawHorizontalGradientRect(g, hx, hy + hh - 1, hw, 1, 0x1FEE55, Math.round(170 * strength), 0.25f, 1.0f);
+            drawHorizontalGradientRect(g, hx, hy - 1, hw, 1, 0x2BFF66, Math.round(90 * strength), 0.12f, 1.3f);
+            drawHorizontalGradientRect(g, hx, hy - 2, hw, 1, 0x22FF55, Math.round(24 * strength), 0.0f, 1.6f);
+            drawHorizontalGradientRect(g, hx, hy + hh, hw, 1, 0x1FDD55, Math.round(70 * strength), 0.12f, 1.3f);
+            int sideA = Math.round(75 * strength);
+            g.fill(hx, hy + 1, hx + 1, hy + hh - 1, (sideA << 24) | 0x2BFF66);
+            g.fill(hx + hw - 1, hy + 1, hx + hw, hy + hh - 1, (sideA << 24) | 0x2BFF66);
+        } else if (muteA > 0.02f && cfg.hudMuteTint) {
+            drawHorizontalGradientRect(g, hx, hy, hw, 1, 0xFF5252, Math.round(165 * muteA), 0.0f, 2.0f);
+            drawHorizontalGradientRect(g, hx, hy + hh - 1, hw, 1, 0xE84040, Math.round(135 * muteA), 0.0f, 2.0f);
+            drawHorizontalGradientRect(g, hx, hy - 1, hw, 1, 0xFF4040, Math.round(48 * muteA), 0.0f, 2.2f);
+            drawHorizontalGradientRect(g, hx, hy + hh, hw, 1, 0xDD3333, Math.round(35 * muteA), 0.0f, 2.2f);
+        }
+
+        // Top-right animated crimson camera viewfinder L-bracket
+        if (camOn && cfg.hudBlinkRecDot) {
+            float pulse = 0.25f + 0.75f * (0.5f + 0.5f * (float) Math.sin(now / 260.0));
+            int coreA = Math.round(245 * pulse);
+            int glowA = Math.round(78 * pulse);
+
+            g.fill(hx + hw - hLen, hy - 1, hx + hw + 1, hy, (glowA << 24) | 0xFF3344);
+            g.fill(hx + hw, hy - 1, hx + hw + 1, hy + vLen, (glowA << 24) | 0xFF3344);
+
+            g.fill(hx + hw - hLen, hy, hx + hw, hy + 1, (coreA << 24) | 0xFF4D5E);
+            g.fill(hx + hw - 1, hy, hx + hw, hy + vLen, (coreA << 24) | 0xFF4D5E);
+            g.fill(hx + hw - 2, hy, hx + hw, hy + 2, (coreA << 24) | 0xFF8C96);
+        }
+    }
+
+    private static void drawHorizontalGradientLine(
+            GuiGraphicsExtractor g, int x, int y, int w, int rgb, int peakAlpha
+    ) {
+        drawHorizontalGradientRect(g, x, y, w, 1, rgb, peakAlpha, 0.25f, 1.0f);
+    }
+
+    private static void drawHorizontalGradientRect(
+            GuiGraphicsExtractor g, int x, int y, int w, int h, int rgb, int peakAlpha, float edgeFloor, float power
+    ) {
+        if (peakAlpha <= 0 || w <= 0 || h <= 0) return;
+        int segs = 18;
+        for (int i = 0; i < segs; i++) {
+            int sx = x + (i * w) / segs;
+            int ex = x + ((i + 1) * w) / segs;
+            float norm = ((i + 0.5f) / segs) * 2.0f - 1.0f;
+            float center = Math.max(0.0f, 1.0f - norm * norm);
+            float shaped = (float) Math.pow(center, power);
+            float weight = edgeFloor + (1.0f - edgeFloor) * shaped;
+            int a = Math.max(0, Math.min(255, Math.round(peakAlpha * weight)));
+            if (a > 0 && ex > sx) {
+                g.fill(sx, y, ex, y + h, (a << 24) | rgb);
+            }
+        }
+    }
+
+    private static void drawActivityGlowBar(
+            GuiGraphicsExtractor g, int x, int y, int w,
+            AtomConfig cfg, float speakA, float muteA, float deafenA, long now
+    ) {
+        if (deafenA > 0.02f && cfg.hudMuteTint) {
+            drawHorizontalGradientLine(g, x, y, w, 0xFFAA22, Math.round(170 * deafenA));
+            drawHorizontalGradientLine(g, x, y + 1, w, 0xFF4444, Math.round(70 * deafenA));
+        } else if (speakA > 0.02f && cfg.hudSpeakGlow) {
+            float wave = 0.80f + 0.20f * (float) Math.sin(now / 180.0);
+            int coreAlpha = Math.round(200 * speakA * wave);
+            int auraAlpha = Math.round(80 * speakA * wave);
+            drawHorizontalGradientLine(g, x, y, w, 0x2BFF66, coreAlpha);
+            drawHorizontalGradientLine(g, x, y - 1, w, 0x2BFF66, auraAlpha);
+            drawHorizontalGradientLine(g, x, y + 1, w, 0x22CC44, auraAlpha);
+        } else if (muteA > 0.02f && cfg.hudMuteTint) {
+            drawHorizontalGradientRect(g, x, y, w, 1, 0xFF5252, Math.round(155 * muteA), 0.0f, 1.8f);
+            drawHorizontalGradientRect(g, x, y - 1, w, 1, 0xFF3B3B, Math.round(45 * muteA), 0.0f, 2.0f);
+        }
+    }
+
+    private static void drawIcons(
+            GuiGraphicsExtractor g, int x, int y, int size, int gap,
+            AtomConfig cfg, boolean showCamIcon, boolean micMutedOnly, boolean deafened, boolean camOn,
+            float speakA, float muteA, float deafenA, long now
+    ) {
+        int cx = x;
+        if (cfg.hudShowMic) {
+            int iconId = deafened ? AtomUiDraw.ICON_HEADPHONE_OFF
+                    : (micMutedOnly ? AtomUiDraw.ICON_MIC_OFF : AtomUiDraw.ICON_MIC);
+            int iconTint = 0xFFFFFFFF;
+            int shadowTint = 0x99000000;
+            if (deafened && cfg.hudMuteTint) {
+                iconTint = lerpColor(0xFFFFFFFF, 0xFFFFBB66, deafenA);
+                shadowTint = 0x99401800;
+            } else if (micMutedOnly && cfg.hudMuteTint) {
+                iconTint = lerpColor(0xFFFFFFFF, 0xFFFF9A9A, muteA);
+                shadowTint = 0x99400000;
+            } else if (speakA > 0.02f && cfg.hudSpeakGlow) {
+                iconTint = lerpColor(0xFFFFFFFF, 0xFF66FF66, speakA);
+                int shA = Math.round(150 * speakA);
+                shadowTint = (shA << 24) | 0x1B7A2C;
+            }
+            AtomUiDraw.drawIcon(g, iconId, cx + 1, y + 1, size, shadowTint);
+            AtomUiDraw.drawIcon(g, iconId, cx, y, size, iconTint);
+            cx += size + gap;
+        }
+
+        if (showCamIcon) {
+            int camIcon = camOn ? AtomUiDraw.ICON_VIDEO : AtomUiDraw.ICON_VIDEO_OFF;
+            AtomUiDraw.drawIcon(g, camIcon, cx + 1, y + 1, size, 0x99000000);
+            AtomUiDraw.drawIcon(g, camIcon, cx, y, size, 0xFFFFFFFF);
+
+            if (camOn && cfg.hudBlinkRecDot) {
+                float pulse = 0.35f + 0.65f * (0.5f + 0.5f * (float) Math.sin(now / 260.0));
+                int dotSize = Math.max(3, Math.round(size * 0.22f));
+                int dx = cx + size - dotSize;
+                int dy = y;
+                int haloA = Math.round(115 * pulse);
+                int coreA = Math.round(255 * pulse);
+                g.fill(dx - 1, dy - 1, dx + dotSize + 1, dy + dotSize + 1, (haloA << 24) | 0xFF2222);
+                g.fill(dx, dy, dx + dotSize, dy + dotSize, (coreA << 24) | 0xFF4444);
+            }
+        }
+    }
+
+    private static int lerpColor(int a, int b, float t) {
+        t = Math.max(0.0f, Math.min(1.0f, t));
+        int ar = (a >> 16) & 0xFF, ag = (a >> 8) & 0xFF, ab = a & 0xFF;
+        int br = (b >> 16) & 0xFF, bg = (b >> 8) & 0xFF, bb = b & 0xFF;
+        int rr = Math.round(ar + (br - ar) * t);
+        int rg = Math.round(ag + (bg - ag) * t);
+        int rb = Math.round(ab + (bb - ab) * t);
+        return 0xFF000000 | (rr << 16) | (rg << 8) | rb;
+    }
+}

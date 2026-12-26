@@ -1,0 +1,122 @@
+package dev.atom.voice.server.velocity;
+
+import com.google.inject.Inject;
+import com.velocitypowered.api.event.Subscribe;
+import com.velocitypowered.api.event.connection.DisconnectEvent;
+import com.velocitypowered.api.event.connection.PluginMessageEvent;
+import com.velocitypowered.api.event.proxy.ProxyInitializeEvent;
+import com.velocitypowered.api.event.proxy.ProxyShutdownEvent;
+import com.velocitypowered.api.plugin.Plugin;
+import com.velocitypowered.api.plugin.annotation.DataDirectory;
+import com.velocitypowered.api.proxy.Player;
+import com.velocitypowered.api.proxy.ProxyServer;
+import com.velocitypowered.api.proxy.messages.ChannelIdentifier;
+import com.velocitypowered.api.proxy.messages.MinecraftChannelIdentifier;
+import dev.atom.voice.server.AtomServerSessionManager;
+import dev.atom.voice.server.AtomWireCodec;
+import org.slf4j.Logger;
+
+import java.io.IOException;
+import java.nio.file.Path;
+import java.util.UUID;
+
+/**
+ * Velocity proxy plugin adapter inside the unified `mod/server` universal JAR.
+ */
+@Plugin(
+        id = "atom",
+        name = "Atom Server",
+        version = "0.1.0",
+        description = "Unified Atom Voice and Video server mod/plugin (Fabric, NeoForge, Paper/Purpur, Velocity)",
+        authors = {"AtomVoice"}
+)
+public final class AtomVelocityServerPlugin {
+    private static final MinecraftChannelIdentifier CH_HELLO = MinecraftChannelIdentifier.from(AtomWireCodec.CH_CLIENT_HELLO);
+    private static final MinecraftChannelIdentifier CH_INIT = MinecraftChannelIdentifier.from(AtomWireCodec.CH_SESSION_INIT);
+    private static final MinecraftChannelIdentifier CH_PEER_KEY = MinecraftChannelIdentifier.from(AtomWireCodec.CH_PEER_KEY);
+    private static final MinecraftChannelIdentifier CH_GROUP_ACTION = MinecraftChannelIdentifier.from(AtomWireCodec.CH_GROUP_ACTION);
+    private static final MinecraftChannelIdentifier CH_GROUP_SYNC = MinecraftChannelIdentifier.from(AtomWireCodec.CH_GROUP_SYNC);
+
+    private final ProxyServer proxy;
+    private final Logger logger;
+    private final Path dataDir;
+    private final AtomServerSessionManager sessions = new AtomServerSessionManager();
+
+    @Inject
+    public AtomVelocityServerPlugin(ProxyServer proxy, Logger logger, @DataDirectory Path dataDir) {
+        this.proxy = proxy;
+        this.logger = logger;
+        this.dataDir = dataDir;
+    }
+
+    @Subscribe
+    public void onProxyInitialize(ProxyInitializeEvent event) {
+        sessions.start(dataDir.toAbsolutePath().normalize());
+        proxy.getChannelRegistrar().register(CH_HELLO, CH_INIT, CH_PEER_KEY, CH_GROUP_ACTION, CH_GROUP_SYNC);
+        logger.info("Atom Server (Velocity) initialized (SFU UDP port={})", sessions.sfuPort());
+    }
+
+    @Subscribe
+    public void onProxyShutdown(ProxyShutdownEvent event) {
+        sessions.stop();
+    }
+
+    @Subscribe
+    public void onPluginMessage(PluginMessageEvent event) {
+        if (!(event.getSource() instanceof Player player)) return;
+        ChannelIdentifier id = event.getIdentifier();
+        if (!id.equals(CH_HELLO) && !id.equals(CH_GROUP_ACTION)) return;
+        event.setResult(PluginMessageEvent.ForwardResult.handled());
+        try {
+            if (id.equals(CH_HELLO)) {
+                AtomWireCodec.ClientHello hello = AtomWireCodec.decodeClientHello(event.getData());
+                handleHello(player, hello);
+            } else {
+                AtomWireCodec.GroupAction action = AtomWireCodec.decodeGroupAction(event.getData());
+                sessions.onGroupAction(player.getUniqueId(), action.op(), action.groupId(), action.name(), action.password());
+                broadcastGroups();
+            }
+        } catch (IOException e) {
+            logger.warn("Malformed Atom packet on {}: {}", id.getId(), e.getMessage());
+        }
+    }
+
+    @Subscribe
+    public void onDisconnect(DisconnectEvent event) {
+        Player p = event.getPlayer();
+        AtomWireCodec.PeerKey bye = sessions.onPlayerDisconnect(p.getUniqueId(), p.getUsername());
+        if (bye != null) {
+            byte[] encoded = AtomWireCodec.encodePeerKey(bye);
+            for (Player other : proxy.getAllPlayers()) {
+                if (!other.getUniqueId().equals(p.getUniqueId())) {
+                    other.sendPluginMessage(CH_PEER_KEY, encoded);
+                }
+            }
+        }
+        broadcastGroups();
+    }
+
+    private void handleHello(Player player, AtomWireCodec.ClientHello hello) {
+        if (!sessions.isRunning()) return;
+        UUID uuid = player.getUniqueId();
+        var res = sessions.onClientHello(uuid, player.getUsername(), hello.protocolVersion(), hello.codecCaps());
+        if (res == null) return;
+        player.sendPluginMessage(CH_INIT, AtomWireCodec.encodeSessionInit(res.sessionInit()));
+        for (AtomWireCodec.PeerKey other : res.existingPeersForJoiner()) {
+            player.sendPluginMessage(CH_PEER_KEY, AtomWireCodec.encodePeerKey(other));
+        }
+        byte[] announce = AtomWireCodec.encodePeerKey(res.announceNewToOthers());
+        for (Player other : proxy.getAllPlayers()) {
+            if (!other.getUniqueId().equals(uuid)) {
+                other.sendPluginMessage(CH_PEER_KEY, announce);
+            }
+        }
+        player.sendPluginMessage(CH_GROUP_SYNC, AtomWireCodec.encodeGroupSync(res.groupsForJoiner()));
+    }
+
+    private void broadcastGroups() {
+        for (Player p : proxy.getAllPlayers()) {
+            p.sendPluginMessage(CH_GROUP_SYNC, AtomWireCodec.encodeGroupSync(sessions.groupSyncFor(p.getUniqueId())));
+        }
+    }
+}

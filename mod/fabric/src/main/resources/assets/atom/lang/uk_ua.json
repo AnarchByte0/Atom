@@ -1,0 +1,9 @@
+{
+  "key.category.atom": "Atom",
+  "key.category.atom.category": "Atom",
+  "key.atom.open_ui": "Відкрити панель керування",
+  "key.atom.toggle_mute": "Вимкнути/увімкнути мікрофон",
+  "key.atom.toggle_deafen": "Вимкнути/увімкнути звук",
+  "key.atom.toggle_camera": "Вимкнути/увімкнути камеру",
+  "key.atom.push_to_talk": "Рація (Push-to-Talk)"
+}

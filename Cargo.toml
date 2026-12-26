@@ -1,0 +1,43 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/atom-protocol",
+    "crates/atom-audio",
+    "crates/atom-video",
+    "crates/atom-sfu",
+    "crates/atom-compat",
+    "crates/atom-client",
+    "crates/atom-ffi",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[workspace.lints.clippy]
+all = "warn"
+
+[workspace.dependencies]
+atom-protocol = { path = "crates/atom-protocol" }
+atom-audio = { path = "crates/atom-audio" }
+atom-video = { path = "crates/atom-video" }
+atom-sfu = { path = "crates/atom-sfu" }
+atom-client = { path = "crates/atom-client" }
+
+chacha20poly1305 = "0.10"
+aes-gcm = "0.11"
+opus-pure = "0.2.7"
+openh264 = "0.9.10"
+getrandom = "0.3"
+tokio = { version = "1", features = ["rt-multi-thread", "net", "time", "sync", "macros"] }
+rtrb = "0.3"
+rustc-hash = "2"
+parking_lot = "0.12"
+thiserror = "2"
+cpal = "0.15"
+nnnoiseless = "0.5"
+nokhwa = { version = "0.10", default-features = false, features = ["input-native", "decoding"] }

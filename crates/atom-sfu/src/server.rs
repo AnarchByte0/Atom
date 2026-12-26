@@ -1,0 +1,479 @@
+use crate::rate_limit::PeerRateLimiter;
+use atom_protocol::{
+    CodecCaps, CoalescedBatch, Direction, Feedback, HEADER_LEN, MAX_UDP_PAYLOAD, MediaCipher,
+    MediaMeta, PROTOCOL_VERSION, PacketEnvelope, PacketHeader, PacketType, ReplayWindow,
+    SpatialLayer, StreamControl, StreamControlOpcode, TemporalLayer, VideoCodecId,
+    VisibilityEntry, VisibilityUpdate,
+};
+use atom_video::select_best_codec;
+use parking_lot::RwLock;
+use rustc_hash::FxHashMap;
+use std::net::SocketAddr;
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::net::UdpSocket;
+use tokio::sync::Notify;
+
+#[derive(Debug, Clone)]
+pub struct SfuConfig {
+    pub bind_addr: SocketAddr,
+    pub coalesce_interval: Duration,
+    pub max_speakers_per_viewer: usize,
+    pub high_px_threshold: u16,
+    pub mid_px_threshold: u16,
+}
+
+impl Default for SfuConfig {
+    fn default() -> Self {
+        Self {
+            bind_addr: "0.0.0.0:24454".parse().unwrap(),
+            coalesce_interval: Duration::from_millis(15),
+            max_speakers_per_viewer: 12,
+            high_px_threshold: 120,
+            mid_px_threshold: 56,
+        }
+    }
+}
+
+struct PeerState {
+    sender_id: u16,
+    addr: Option<SocketAddr>,
+    control_cipher: MediaCipher,
+    control_replay: ReplayWindow,
+    ctrl_seq: u32,
+    ctrl_nonce: u64,
+    codec_caps: CodecCaps,
+    limiter: PeerRateLimiter,
+    /// Map of `target_player_id -> VisibilityEntry` reported by this viewer.
+    visibility: FxHashMap<u16, VisibilityEntry>,
+    /// Congestion level: 0 = full, 1 = drop TL2 (30->15), 2 = drop TL1+TL2 (7.5), 3 = cap SL at Low
+    congestion_level: u8,
+    /// Whether the SFU currently considers this sender's video paused (`PAUSE_VIDEO` sent).
+    video_paused: bool,
+    /// Active video codec last commanded to this sender via `SET_CODEC`.
+    active_video_codec: VideoCodecId,
+    /// Pending sealed audio packets to coalesce and flush to this viewer.
+    pending_audio: Vec<Vec<u8>>,
+}
+
+impl PeerState {
+    fn target_spatial_layer(&self, screen_px: u16, cfg: &SfuConfig) -> SpatialLayer {
+        if self.congestion_level >= 3 {
+            return SpatialLayer::Low;
+        }
+        if screen_px >= cfg.high_px_threshold {
+            SpatialLayer::High
+        } else if screen_px >= cfg.mid_px_threshold {
+            SpatialLayer::Mid
+        } else {
+            SpatialLayer::Low
+        }
+    }
+
+    fn max_temporal_layer(&self) -> TemporalLayer {
+        match self.congestion_level {
+            0 => TemporalLayer::Fps30,
+            1 => TemporalLayer::Fps15,
+            _ => TemporalLayer::Fps7_5,
+        }
+    }
+
+    fn build_control(&mut self, opcode: StreamControlOpcode, target_player_id: u16, param: u32) -> Option<(SocketAddr, Vec<u8>)> {
+        let addr = self.addr?;
+        let seq = self.ctrl_seq;
+        self.ctrl_seq = self.ctrl_seq.wrapping_add(1);
+        let nonce = self.ctrl_nonce;
+        self.ctrl_nonce = self.ctrl_nonce.wrapping_add(1);
+        let header = PacketHeader {
+            version: PROTOCOL_VERSION,
+            packet_type: PacketType::StreamControl,
+            flags: 0,
+            sender_id: self.sender_id,
+            seq,
+            media_meta: MediaMeta::Raw(0),
+        };
+        let payload = StreamControl {
+            opcode,
+            target_player_id,
+            param,
+        }
+        .encode();
+        let pkt = PacketEnvelope::seal(
+            &self.control_cipher,
+            Direction::ServerToClient,
+            &header,
+            nonce,
+            &payload,
+        )
+        .ok()?;
+        Some((addr, pkt))
+    }
+}
+
+struct SfuInner {
+    socket: UdpSocket,
+    config: SfuConfig,
+    peers: RwLock<FxHashMap<u16, PeerState>>,
+    shutdown: Notify,
+}
+
+#[derive(Clone)]
+pub struct SfuServer {
+    inner: Arc<SfuInner>,
+}
+
+impl SfuServer {
+    pub async fn bind(config: SfuConfig) -> std::io::Result<Self> {
+        let socket = UdpSocket::bind(config.bind_addr).await?;
+        Ok(Self {
+            inner: Arc::new(SfuInner {
+                socket,
+                config,
+                peers: RwLock::new(FxHashMap::default()),
+                shutdown: Notify::new(),
+            }),
+        })
+    }
+
+    pub fn local_addr(&self) -> std::io::Result<SocketAddr> {
+        self.inner.socket.local_addr()
+    }
+
+    pub fn register_peer(&self, sender_id: u16, control_key: [u8; 32], key_epoch: u8, codec_caps: CodecCaps) {
+        let mut peers = self.inner.peers.write();
+        peers.insert(
+            sender_id,
+            PeerState {
+                sender_id,
+                addr: None,
+                control_cipher: MediaCipher::new(&control_key, key_epoch),
+                control_replay: ReplayWindow::new(),
+                ctrl_seq: 1,
+                ctrl_nonce: 1,
+                codec_caps,
+                limiter: PeerRateLimiter::default(),
+                visibility: FxHashMap::default(),
+                congestion_level: 0,
+                video_paused: true,
+                active_video_codec: VideoCodecId::H264,
+                pending_audio: Vec::new(),
+            },
+        );
+    }
+
+    pub fn remove_peer(&self, sender_id: u16) {
+        self.inner.peers.write().remove(&sender_id);
+    }
+
+    pub fn shutdown(&self) {
+        self.inner.shutdown.notify_waiters();
+    }
+
+    /// Runs the SFU receive loop + periodic audio coalescing flusher until `shutdown()` is called.
+    pub async fn run(&self) {
+        let mut buf = [0u8; MAX_UDP_PAYLOAD + 64];
+        let mut flush_tick = tokio::time::interval(self.inner.config.coalesce_interval);
+        flush_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+
+        loop {
+            tokio::select! {
+                _ = self.inner.shutdown.notified() => break,
+                _ = flush_tick.tick() => {
+                    self.flush_coalesced_audio().await;
+                }
+                recv = self.inner.socket.recv_from(&mut buf) => {
+                    if let Ok((len, src)) = recv {
+                        self.handle_datagram(&buf[..len], src).await;
+                    }
+                }
+            }
+        }
+    }
+
+    async fn flush_coalesced_audio(&self) {
+        let outgoing: Vec<(SocketAddr, Vec<u8>)> = {
+            let mut peers = self.inner.peers.write();
+            let mut out = Vec::new();
+            for peer in peers.values_mut() {
+                if peer.pending_audio.is_empty() {
+                    continue;
+                }
+                let Some(addr) = peer.addr else {
+                    peer.pending_audio.clear();
+                    continue;
+                };
+                if peer.pending_audio.len() == 1 {
+                    out.push((addr, peer.pending_audio.pop().unwrap()));
+                } else {
+                    let batch = std::mem::take(&mut peer.pending_audio);
+                    for datagram in CoalescedBatch::pack(&batch) {
+                        out.push((addr, datagram));
+                    }
+                }
+            }
+            out
+        };
+
+        for (addr, pkt) in outgoing {
+            let _ = self.inner.socket.send_to(&pkt, addr).await;
+        }
+    }
+
+    async fn handle_datagram(&self, raw: &[u8], src: SocketAddr) {
+        // Zero-allocation early drop for oversized / malformed datagrams
+        if raw.len() < HEADER_LEN || raw.len() > MAX_UDP_PAYLOAD {
+            return;
+        }
+        let Ok(header) = PacketHeader::decode(&raw[..HEADER_LEN]) else {
+            return;
+        };
+
+        match header.packet_type {
+            PacketType::KeepAlive => self.handle_keepalive(header.sender_id, raw, src),
+            PacketType::Audio => self.handle_audio(header, raw, src),
+            PacketType::Video => self.handle_video(header, raw, src).await,
+            PacketType::Feedback => self.handle_feedback(header.sender_id, raw, src),
+            PacketType::VisibilityUpdate => self.handle_visibility(header.sender_id, raw, src).await,
+            PacketType::StreamControl => self.handle_stream_control(header.sender_id, raw, src).await,
+            PacketType::Coalesced => {}
+        }
+    }
+
+    fn handle_keepalive(&self, sender_id: u16, raw: &[u8], src: SocketAddr) {
+        let mut peers = self.inner.peers.write();
+        let Some(peer) = peers.get_mut(&sender_id) else {
+            return;
+        };
+        if !peer.limiter.control_pps.allow(1.0) {
+            return;
+        }
+        if let Ok((hdr, _, _)) = PacketEnvelope::open(&peer.control_cipher, Direction::ClientToServer, raw)
+            && peer.control_replay.check_and_update(hdr.seq).is_ok()
+        {
+            peer.addr = Some(src);
+        }
+    }
+
+    /// Zero-copy audio fan-out: never decrypts media payload, queues into each viewer's coalescing buffer.
+    fn handle_audio(&self, header: PacketHeader, raw: &[u8], src: SocketAddr) {
+        let mut peers = self.inner.peers.write();
+        let sender_ok = match peers.get_mut(&header.sender_id) {
+            Some(sender) => {
+                if !sender.limiter.audio_pps.allow(1.0) {
+                    return;
+                }
+                if sender.addr.is_some() && sender.addr != Some(src) {
+                    return;
+                }
+                sender.addr = Some(src);
+                true
+            }
+            None => false,
+        };
+        if !sender_ok {
+            return;
+        }
+
+        let max_speakers = self.inner.config.max_speakers_per_viewer;
+        let owned = raw.to_vec();
+        for (id, viewer) in peers.iter_mut() {
+            if *id == header.sender_id || viewer.addr.is_none() {
+                continue;
+            }
+            if viewer.pending_audio.len() >= max_speakers {
+                continue;
+            }
+            viewer.pending_audio.push(owned.clone());
+        }
+    }
+
+    /// Zero-copy video fan-out with Screen-Space Resolution Scaling & Congestion Control filtering.
+    async fn handle_video(&self, header: PacketHeader, raw: &[u8], src: SocketAddr) {
+        let MediaMeta::Video(vmeta) = header.media_meta else {
+            return;
+        };
+
+        let targets: Vec<SocketAddr> = {
+            let mut peers = self.inner.peers.write();
+            let Some(sender) = peers.get_mut(&header.sender_id) else {
+                return;
+            };
+            if !sender.limiter.video_bps.allow(raw.len() as f64) {
+                return;
+            }
+            if sender.addr.is_some() && sender.addr != Some(src) {
+                return;
+            }
+            sender.addr = Some(src);
+
+            let mut out = Vec::new();
+            for (vid, viewer) in peers.iter() {
+                if *vid == header.sender_id {
+                    continue;
+                }
+                let Some(addr) = viewer.addr else {
+                    continue;
+                };
+                let Some(vis) = viewer.visibility.get(&header.sender_id) else {
+                    continue;
+                };
+                if vis.screen_px == 0 || (vis.flags & VisibilityEntry::FLAG_HIDDEN_BY_USER) != 0 {
+                    continue;
+                }
+                if vmeta.temporal_layer > viewer.max_temporal_layer() {
+                    continue;
+                }
+                let desired_sl = viewer.target_spatial_layer(vis.screen_px, &self.inner.config);
+                // If sender sends multiple simulcast layers, forward only the one matching viewer's screen_px
+                if vmeta.spatial_layer > desired_sl {
+                    continue;
+                }
+                out.push(addr);
+            }
+            out
+        };
+
+        for addr in targets {
+            let _ = self.inner.socket.send_to(raw, addr).await;
+        }
+    }
+
+    fn handle_feedback(&self, sender_id: u16, raw: &[u8], src: SocketAddr) {
+        let mut peers = self.inner.peers.write();
+        let Some(peer) = peers.get_mut(&sender_id) else {
+            return;
+        };
+        if !peer.limiter.control_pps.allow(1.0) {
+            return;
+        }
+        let Ok((hdr, _, pt)) = PacketEnvelope::open(&peer.control_cipher, Direction::ClientToServer, raw) else {
+            return;
+        };
+        if peer.control_replay.check_and_update(hdr.seq).is_err() {
+            return;
+        }
+        peer.addr = Some(src);
+        let Ok(fb) = Feedback::decode(&pt) else {
+            return;
+        };
+
+        if fb.loss_permille > 20 || fb.delay_gradient_us > 15_000 {
+            peer.congestion_level = (peer.congestion_level + 1).min(3);
+        } else if fb.loss_permille < 5 && fb.delay_gradient_us <= 2_000 {
+            peer.congestion_level = peer.congestion_level.saturating_sub(1);
+        }
+    }
+
+    async fn handle_visibility(&self, viewer_id: u16, raw: &[u8], src: SocketAddr) {
+        let controls: Vec<(SocketAddr, Vec<u8>)> = {
+            let mut peers = self.inner.peers.write();
+            let Some(viewer) = peers.get_mut(&viewer_id) else {
+                return;
+            };
+            if !viewer.limiter.control_pps.allow(1.0) {
+                return;
+            }
+            let Ok((hdr, _, pt)) = PacketEnvelope::open(&viewer.control_cipher, Direction::ClientToServer, raw) else {
+                return;
+            };
+            if viewer.control_replay.check_and_update(hdr.seq).is_err() {
+                return;
+            }
+            viewer.addr = Some(src);
+            let Ok(update) = VisibilityUpdate::decode(&pt) else {
+                return;
+            };
+
+            viewer.visibility.clear();
+            for e in update.entries {
+                viewer.visibility.insert(e.player_id, e);
+            }
+
+            // Re-evaluate PAUSE_VIDEO / RESUME_VIDEO & dynamic SET_CODEC for every sender
+            let sender_ids: Vec<u16> = peers.keys().copied().collect();
+            let mut out = Vec::new();
+            for sid in sender_ids {
+                let mut viewer_caps = Vec::new();
+                let mut has_visible_viewer = false;
+                for (vid, v) in peers.iter() {
+                    if *vid == sid {
+                        continue;
+                    }
+                    if let Some(vis) = v.visibility.get(&sid)
+                        && vis.screen_px > 0
+                        && (vis.flags & VisibilityEntry::FLAG_HIDDEN_BY_USER) == 0
+                    {
+                        has_visible_viewer = true;
+                        viewer_caps.push(v.codec_caps);
+                    }
+                }
+
+                let sender = peers.get_mut(&sid).unwrap();
+                if has_visible_viewer {
+                    let best_codec = select_best_codec(sender.codec_caps, viewer_caps);
+                    if best_codec != sender.active_video_codec {
+                        sender.active_video_codec = best_codec;
+                        if let Some(pkt) = sender.build_control(StreamControlOpcode::SetCodec, sid, best_codec as u32) {
+                            out.push(pkt);
+                        }
+                    }
+                    if sender.video_paused {
+                        sender.video_paused = false;
+                        if let Some(pkt) = sender.build_control(StreamControlOpcode::ResumeVideo, sid, 0b111) {
+                            out.push(pkt);
+                        }
+                    }
+                } else if !sender.video_paused {
+                    sender.video_paused = true;
+                    if let Some(pkt) = sender.build_control(StreamControlOpcode::PauseVideo, sid, 0) {
+                        out.push(pkt);
+                    }
+                }
+            }
+            out
+        };
+
+        for (addr, pkt) in controls {
+            let _ = self.inner.socket.send_to(&pkt, addr).await;
+        }
+    }
+
+    async fn handle_stream_control(&self, sender_id: u16, raw: &[u8], src: SocketAddr) {
+        let forward: Option<(SocketAddr, Vec<u8>)> = {
+            let mut peers = self.inner.peers.write();
+            let Some(peer) = peers.get_mut(&sender_id) else {
+                return;
+            };
+            if !peer.limiter.control_pps.allow(1.0) {
+                return;
+            }
+            let Ok((hdr, _, pt)) = PacketEnvelope::open(&peer.control_cipher, Direction::ClientToServer, raw) else {
+                return;
+            };
+            if peer.control_replay.check_and_update(hdr.seq).is_err() {
+                return;
+            }
+            peer.addr = Some(src);
+            let Ok(ctrl) = StreamControl::decode(&pt) else {
+                return;
+            };
+
+            if ctrl.opcode == StreamControlOpcode::RequestKeyframe {
+                if !peer.limiter.allow_pli() {
+                    return;
+                }
+                if let Some(target) = peers.get_mut(&ctrl.target_player_id) {
+                    target.build_control(StreamControlOpcode::RequestKeyframe, ctrl.target_player_id, ctrl.param)
+                } else {
+                    None
+                }
+            } else {
+                None
+            }
+        };
+
+        if let Some((addr, pkt)) = forward {
+            let _ = self.inner.socket.send_to(&pkt, addr).await;
+        }
+    }
+}

@@ -1,0 +1,34 @@
+[package]
+name = "atom-video"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+atom-protocol.workspace = true
+thiserror.workspace = true
+nokhwa.workspace = true
+openh264.workspace = true
+parking_lot.workspace = true
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows = { version = "0.62", features = [
+    "Foundation",
+    "Foundation_Collections",
+    "Graphics_DirectX_Direct3D11",
+    "Graphics_Imaging",
+    "Media_Capture",
+    "Media_Capture_Frames",
+    "Media_MediaProperties",
+    "Win32_System_WinRT",
+] }
+
+[features]
+default = []
+camera-nokhwa = []
+codec-openh264 = []
+codec-dav1d = []
+vulkan-video = []

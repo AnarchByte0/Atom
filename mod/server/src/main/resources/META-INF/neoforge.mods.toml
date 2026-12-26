@@ -1,0 +1,16 @@
+modLoader = "javafml"
+loaderVersion = "[4,)"
+license = "MIT OR Apache-2.0"
+
+[[mods]]
+modId = "atom_server"
+version = "0.1.0"
+displayName = "Atom Server"
+description = '''Unified Atom Voice and Video server mod/plugin (Fabric, NeoForge, Paper/Purpur, Velocity).'''
+
+[[dependencies.atom_server]]
+modId = "minecraft"
+type = "required"
+versionRange = "[26.2,26.5)"
+ordering = "NONE"
+side = "SERVER"
