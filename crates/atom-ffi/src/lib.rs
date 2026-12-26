@@ -1,8 +1,11 @@
 pub mod audio;
 pub mod client;
+#[cfg(feature = "compat")]
 pub mod compat;
+#[cfg(feature = "sfu")]
 pub mod sfu;
 pub mod status;
+#[cfg(feature = "video")]
 pub mod video;
 
 use atom_protocol::PROTOCOL_VERSION;
