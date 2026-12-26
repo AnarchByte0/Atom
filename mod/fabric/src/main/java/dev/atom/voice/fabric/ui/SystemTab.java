@@ -109,13 +109,14 @@ public final class SystemTab implements AtomTab {
                 () -> "REC", () -> cfg.hudBlinkRecDot,
                 () -> { cfg.hudBlinkRecDot = !cfg.hudBlinkRecDot; mod.saveConfig(); }));
 
-        // Fine-tune sliders (hidden when unused in HOTBAR_ONLY / HIDDEN)
+        // Fine-tune sliders (intensity always shown unless HIDDEN; position sliders shown for non-HOTBAR_ONLY)
         boolean showPositionSliders = cfg.hudPosition != AtomConfig.HudPosition.HOTBAR_ONLY
                 && cfg.hudPosition != AtomConfig.HudPosition.HIDDEN;
+        boolean showIntensitySlider = cfg.hudPosition != AtomConfig.HudPosition.HIDDEN;
         if (showPositionSliders) {
             int sY = y + 125;
-            int sGap = 8;
-            int sW = (w - sGap * 2) / 3;
+            int sGap = 6;
+            int sW = (w - sGap * 3) / 4;
             ctx.addWidget().accept(new AtomSlider(x, sY, sW, 22,
                     "Зсув X",
                     () -> (cfg.hudOffsetX + 200) / 400.0,
@@ -128,16 +129,30 @@ public final class SystemTab implements AtomTab {
                     () -> (cfg.hudOffsetY >= 0 ? "+" : "") + cfg.hudOffsetY,
                     f -> cfg.hudOffsetY = -120 + (int) Math.round(f * 240.0),
                     mod::saveConfig));
-            ctx.addWidget().accept(new AtomSlider(x + (sW + sGap) * 2, sY, w - (sW + sGap) * 2, 22,
+            ctx.addWidget().accept(new AtomSlider(x + (sW + sGap) * 2, sY, sW, 22,
                     "Масштаб",
                     () -> (cfg.hudScale - 0.75f) / 1.0f,
                     () -> Math.round(cfg.hudScale * 100) + "%",
                     f -> cfg.hudScale = 0.75f + (float) f,
                     mod::saveConfig));
+            ctx.addWidget().accept(new AtomSlider(x + (sW + sGap) * 3, sY, w - (sW + sGap) * 3, 22,
+                    "Яскравість",
+                    () -> (cfg.hudIntensity - 0.30f) / 1.70f,
+                    () -> Math.round(cfg.hudIntensity * 100) + "%",
+                    f -> cfg.hudIntensity = 0.30f + (float) f * 1.70f,
+                    mod::saveConfig));
+        } else if (showIntensitySlider) {
+            int sY = y + 125;
+            ctx.addWidget().accept(new AtomSlider(x, sY, w, 22,
+                    "Яскравість підсвітки",
+                    () -> (cfg.hudIntensity - 0.30f) / 1.70f,
+                    () -> Math.round(cfg.hudIntensity * 100) + "%",
+                    f -> cfg.hudIntensity = 0.30f + (float) f * 1.70f,
+                    mod::saveConfig));
         }
 
         // Client extras row (3 equal 20px buttons)
-        int eY = y + (showPositionSliders ? 165 : 138);
+        int eY = y + (showIntensitySlider ? 165 : 138);
         int eGap = 6;
         int eW = (w - eGap * 2) / 3;
         ctx.addWidget().accept(AtomButton.toggleDot(x, eY, eW, 20,
@@ -176,9 +191,8 @@ public final class SystemTab implements AtomTab {
             default -> mod.isCameraEnabled();
         };
 
-        boolean showPositionSliders = cfg.hudPosition != AtomConfig.HudPosition.HOTBAR_ONLY
-                && cfg.hudPosition != AtomConfig.HudPosition.HIDDEN;
-        int eY = y + (showPositionSliders ? 165 : 138);
+        boolean showIntensitySlider = cfg.hudPosition != AtomConfig.HudPosition.HIDDEN;
+        int eY = y + (showIntensitySlider ? 165 : 138);
         AtomHudOverlay.renderHudDemo(g, font, x, y + 2, w, 56, cfg, demoMicMuted, demoDeafened, speaking, camOn);
         if (cfg.hudPosition != AtomConfig.HudPosition.TOP_LEFT && cfg.hudPosition != AtomConfig.HudPosition.TOP_RIGHT) {
             g.text(font, "Прев’ю HUD", x + 6, y + 8, AtomUiDraw.TEXT_MUTED, true);

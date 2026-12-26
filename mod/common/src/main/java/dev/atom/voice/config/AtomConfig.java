@@ -149,6 +149,7 @@ public final class AtomConfig {
     public int hudOffsetX = 0;            // -200..+200 px
     public int hudOffsetY = 0;            // -120..+120 px
     public float hudScale = 1.0f;         // 0.75..1.75
+    public float hudIntensity = 1.0f;     // 0.30..2.00 glow/blink strength
     public boolean hudShowMic = true;
     public boolean hudShowCamera = true;
     public boolean hudBlinkRecDot = true;
@@ -252,7 +253,7 @@ public final class AtomConfig {
         hudOffsetX = 0;
         hudOffsetY = 0;
         hudScale = 1.0f;
-        hudShowMic = true;
+        hudIntensity = 1.0f;
         hudShowCamera = true;
         hudBlinkRecDot = true;
         hudSpeakGlow = true;
@@ -296,6 +297,7 @@ public final class AtomConfig {
             hudOffsetX = parseInt(p, "hudOffsetX", hudOffsetX);
             hudOffsetY = parseInt(p, "hudOffsetY", hudOffsetY);
             hudScale = parseFloat(p, "hudScale", hudScale);
+            hudIntensity = Math.max(0.30f, Math.min(2.0f, parseFloat(p, "hudIntensity", hudIntensity)));
             hudShowMic = Boolean.parseBoolean(p.getProperty("hudShowMic", String.valueOf(hudShowMic)));
             hudShowCamera = Boolean.parseBoolean(p.getProperty("hudShowCamera", String.valueOf(hudShowCamera)));
             hudBlinkRecDot = Boolean.parseBoolean(p.getProperty("hudBlinkRecDot", String.valueOf(hudBlinkRecDot)));
@@ -378,6 +380,7 @@ public final class AtomConfig {
         p.setProperty("hudOffsetX", String.valueOf(hudOffsetX));
         p.setProperty("hudOffsetY", String.valueOf(hudOffsetY));
         p.setProperty("hudScale", String.valueOf(hudScale));
+        p.setProperty("hudIntensity", String.valueOf(hudIntensity));
         p.setProperty("hudShowMic", String.valueOf(hudShowMic));
         p.setProperty("hudShowCamera", String.valueOf(hudShowCamera));
         p.setProperty("hudBlinkRecDot", String.valueOf(hudBlinkRecDot));

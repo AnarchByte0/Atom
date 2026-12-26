@@ -226,20 +226,21 @@ public final class AtomHudOverlay implements HudElement {
     ) {
         int hLen = Math.min(18, Math.max(10, hw / 10));
         int vLen = Math.min(11, Math.max(7, hh / 2));
+        float mult = Math.max(0.30f, Math.min(2.0f, cfg.hudIntensity));
 
         if (deafenA > 0.02f && cfg.hudMuteTint) {
             // Distinct dual-tone amber + crimson border for All Sound OFF (zero banding)
-            drawHorizontalGradientRect(g, hx, hy, hw, 1, 0xFFB02E, Math.round(195 * deafenA), 0.22f, 1.2f);
-            drawHorizontalGradientRect(g, hx, hy, hw, 1, 0xFFE299, Math.round(95 * deafenA), 0.0f, 2.8f);
-            drawHorizontalGradientRect(g, hx, hy + hh - 1, hw, 1, 0xE88A18, Math.round(170 * deafenA), 0.20f, 1.2f);
-            drawHorizontalGradientRect(g, hx, hy - 1, hw, 1, 0xFF5533, Math.round(68 * deafenA), 0.08f, 1.4f);
-            drawHorizontalGradientRect(g, hx, hy + hh, hw, 1, 0xCC3333, Math.round(52 * deafenA), 0.08f, 1.4f);
-            drawVerticalEdgeTaper(g, hx, hy + 1, hh - 2, 0xFFAA22, Math.round(105 * deafenA));
-            drawVerticalEdgeTaper(g, hx + hw - 1, hy + 1, hh - 2, 0xFFAA22, Math.round(105 * deafenA));
+            drawHorizontalGradientRect(g, hx, hy, hw, 1, 0xFFB02E, scaledAlpha(195 * deafenA, mult), 0.22f, 1.2f);
+            drawHorizontalGradientRect(g, hx, hy, hw, 1, 0xFFE299, scaledAlpha(95 * deafenA, mult), 0.0f, 2.8f);
+            drawHorizontalGradientRect(g, hx, hy + hh - 1, hw, 1, 0xE88A18, scaledAlpha(170 * deafenA, mult), 0.20f, 1.2f);
+            drawHorizontalGradientRect(g, hx, hy - 1, hw, 1, 0xFF5533, scaledAlpha(68 * deafenA, mult), 0.08f, 1.4f);
+            drawHorizontalGradientRect(g, hx, hy + hh, hw, 1, 0xCC3333, scaledAlpha(52 * deafenA, mult), 0.08f, 1.4f);
+            drawVerticalEdgeTaper(g, hx, hy + 1, hh - 2, 0xFFAA22, scaledAlpha(105 * deafenA, mult));
+            drawVerticalEdgeTaper(g, hx + hw - 1, hy + 1, hh - 2, 0xFFAA22, scaledAlpha(105 * deafenA, mult));
 
             // Top-left amber L-bracket mirroring the camera's top-right red bracket
-            int coreA = Math.round(235 * deafenA);
-            int glowA = Math.round(80 * deafenA);
+            int coreA = scaledAlpha(235 * deafenA, mult);
+            int glowA = scaledAlpha(80 * deafenA, mult);
             g.fill(hx - 1, hy - 1, hx + hLen, hy, (glowA << 24) | 0xFF8800);
             g.fill(hx - 1, hy - 1, hx, hy + vLen, (glowA << 24) | 0xFF8800);
             g.fill(hx, hy, hx + hLen, hy + 1, (coreA << 24) | 0xFFBB33);
@@ -249,29 +250,29 @@ public final class AtomHudOverlay implements HudElement {
             float wave = 0.86f + 0.14f * (float) Math.sin(now / 180.0);
             float strength = Math.min(1.0f, speakA * wave);
             // Smooth 64-step emerald core + soft center mint highlight + 2-layer outer bloom
-            drawHorizontalGradientRect(g, hx, hy, hw, 1, 0x3BFF7A, Math.round(230 * strength), 0.22f, 1.15f);
-            drawHorizontalGradientRect(g, hx, hy, hw, 1, 0xB8FFD4, Math.round(120 * strength), 0.0f, 2.8f);
-            drawHorizontalGradientRect(g, hx, hy + hh - 1, hw, 1, 0x24E062, Math.round(205 * strength), 0.20f, 1.15f);
-            drawHorizontalGradientRect(g, hx, hy - 1, hw, 1, 0x3BFF7A, Math.round(105 * strength), 0.10f, 1.35f);
-            drawHorizontalGradientRect(g, hx, hy - 2, hw, 1, 0x22FF66, Math.round(38 * strength), 0.0f, 1.7f);
-            drawHorizontalGradientRect(g, hx, hy + hh, hw, 1, 0x1FDD55, Math.round(85 * strength), 0.10f, 1.35f);
-            drawVerticalEdgeTaper(g, hx, hy + 1, hh - 2, 0x3BFF7A, Math.round(120 * strength));
-            drawVerticalEdgeTaper(g, hx + hw - 1, hy + 1, hh - 2, 0x3BFF7A, Math.round(120 * strength));
+            drawHorizontalGradientRect(g, hx, hy, hw, 1, 0x3BFF7A, scaledAlpha(230 * strength, mult), 0.22f, 1.15f);
+            drawHorizontalGradientRect(g, hx, hy, hw, 1, 0xB8FFD4, scaledAlpha(120 * strength, mult), 0.0f, 2.8f);
+            drawHorizontalGradientRect(g, hx, hy + hh - 1, hw, 1, 0x24E062, scaledAlpha(205 * strength, mult), 0.20f, 1.15f);
+            drawHorizontalGradientRect(g, hx, hy - 1, hw, 1, 0x3BFF7A, scaledAlpha(105 * strength, mult), 0.10f, 1.35f);
+            drawHorizontalGradientRect(g, hx, hy - 2, hw, 1, 0x22FF66, scaledAlpha(38 * strength, mult), 0.0f, 1.7f);
+            drawHorizontalGradientRect(g, hx, hy + hh, hw, 1, 0x1FDD55, scaledAlpha(85 * strength, mult), 0.10f, 1.35f);
+            drawVerticalEdgeTaper(g, hx, hy + 1, hh - 2, 0x3BFF7A, scaledAlpha(120 * strength, mult));
+            drawVerticalEdgeTaper(g, hx + hw - 1, hy + 1, hh - 2, 0x3BFF7A, scaledAlpha(120 * strength, mult));
         } else if (muteA > 0.02f && cfg.hudMuteTint) {
-            drawHorizontalGradientRect(g, hx, hy, hw, 1, 0xFF5252, Math.round(185 * muteA), 0.04f, 1.85f);
-            drawHorizontalGradientRect(g, hx, hy, hw, 1, 0xFFAAAA, Math.round(72 * muteA), 0.0f, 3.0f);
-            drawHorizontalGradientRect(g, hx, hy + hh - 1, hw, 1, 0xE84040, Math.round(155 * muteA), 0.04f, 1.85f);
-            drawHorizontalGradientRect(g, hx, hy - 1, hw, 1, 0xFF4040, Math.round(58 * muteA), 0.0f, 2.0f);
-            drawHorizontalGradientRect(g, hx, hy + hh, hw, 1, 0xDD3333, Math.round(44 * muteA), 0.0f, 2.0f);
-            drawVerticalEdgeTaper(g, hx, hy + 1, hh - 2, 0xFF5252, Math.round(85 * muteA));
-            drawVerticalEdgeTaper(g, hx + hw - 1, hy + 1, hh - 2, 0xFF5252, Math.round(85 * muteA));
+            drawHorizontalGradientRect(g, hx, hy, hw, 1, 0xFF5252, scaledAlpha(185 * muteA, mult), 0.04f, 1.85f);
+            drawHorizontalGradientRect(g, hx, hy, hw, 1, 0xFFAAAA, scaledAlpha(72 * muteA, mult), 0.0f, 3.0f);
+            drawHorizontalGradientRect(g, hx, hy + hh - 1, hw, 1, 0xE84040, scaledAlpha(155 * muteA, mult), 0.04f, 1.85f);
+            drawHorizontalGradientRect(g, hx, hy - 1, hw, 1, 0xFF4040, scaledAlpha(58 * muteA, mult), 0.0f, 2.0f);
+            drawHorizontalGradientRect(g, hx, hy + hh, hw, 1, 0xDD3333, scaledAlpha(44 * muteA, mult), 0.0f, 2.0f);
+            drawVerticalEdgeTaper(g, hx, hy + 1, hh - 2, 0xFF5252, scaledAlpha(85 * muteA, mult));
+            drawVerticalEdgeTaper(g, hx + hw - 1, hy + 1, hh - 2, 0xFF5252, scaledAlpha(85 * muteA, mult));
         }
 
         // Top-right animated crimson camera viewfinder L-bracket
         if (camOn && cfg.hudBlinkRecDot) {
             float pulse = 0.25f + 0.75f * (0.5f + 0.5f * (float) Math.sin(now / 260.0));
-            int coreA = Math.round(245 * pulse);
-            int glowA = Math.round(78 * pulse);
+            int coreA = scaledAlpha(245 * pulse, mult);
+            int glowA = scaledAlpha(78 * pulse, mult);
 
             g.fill(hx + hw - hLen, hy - 1, hx + hw + 1, hy, (glowA << 24) | 0xFF3344);
             g.fill(hx + hw, hy - 1, hx + hw + 1, hy + vLen, (glowA << 24) | 0xFF3344);
@@ -322,17 +323,22 @@ public final class AtomHudOverlay implements HudElement {
         }
     }
 
+    private static int scaledAlpha(float base, float mult) {
+        return Math.max(0, Math.min(255, Math.round(base * mult)));
+    }
+
     private static void drawActivityGlowBar(
             GuiGraphicsExtractor g, int x, int y, int w,
             AtomConfig cfg, float speakA, float muteA, float deafenA, long now
     ) {
+        float mult = Math.max(0.30f, Math.min(2.0f, cfg.hudIntensity));
         if (deafenA > 0.02f && cfg.hudMuteTint) {
-            drawHorizontalGradientLine(g, x, y, w, 0xFFAA22, Math.round(170 * deafenA));
-            drawHorizontalGradientLine(g, x, y + 1, w, 0xFF4444, Math.round(70 * deafenA));
+            drawHorizontalGradientLine(g, x, y, w, 0xFFAA22, scaledAlpha(170 * deafenA, mult));
+            drawHorizontalGradientLine(g, x, y + 1, w, 0xFF4444, scaledAlpha(70 * deafenA, mult));
         } else if (speakA > 0.02f && cfg.hudSpeakGlow) {
             float wave = 0.80f + 0.20f * (float) Math.sin(now / 180.0);
-            int coreAlpha = Math.round(200 * speakA * wave);
-            int auraAlpha = Math.round(80 * speakA * wave);
+            int coreAlpha = scaledAlpha(200 * speakA * wave, mult);
+            int auraAlpha = scaledAlpha(80 * speakA * wave, mult);
             drawHorizontalGradientLine(g, x, y, w, 0x2BFF66, coreAlpha);
             drawHorizontalGradientLine(g, x, y - 1, w, 0x2BFF66, auraAlpha);
             drawHorizontalGradientLine(g, x, y + 1, w, 0x22CC44, auraAlpha);
