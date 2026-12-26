@@ -1,5 +1,7 @@
 package dev.atom.voice.fabric.ui;
 
+import dev.atom.voice.fabric.I18n;
+
 import com.mojang.blaze3d.platform.InputConstants;
 import dev.atom.voice.fabric.AtomFabricMod;
 import dev.atom.voice.fabric.AtomFabricMod.KeyAction;
@@ -32,7 +34,7 @@ public final class AtomKeyBindsScreen extends Screen {
     private final List<InputConstants.Key> recorded = new ArrayList<>();
 
     public AtomKeyBindsScreen(Screen parent) {
-        super(Component.literal("Atom — Гарячі клавіші"));
+        super(Component.literal(I18n.tr("Atom — Гарячі клавіші")));
         this.parent = parent;
     }
 
@@ -67,7 +69,7 @@ public final class AtomKeyBindsScreen extends Screen {
                         }
                     }));
             addRenderableWidget(AtomButton.textPill(cardX + CARD_W - 72, ry, 60, 20,
-                    () -> "Скинути", false,
+                    () -> I18n.tr("Скинути"), false,
                     () -> {
                         recordingAction = null;
                         recorded.clear();
@@ -76,12 +78,12 @@ public final class AtomKeyBindsScreen extends Screen {
         }
 
         addRenderableWidget(AtomButton.primary(cardX + CARD_W - 80, cardY + CARD_H - 27, 68, 20,
-                () -> "Готово", this::onClose));
+                () -> I18n.tr("Готово"), this::onClose));
     }
 
     private String formatButtonText(AtomFabricMod mod, KeyAction action) {
         if (recordingAction == action) {
-            if (recorded.isEmpty()) return "> Затисніть клавіші <";
+            if (recorded.isEmpty()) return I18n.tr("> Затисніть клавіші <");
             StringBuilder sb = new StringBuilder("> ");
             for (int i = 0; i < recorded.size(); i++) {
                 if (i > 0) sb.append(" + ");
@@ -173,8 +175,8 @@ public final class AtomKeyBindsScreen extends Screen {
                 AtomUiDraw.BG_CARD, AtomUiDraw.BORDER_HI, AtomUiDraw.BORDER_LO);
 
         Font font = this.font;
-        g.text(font, "Atom — Гарячі клавіші", cardX + 14, cardY + 12, AtomUiDraw.TEXT_PRIMARY, true);
-        String hint = "Затисніть 1–3 клавіші разом (напр. Ctrl + Mouse 5), ESC — очистити";
+        g.text(font, I18n.tr("Atom — Гарячі клавіші"), cardX + 14, cardY + 12, AtomUiDraw.TEXT_PRIMARY, true);
+        String hint = I18n.tr("Затисніть 1–3 клавіші разом (напр. Ctrl + Mouse 5), ESC — очистити");
         g.text(font, AtomUiDraw.truncate(font, hint, CARD_W - 28), cardX + 14, cardY + 26, AtomUiDraw.TEXT_MUTED, true);
         g.fill(cardX + 12, cardY + 38, cardX + CARD_W - 12, cardY + 39, AtomUiDraw.BORDER_LO);
         g.fill(cardX + 12, cardY + 39, cardX + CARD_W - 12, cardY + 40, AtomUiDraw.BORDER_HI);
@@ -184,7 +186,7 @@ public final class AtomKeyBindsScreen extends Screen {
         int rowStride = 26;
         for (int i = 0; i < actions.length; i++) {
             int ry = rowStartY + i * rowStride;
-            g.text(font, actions[i].label(), cardX + 14, ry + 6, AtomUiDraw.TEXT_PRIMARY, true);
+            g.text(font, I18n.tr(actions[i].label()), cardX + 14, ry + 6, AtomUiDraw.TEXT_PRIMARY, true);
         }
 
         int footY = cardY + CARD_H - 27;

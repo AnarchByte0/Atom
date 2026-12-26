@@ -1,5 +1,7 @@
 package dev.atom.voice.fabric.ui;
 
+import dev.atom.voice.fabric.I18n;
+
 import com.mojang.blaze3d.platform.InputConstants;
 import dev.atom.voice.fabric.AtomFabricMod;
 import dev.atom.voice.fabric.ui.AtomWidgets.AtomButton;
@@ -27,7 +29,7 @@ public final class GroupsTab implements AtomTab {
 
     @Override
     public String title() {
-        return "Групи";
+        return I18n.tr("Групи");
     }
 
     @Override
@@ -41,7 +43,7 @@ public final class GroupsTab implements AtomTab {
         ctx.mod().createGroup(newGroupName, newGroupPass);
         newGroupName = "";
         newGroupPass = "";
-        feedback = "Групу створено!";
+        feedback = I18n.tr("Групу створено!");
         ctx.rebuild().run();
     }
 
@@ -57,7 +59,7 @@ public final class GroupsTab implements AtomTab {
 
         if (active != null) {
             ctx.addWidget().accept(AtomButton.danger(x + w - 64, y + 6, 60, 20,
-                    () -> "Вийти", () -> true, () -> {
+                    () -> I18n.tr("Вийти"), () -> true, () -> {
                         ctx.mod().leaveGroup();
                         feedback = "";
                         ctx.rebuild().run();
@@ -65,22 +67,22 @@ public final class GroupsTab implements AtomTab {
         }
 
         Font font = Minecraft.getInstance().font;
-        nameBox = new EditBox(font, x, formY, nameW, 20, Component.literal("Назва групи"));
+        nameBox = new EditBox(font, x, formY, nameW, 20, Component.literal(I18n.tr("Назва групи")));
         nameBox.setMaxLength(24);
-        nameBox.setHint(Component.literal("Назва групи"));
+        nameBox.setHint(Component.literal(I18n.tr("Назва групи")));
         nameBox.setValue(newGroupName);
         nameBox.setResponder(v -> newGroupName = v);
         ctx.addWidget().accept(nameBox);
 
-        passBox = new EditBox(font, x + nameW + 6, formY, 108, 20, Component.literal("Пароль"));
+        passBox = new EditBox(font, x + nameW + 6, formY, 108, 20, Component.literal(I18n.tr("Пароль")));
         passBox.setMaxLength(16);
-        passBox.setHint(Component.literal("Пароль (опц.)"));
+        passBox.setHint(Component.literal(I18n.tr("Пароль (опц.)")));
         passBox.setValue(newGroupPass);
         passBox.addFormatter((text, pos) -> FormattedCharSequence.forward("*".repeat(text.length()), Style.EMPTY));
         passBox.setResponder(v -> newGroupPass = v);
         ctx.addWidget().accept(passBox);
 
-        ctx.addWidget().accept(AtomButton.primary(x + w - 72, formY, 72, 20, () -> "Створити",
+        ctx.addWidget().accept(AtomButton.primary(x + w - 72, formY, 72, 20, () -> I18n.tr("Створити"),
                 () -> createGroupFromInputs(ctx)));
 
         List<AtomGroupState.GroupInfo> list = gs.listGroups();
@@ -88,9 +90,9 @@ public final class GroupsTab implements AtomTab {
             AtomGroupState.GroupInfo gi = list.get(i);
             if (active != null && active.id().equals(gi.id())) continue;
             int ry = listY + i * 30;
-            ctx.addWidget().accept(AtomButton.primary(x + w - 64, ry + 3, 60, 20, () -> "Увійти", () -> {
+            ctx.addWidget().accept(AtomButton.primary(x + w - 64, ry + 3, 60, 20, () -> I18n.tr("Увійти"), () -> {
                 boolean ok = ctx.mod().joinGroup(gi.id(), newGroupPass);
-                feedback = ok ? "" : "Невірний пароль";
+                feedback = ok ? "" : I18n.tr("Невірний пароль");
                 ctx.rebuild().run();
             }));
         }
@@ -111,7 +113,7 @@ public final class GroupsTab implements AtomTab {
                     AtomUiDraw.ACCENT_GREEN,
                     AtomUiDraw.BORDER_LO);
             if (active.passwordProtected()) AtomUiDraw.drawLockIcon(g, x + 8, y + 11, AtomUiDraw.ACCENT_AMBER);
-            g.text(font, AtomUiDraw.truncate(font, "Активна: " + active.name() + " (" + active.memberCount() + ")", w - 90),
+            g.text(font, AtomUiDraw.truncate(font, I18n.tr("Активна: ") + active.name() + " (" + active.memberCount() + ")", w - 90),
                     x + (active.passwordProtected() ? 21 : 8), y + 12, AtomUiDraw.TEXT_PRIMARY, true);
         }
 
@@ -123,7 +125,7 @@ public final class GroupsTab implements AtomTab {
         if (list.isEmpty()) {
             int slotH = 190 - (listY - y);
             AtomUiDraw.drawMcSlot(g, x, listY, w, slotH);
-            String m = "Список груп порожній";
+            String m = I18n.tr("Список груп порожній");
             g.text(font, m, x + (w - font.width(m)) / 2, listY + (slotH - 8) / 2, AtomUiDraw.TEXT_MUTED, true);
             return;
         }

@@ -1,5 +1,7 @@
 package dev.atom.voice.fabric.ui;
 
+import dev.atom.voice.fabric.I18n;
+
 import dev.atom.voice.config.AtomConfig;
 import dev.atom.voice.fabric.AtomFabricMod;
 import dev.atom.voice.fabric.render.HeadVideoRenderLayer;
@@ -42,7 +44,7 @@ public final class CameraTab implements AtomTab {
 
     @Override
     public String title() {
-        return "Камера";
+        return I18n.tr("Камера");
     }
 
     @Override
@@ -64,7 +66,7 @@ public final class CameraTab implements AtomTab {
 
         // Compact "Центр" reset button in bottom-right of stage
         ctx.addWidget().accept(AtomButton.textPill(x + STAGE_W - 48, y + STAGE_H - 18, 44, 16,
-                () -> "Центр", false, () -> {
+                () -> I18n.tr("Центр"), false, () -> {
                     cfg.videoOffsetX = 0.0f;
                     cfg.videoHeightOffset = 0.50f;
                     cfg.videoScale = 1.2f;
@@ -78,7 +80,7 @@ public final class CameraTab implements AtomTab {
 
         // Row 1: Full-width unified Camera icon toggle (195x20 matching AudioTab Mic/Sound)
         ctx.addWidget().accept(AtomButton.iconToggle(rx, y + 2, rw, 20,
-                () -> mod.isCameraEnabled() ? "Камера: ON" : "Камера: OFF",
+                () -> mod.isCameraEnabled() ? I18n.tr("Камера: ON") : I18n.tr("Камера: OFF"),
                 () -> mod.isCameraEnabled() ? AtomUiDraw.ICON_VIDEO : AtomUiDraw.ICON_VIDEO_OFF,
                 () -> mod.isCameraEnabled() ? AtomUiDraw.ACCENT_GREEN : AtomUiDraw.ACCENT_RED,
                 () -> true,
@@ -88,10 +90,10 @@ public final class CameraTab implements AtomTab {
         int refreshW = 20;
         int camW = rw - refreshW - 4;
         ctx.addWidget().accept(AtomButton.textPill(rx, y + 25, camW, 20,
-                () -> (dd.isOpen(DD_CAMERA) ? "▴ " : "▾ ") + "Кам.: " + mod.currentCameraLabel(),
+                () -> (dd.isOpen(DD_CAMERA) ? "▴ " : "▾ ") + I18n.tr("Кам.: ") + mod.currentCameraLabel(),
                 true, () -> {
                     List<AtomDropdown.Option> opts = new ArrayList<>();
-                    opts.add(new AtomDropdown.Option("За замовчуванням", cfg.cameraDeviceIndex == -1,
+                    opts.add(new AtomDropdown.Option(I18n.tr("За замовчуванням"), cfg.cameraDeviceIndex == -1,
                             () -> mod.selectCameraDevice(-1)));
                     List<String> cams = mod.cameraDevices();
                     for (int i = 0; i < cams.size(); i++) {
@@ -109,11 +111,11 @@ public final class CameraTab implements AtomTab {
         int fpsW = 52;
         int trackW = rw - fpsW - 4;
         ctx.addWidget().accept(AtomButton.textPill(rx, y + 48, trackW, 20,
-                () -> (dd.isOpen(DD_TRACK) ? "▴ " : "▾ ") + "Режим: " + cfg.videoTrackMode.label(),
+                () -> (dd.isOpen(DD_TRACK) ? "▴ " : "▾ ") + I18n.tr("Режим: ") + I18n.tr(cfg.videoTrackMode.label()),
                 true, () -> {
                     List<AtomDropdown.Option> opts = new ArrayList<>();
                     for (AtomConfig.VideoTrackMode tm : AtomConfig.VideoTrackMode.values()) {
-                        opts.add(new AtomDropdown.Option(tm.label(), cfg.videoTrackMode == tm, () -> {
+                        opts.add(new AtomDropdown.Option(I18n.tr(tm.label()), cfg.videoTrackMode == tm, () -> {
                             cfg.videoTrackMode = tm;
                             mod.saveConfig();
                         }));
@@ -127,39 +129,39 @@ public final class CameraTab implements AtomTab {
 
         // Row 4: Format | Border
         ctx.addWidget().accept(AtomButton.textPill(rx, y + 71, halfW, 20,
-                () -> "Формат: " + cfg.videoAspectRatio.label(), false,
+                () -> I18n.tr("Формат: ") + I18n.tr(cfg.videoAspectRatio.label()), false,
                 () -> { cfg.videoAspectRatio = cfg.videoAspectRatio.next(); mod.saveConfig(); }));
         ctx.addWidget().accept(AtomButton.textPill(rx + halfW + 4, y + 71, rw - halfW - 4, 20,
-                () -> "Рамка: " + cfg.videoBorderStyle.label(), false,
+                () -> I18n.tr("Рамка: ") + I18n.tr(cfg.videoBorderStyle.label()), false,
                 () -> { cfg.videoBorderStyle = cfg.videoBorderStyle.next(); mod.saveConfig(); }));
 
         // Rows 5-6: clean toggles
         ctx.addWidget().accept(AtomButton.toggleDot(rx, y + 94, halfW, 20,
-                () -> "Дзеркало", () -> cfg.videoMirrored,
+                () -> I18n.tr("Дзеркало"), () -> cfg.videoMirrored,
                 () -> { cfg.videoMirrored = !cfg.videoMirrored; mod.saveConfig(); }));
         ctx.addWidget().accept(AtomButton.toggleDot(rx + halfW + 4, y + 94, rw - halfW - 4, 20,
-                () -> "Своє (F5)", () -> cfg.showOwnVideoInThirdPerson,
+                () -> I18n.tr("Своє (F5)"), () -> cfg.showOwnVideoInThirdPerson,
                 () -> { cfg.showOwnVideoInThirdPerson = !cfg.showOwnVideoInThirdPerson; mod.saveConfig(); }));
 
         ctx.addWidget().accept(AtomButton.toggleDot(rx, y + 117, halfW, 20,
-                () -> "Ховати (Shift)", () -> cfg.hideVideoWhenSneaking,
+                () -> I18n.tr("Ховати (Shift)"), () -> cfg.hideVideoWhenSneaking,
                 () -> { cfg.hideVideoWhenSneaking = !cfg.hideVideoWhenSneaking; mod.saveConfig(); }));
         ctx.addWidget().accept(AtomButton.toggleDot(rx + halfW + 4, y + 117, rw - halfW - 4, 20,
-                () -> "Підсвітка", () -> cfg.videoVoiceGlow,
+                () -> I18n.tr("Підсвітка"), () -> cfg.videoVoiceGlow,
                 () -> { cfg.videoVoiceGlow = !cfg.videoVoiceGlow; mod.saveConfig(); }));
 
         // Rows 7-8: 2 clean sliders (bottom y+190)
         ctx.addWidget().accept(new AtomSlider(rx, y + 142, rw, 22,
-                "Прозорість",
+                I18n.tr("Прозорість"),
                 () -> (cfg.videoOpacity - 0.3f) / 0.7f,
                 () -> Math.round(cfg.videoOpacity * 100) + "%",
                 f -> cfg.videoOpacity = 0.3f + (float) (f * 0.7),
                 mod::saveConfig));
 
         ctx.addWidget().accept(new AtomSlider(rx, y + 168, rw, 22,
-                "Дистанція",
+                I18n.tr("Дистанція"),
                 () -> (cfg.videoMaxDistance - 4) / 28.0,
-                () -> cfg.videoMaxDistance + " бл.",
+                () -> cfg.videoMaxDistance + I18n.tr(" бл."),
                 f -> cfg.videoMaxDistance = 4 + (int) Math.round(f * 28.0),
                 mod::saveConfig));
     }
@@ -228,7 +230,7 @@ public final class CameraTab implements AtomTab {
         // Only show status badge when camera is busy or OFF (no green LIVE spam)
         if (!cam.isLive()) {
             int badgeColor = (cam.isBusy() || cam.isRunning()) ? AtomUiDraw.ACCENT_AMBER : AtomUiDraw.TEXT_MUTED;
-            String badge = cam.isBusy() ? "● Камера зайнята" : (cam.isRunning() ? "○ ..." : "○ OFF");
+            String badge = cam.isBusy() ? I18n.tr("● Камера зайнята") : (cam.isRunning() ? "○ ..." : "○ OFF");
             g.fill(x + 4, sy + 4, x + 10 + font.width(badge), sy + 16, 0xBB101010);
             g.text(font, badge, x + 7, sy + 6, badgeColor, true);
         }

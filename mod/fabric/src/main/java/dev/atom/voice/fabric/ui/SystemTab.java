@@ -1,5 +1,7 @@
 package dev.atom.voice.fabric.ui;
 
+import dev.atom.voice.fabric.I18n;
+
 import dev.atom.voice.config.AtomConfig;
 import dev.atom.voice.fabric.AtomFabricMod;
 import dev.atom.voice.fabric.ui.AtomWidgets.AtomButton;
@@ -17,7 +19,7 @@ public final class SystemTab implements AtomTab {
 
     @Override
     public String title() {
-        return "Загальні";
+        return I18n.tr("Загальні");
     }
 
     private static String cornerArrow(AtomConfig.HudPosition pos) {
@@ -47,7 +49,7 @@ public final class SystemTab implements AtomTab {
         // Single demo-state cycler inside the HUD preview box (avoid overlapping top-right icon)
         int demoX = cfg.hudPosition == AtomConfig.HudPosition.TOP_RIGHT ? (x + 6) : (x + w - 96);
         ctx.addWidget().accept(AtomButton.textPill(demoX, y + 6, 90, 16,
-                () -> "Демо: " + DEMO_LABELS[demoMode], false,
+                () -> I18n.tr("Демо: ") + I18n.tr(DEMO_LABELS[demoMode]), false,
                 () -> demoMode = (demoMode + 1) % DEMO_LABELS.length));
 
         // 4 one-click HUD presets (side & corner built right into the buttons — no duplicate pills)
@@ -55,13 +57,13 @@ public final class SystemTab implements AtomTab {
         int pGap = 6;
         int pW = (w - pGap * 3) / 4;
         String dockLabel = cfg.hudPosition == AtomConfig.HudPosition.HOTBAR_DOCKED
-                ? (cfg.hudDockRight ? "Біля ▶" : "◀ Біля")
-                : "Біля хотб.";
+                ? (cfg.hudDockRight ? I18n.tr("Біля ▶") : I18n.tr("◀ Біля"))
+                : I18n.tr("Біля хотб.");
         String cornerLabel = cfg.isCornerHud()
-                ? ("Кут " + cornerArrow(cfg.hudPosition))
-                : "У куті";
+                ? (I18n.tr("Кут ") + cornerArrow(cfg.hudPosition))
+                : I18n.tr("У куті");
 
-        ctx.addWidget().accept(AtomButton.tab(x, pY, pW, 20, "Хотбар",
+        ctx.addWidget().accept(AtomButton.tab(x, pY, pW, 20, I18n.tr("Хотбар"),
                 () -> cfg.hudPosition == AtomConfig.HudPosition.HOTBAR_ONLY,
                 () -> { cfg.applyHudPreset(AtomConfig.HudPosition.HOTBAR_ONLY); mod.saveConfig(); ctx.rebuild().run(); }));
         ctx.addWidget().accept(AtomButton.tab(x + (pW + pGap), pY, pW, 20, dockLabel,
@@ -85,7 +87,7 @@ public final class SystemTab implements AtomTab {
                     mod.saveConfig();
                     ctx.rebuild().run();
                 }));
-        ctx.addWidget().accept(AtomButton.tab(x + (pW + pGap) * 3, pY, w - (pW + pGap) * 3, 20, "Сховано",
+        ctx.addWidget().accept(AtomButton.tab(x + (pW + pGap) * 3, pY, w - (pW + pGap) * 3, 20, I18n.tr("Сховано"),
                 () -> cfg.hudPosition == AtomConfig.HudPosition.HIDDEN,
                 () -> { cfg.applyHudPreset(AtomConfig.HudPosition.HIDDEN); mod.saveConfig(); ctx.rebuild().run(); }));
 
@@ -94,16 +96,16 @@ public final class SystemTab implements AtomTab {
         int tGap = 4;
         int tW = (w - tGap * 4) / 5;
         ctx.addWidget().accept(AtomButton.toggleDot(x, tY, tW, 20,
-                () -> "Мік.", () -> cfg.hudShowMic,
+                () -> I18n.tr("Мік."), () -> cfg.hudShowMic,
                 () -> { cfg.hudShowMic = !cfg.hudShowMic; mod.saveConfig(); }));
         ctx.addWidget().accept(AtomButton.toggleDot(x + (tW + tGap), tY, tW, 20,
-                () -> "Кам.", () -> cfg.hudShowCamera,
+                () -> I18n.tr("Кам."), () -> cfg.hudShowCamera,
                 () -> { cfg.hudShowCamera = !cfg.hudShowCamera; mod.saveConfig(); }));
         ctx.addWidget().accept(AtomButton.toggleDot(x + (tW + tGap) * 2, tY, tW, 20,
-                () -> "Голос", () -> cfg.hudSpeakGlow,
+                () -> I18n.tr("Голос"), () -> cfg.hudSpeakGlow,
                 () -> { cfg.hudSpeakGlow = !cfg.hudSpeakGlow; mod.saveConfig(); }));
         ctx.addWidget().accept(AtomButton.toggleDot(x + (tW + tGap) * 3, tY, tW, 20,
-                () -> "Мут", () -> cfg.hudMuteTint,
+                () -> I18n.tr("Мут"), () -> cfg.hudMuteTint,
                 () -> { cfg.hudMuteTint = !cfg.hudMuteTint; mod.saveConfig(); }));
         ctx.addWidget().accept(AtomButton.toggleDot(x + (tW + tGap) * 4, tY, w - (tW + tGap) * 4, 20,
                 () -> "REC", () -> cfg.hudBlinkRecDot,
@@ -118,25 +120,25 @@ public final class SystemTab implements AtomTab {
             int sGap = 6;
             int sW = (w - sGap * 3) / 4;
             ctx.addWidget().accept(new AtomSlider(x, sY, sW, 22,
-                    "Зсув X",
+                    I18n.tr("Зсув X"),
                     () -> (cfg.hudOffsetX + 200) / 400.0,
                     () -> (cfg.hudOffsetX >= 0 ? "+" : "") + cfg.hudOffsetX,
                     f -> cfg.hudOffsetX = -200 + (int) Math.round(f * 400.0),
                     mod::saveConfig));
             ctx.addWidget().accept(new AtomSlider(x + sW + sGap, sY, sW, 22,
-                    "Зсув Y",
+                    I18n.tr("Зсув Y"),
                     () -> (cfg.hudOffsetY + 120) / 240.0,
                     () -> (cfg.hudOffsetY >= 0 ? "+" : "") + cfg.hudOffsetY,
                     f -> cfg.hudOffsetY = -120 + (int) Math.round(f * 240.0),
                     mod::saveConfig));
             ctx.addWidget().accept(new AtomSlider(x + (sW + sGap) * 2, sY, sW, 22,
-                    "Масштаб",
+                    I18n.tr("Масштаб"),
                     () -> (cfg.hudScale - 0.75f) / 1.0f,
                     () -> Math.round(cfg.hudScale * 100) + "%",
                     f -> cfg.hudScale = 0.75f + (float) f,
                     mod::saveConfig));
             ctx.addWidget().accept(new AtomSlider(x + (sW + sGap) * 3, sY, w - (sW + sGap) * 3, 22,
-                    "Яскравість",
+                    I18n.tr("Яскравість"),
                     () -> (cfg.hudIntensity - 0.30f) / 1.70f,
                     () -> Math.round(cfg.hudIntensity * 100) + "%",
                     f -> cfg.hudIntensity = 0.30f + (float) f * 1.70f,
@@ -144,7 +146,7 @@ public final class SystemTab implements AtomTab {
         } else if (showIntensitySlider) {
             int sY = y + 125;
             ctx.addWidget().accept(new AtomSlider(x, sY, w, 22,
-                    "Яскравість підсвітки",
+                    I18n.tr("Яскравість підсвітки"),
                     () -> (cfg.hudIntensity - 0.30f) / 1.70f,
                     () -> Math.round(cfg.hudIntensity * 100) + "%",
                     f -> cfg.hudIntensity = 0.30f + (float) f * 1.70f,
@@ -156,13 +158,13 @@ public final class SystemTab implements AtomTab {
         int eGap = 6;
         int eW = (w - eGap * 2) / 3;
         ctx.addWidget().accept(AtomButton.toggleDot(x, eY, eW, 20,
-                () -> "Економія трафіку", () -> cfg.dataSaverMode,
+                () -> I18n.tr("Економія трафіку"), () -> cfg.dataSaverMode,
                 () -> { cfg.dataSaverMode = !cfg.dataSaverMode; mod.saveConfig(); }));
         ctx.addWidget().accept(AtomButton.toggleDot(x + eW + eGap, eY, eW, 20,
-                () -> "Телеметрія", () -> cfg.showDebugTelemetry,
+                () -> I18n.tr("Телеметрія"), () -> cfg.showDebugTelemetry,
                 () -> { cfg.showDebugTelemetry = !cfg.showDebugTelemetry; mod.saveConfig(); }));
         ctx.addWidget().accept(AtomButton.textPill(x + (eW + eGap) * 2, eY, w - (eW + eGap) * 2, 20,
-                () -> "Клавіші...", false, () -> {
+                () -> I18n.tr("Клавіші..."), false, () -> {
                     net.minecraft.client.Minecraft mc = net.minecraft.client.Minecraft.getInstance();
                     mc.setScreenAndShow(new AtomKeyBindsScreen(mc.gui.screen()));
                 }));
@@ -195,9 +197,9 @@ public final class SystemTab implements AtomTab {
         int eY = y + (showIntensitySlider ? 165 : 138);
         AtomHudOverlay.renderHudDemo(g, font, x, y + 2, w, 56, cfg, demoMicMuted, demoDeafened, speaking, camOn);
         if (cfg.hudPosition != AtomConfig.HudPosition.TOP_LEFT && cfg.hudPosition != AtomConfig.HudPosition.TOP_RIGHT) {
-            g.text(font, "Прев’ю HUD", x + 6, y + 8, AtomUiDraw.TEXT_MUTED, true);
+            g.text(font, I18n.tr("Прев’ю HUD"), x + 6, y + 8, AtomUiDraw.TEXT_MUTED, true);
         }
-        g.text(font, "Елементи HUD", x + 1, y + 89, AtomUiDraw.TEXT_MUTED, true);
-        g.text(font, "Клієнт", x + 1, eY - 11, AtomUiDraw.TEXT_MUTED, true);
+        g.text(font, I18n.tr("Елементи HUD"), x + 1, y + 89, AtomUiDraw.TEXT_MUTED, true);
+        g.text(font, I18n.tr("Клієнт"), x + 1, eY - 11, AtomUiDraw.TEXT_MUTED, true);
     }
 }

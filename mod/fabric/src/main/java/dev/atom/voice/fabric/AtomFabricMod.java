@@ -311,18 +311,18 @@ public final class AtomFabricMod implements ClientModInitializer {
     }
 
     public String currentInputDeviceLabel() {
-        if (config.inputDeviceIndex < 0 || config.inputDeviceIndex >= inputDevices.size()) return "За замовч.";
+        if (config.inputDeviceIndex < 0 || config.inputDeviceIndex >= inputDevices.size()) return I18n.tr("За замовч.");
         return inputDevices.get(config.inputDeviceIndex);
     }
 
     public String currentOutputDeviceLabel() {
-        if (config.outputDeviceIndex < 0 || config.outputDeviceIndex >= outputDevices.size()) return "За замовч.";
+        if (config.outputDeviceIndex < 0 || config.outputDeviceIndex >= outputDevices.size()) return I18n.tr("За замовч.");
         return outputDevices.get(config.outputDeviceIndex);
     }
 
     public String currentCameraLabel() {
         if (cameraDevices.isEmpty() || config.cameraDeviceIndex < 0 || config.cameraDeviceIndex >= cameraDevices.size()) {
-            return "За замовч.";
+            return I18n.tr("За замовч.");
         }
         return cameraDevices.get(config.cameraDeviceIndex);
     }
@@ -458,7 +458,7 @@ public final class AtomFabricMod implements ClientModInitializer {
         try {
             MemorySegment h = client.nativeApi().loopbackStart(config.inputDeviceIndex, config.outputDeviceIndex);
             if (h.equals(MemorySegment.NULL)) {
-                lastError = "Не вдалося відкрити мікро";
+                lastError = I18n.tr("Не вдалося відкрити мікро");
                 return;
             }
             loopbackHandle = h;
@@ -631,7 +631,7 @@ public final class AtomFabricMod implements ClientModInitializer {
 
     public String actionBindLabel(KeyAction action) {
         String raw = rawChord(action);
-        if ("NONE".equalsIgnoreCase(raw)) return "Не признач.";
+        if ("NONE".equalsIgnoreCase(raw)) return I18n.tr("Не признач.");
         List<InputConstants.Key> chord = parseChord(action);
         if (!chord.isEmpty()) {
             StringBuilder sb = new StringBuilder();
@@ -642,11 +642,11 @@ public final class AtomFabricMod implements ClientModInitializer {
             return sb.toString();
         }
         ChordBinding b = bindings.get(action);
-        if (b == null) return "Не признач.";
+        if (b == null) return I18n.tr("Не признач.");
         try {
             return b.vanilla.getTranslatedKeyMessage().getString();
         } catch (Throwable t) {
-            return "Не признач.";
+            return I18n.tr("Не признач.");
         }
     }
 

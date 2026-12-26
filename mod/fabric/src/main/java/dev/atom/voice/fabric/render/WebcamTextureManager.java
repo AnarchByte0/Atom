@@ -1,5 +1,7 @@
 package dev.atom.voice.fabric.render;
 
+import dev.atom.voice.fabric.I18n;
+
 import com.mojang.blaze3d.platform.NativeImage;
 import dev.atom.voice.nativeapi.AtomNative;
 import net.minecraft.client.Minecraft;
@@ -35,7 +37,7 @@ public final class WebcamTextureManager {
 
     private volatile boolean running = false;
     private volatile boolean hasLiveFrame = false;
-    private volatile String statusText = "Вимкнена";
+    private volatile String statusText = I18n.tr("Вимкнена");
     private volatile int liveFps = 0;
 
     private long fpsWindowStartMs = 0;
@@ -55,7 +57,7 @@ public final class WebcamTextureManager {
         try {
             MemorySegment h = api.cameraStart(cameraIdx, CAPTURE_W, CAPTURE_H);
             if (h.equals(MemorySegment.NULL)) {
-                statusText = "Камеру не відкрито";
+                statusText = I18n.tr("Камеру не відкрито");
                 return false;
             }
             this.cameraHandle = h;
@@ -67,13 +69,13 @@ public final class WebcamTextureManager {
             this.lastUploadMs = 0L;
             this.fpsFramesInWindow = 0;
             this.liveFps = 0;
-            this.statusText = "Очікування кадру...";
+            this.statusText = I18n.tr("Очікування кадру...");
             api.cameraSetFaceMask(h, faceMask);
             System.out.println("[Atom] Webcam started (idx=" + cameraIdx + ", " + CAPTURE_W + "x" + CAPTURE_H + ")");
             return true;
         } catch (Throwable t) {
             this.running = false;
-            this.statusText = "Помилка: " + t.getClass().getSimpleName();
+            this.statusText = I18n.tr("Помилка: ") + t.getClass().getSimpleName();
             System.out.println("[Atom] Webcam start failed: " + t.getClass().getSimpleName() + ": " + t.getMessage());
             return false;
         }
@@ -93,7 +95,7 @@ public final class WebcamTextureManager {
         this.lastSeq = 0;
         this.startedAtMs = 0L;
         this.lastUploadMs = 0L;
-        this.statusText = "Вимкнена";
+        this.statusText = I18n.tr("Вимкнена");
     }
 
     public void setFaceMask(AtomNative api, boolean enabled) {
@@ -111,7 +113,7 @@ public final class WebcamTextureManager {
         if (!running || cameraHandle.equals(MemorySegment.NULL) || api == null) return false;
         long now = System.currentTimeMillis();
         if (!hasLiveFrame && startedAtMs > 0L && (now - startedAtMs) >= 3000L) {
-            statusText = "Камера зайнята";
+            statusText = I18n.tr("Камера зайнята");
         }
         long minIntervalMs = 1000L / Math.max(15, Math.min(60, maxFps));
         if (lastUploadMs > 0L && (now - lastUploadMs) < minIntervalMs) {

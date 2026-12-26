@@ -1,5 +1,7 @@
 package dev.atom.voice.fabric.ui;
 
+import dev.atom.voice.fabric.I18n;
+
 import dev.atom.voice.config.AtomConfig;
 import dev.atom.voice.fabric.AtomFabricMod;
 import dev.atom.voice.fabric.ui.AtomWidgets.AtomButton;
@@ -29,7 +31,7 @@ public final class PlayersTab implements AtomTab {
 
     @Override
     public String title() {
-        return "Гравці";
+        return I18n.tr("Гравці");
     }
 
     @Override
@@ -59,9 +61,9 @@ public final class PlayersTab implements AtomTab {
         Font font = Minecraft.getInstance().font;
 
         boolean restoreFocus = searchBox != null && searchBox.isFocused();
-        searchBox = new EditBox(font, x, y + 2, w, 20, Component.literal("Пошук гравців"));
+        searchBox = new EditBox(font, x, y + 2, w, 20, Component.literal(I18n.tr("Пошук гравців")));
         searchBox.setMaxLength(24);
-        searchBox.setHint(Component.literal("Пошук гравців..."));
+        searchBox.setHint(Component.literal(I18n.tr("Пошук гравців...")));
         searchBox.setValue(searchQuery);
         searchBox.setResponder(v -> {
             searchQuery = v;
@@ -82,7 +84,7 @@ public final class PlayersTab implements AtomTab {
             NearbyPlayer p = players.get(i);
             int ry = y + 28 + i * 38;
             ctx.addWidget().accept(new AtomSlider(x + 124, ry + 4, w - 186, 22,
-                    "Гучн.",
+                    I18n.tr("Гучн."),
                     () -> cfg.playerVolume(p.id()) / 2.0,
                     () -> Math.round(cfg.playerVolume(p.id()) * 100) + "%",
                     f -> cfg.setPlayerVolume(p.id(), (float) (f * 2.0)),
@@ -113,9 +115,9 @@ public final class PlayersTab implements AtomTab {
         List<NearbyPlayer> players = collectNearbyPlayers();
         if (players.isEmpty()) {
             AtomUiDraw.drawMcSlot(g, x, y + 28, w, 162);
-            String msg = "Поруч немає інших гравців";
+            String msg = I18n.tr("Поруч немає інших гравців");
             g.text(font, msg, x + (w - font.width(msg)) / 2, y + 96, AtomUiDraw.TEXT_MUTED, true);
-            String sub = "У мультиплеєрі тут з’являться гучність, Mute та Hide Video";
+            String sub = I18n.tr("У мультиплеєрі тут з’являться гучність, Mute та Hide Video");
             g.text(font, AtomUiDraw.truncate(font, sub, w - 20), x + (w - font.width(AtomUiDraw.truncate(font, sub, w - 20))) / 2, y + 112, 0xFF707070, true);
             return;
         }
@@ -124,7 +126,7 @@ public final class PlayersTab implements AtomTab {
             int ry = y + 28 + i * 38;
             AtomUiDraw.drawMcPanel(g, x, ry, w, 32, AtomUiDraw.BG_PANEL, AtomUiDraw.BORDER_HI, AtomUiDraw.BORDER_LO);
             g.text(font, AtomUiDraw.truncate(font, p.name(), 106), x + 8, ry + 7, AtomUiDraw.TEXT_PRIMARY, true);
-            g.text(font, String.format("%.0f бл.", p.distance()), x + 8, ry + 18, AtomUiDraw.TEXT_MUTED, true);
+            g.text(font, String.format(I18n.tr("%.0f бл."), p.distance()), x + 8, ry + 18, AtomUiDraw.TEXT_MUTED, true);
         }
     }
 }

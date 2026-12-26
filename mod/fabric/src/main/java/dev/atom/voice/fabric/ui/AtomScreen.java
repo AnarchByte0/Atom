@@ -1,5 +1,7 @@
 package dev.atom.voice.fabric.ui;
 
+import dev.atom.voice.fabric.I18n;
+
 import dev.atom.voice.config.AtomConfig;
 import dev.atom.voice.fabric.AtomFabricMod;
 import dev.atom.voice.fabric.ui.AtomWidgets.AtomButton;
@@ -106,7 +108,7 @@ public final class AtomScreen extends Screen {
         // Footer buttons (uniform 68x20, 6px gap)
         int footY = cardY + CARD_H - 27;
         addRenderableWidget(AtomButton.danger(cardX + CARD_W - 154, footY, 68, 20,
-                () -> System.currentTimeMillis() < resetConfirmUntilMs ? "Точно?" : "Скинути",
+                () -> System.currentTimeMillis() < resetConfirmUntilMs ? I18n.tr("Точно?") : I18n.tr("Скинути"),
                 () -> System.currentTimeMillis() < resetConfirmUntilMs,
                 () -> {
                     long now = System.currentTimeMillis();
@@ -119,7 +121,7 @@ public final class AtomScreen extends Screen {
                         resetConfirmUntilMs = now + 3000L;
                     }
                 }));
-        addRenderableWidget(AtomButton.primary(cardX + CARD_W - 80, footY, 68, 20, () -> "Готово", this::onClose));
+        addRenderableWidget(AtomButton.primary(cardX + CARD_W - 80, footY, 68, 20, () -> I18n.tr("Готово"), this::onClose));
 
         tabs[activeTab].build(makeContext(mod), bodyX(), bodyY(), bodyW(), bodyH());
     }
@@ -172,12 +174,12 @@ public final class AtomScreen extends Screen {
         String footLeft = !mod.lastError().isEmpty()
                 ? mod.lastError()
                 : (mod.isMicTesting()
-                ? "● Тест мікрофона"
+                ? I18n.tr("● Тест мікрофона")
                 : (mod.webcam().isBusy()
-                ? "● Камера зайнята"
+                ? I18n.tr("● Камера зайнята")
                 : (!"NONE".equals(proto)
-                ? "● Підключено (" + proto + ")"
-                : (mod.isNativeReady() ? "● Готово" : "○ Рушій не завантажено"))));
+                ? I18n.tr("● Підключено (") + proto + ")"
+                : (mod.isNativeReady() ? I18n.tr("● Готово") : I18n.tr("○ Рушій не завантажено")))));
         int footColor = !mod.lastError().isEmpty()
                 ? AtomUiDraw.ACCENT_RED
                 : (mod.webcam().isBusy()
@@ -188,7 +190,7 @@ public final class AtomScreen extends Screen {
         super.extractRenderState(g, mouseX, mouseY, partialTick);
         if (!mod.isVideoSupportedOnServer() && AtomUiDraw.hit(mouseX, mouseY, camTabX, camTabY, camTabW, camTabH)) {
             g.nextStratum();
-            String tip = "Сервер (" + mod.client().hud.activeProtocol + ") не підтримує камеру";
+            String tip = I18n.tr("Сервер (") + mod.client().hud.activeProtocol + I18n.tr(") не підтримує камеру");
             int tipW = font.width(tip) + 12;
             int tipX = Math.max(4, Math.min(this.width - tipW - 4, camTabX + (camTabW - tipW) / 2));
             int tipY = camTabY + camTabH + 4;

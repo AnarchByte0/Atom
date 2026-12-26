@@ -1,5 +1,7 @@
 package dev.atom.voice.fabric.ui;
 
+import dev.atom.voice.fabric.I18n;
+
 import dev.atom.voice.config.AtomConfig;
 import dev.atom.voice.fabric.AtomFabricMod;
 import dev.atom.voice.ui.AtomHudState;
@@ -87,7 +89,10 @@ public final class AtomHudOverlay implements HudElement {
         };
         int baseY = switch (cfg.hudPosition) {
             case HOTBAR_DOCKED -> hotbarTop + (HOTBAR_H - h) / 2;
-            case ABOVE_HOTBAR, HOTBAR_ONLY -> g.guiHeight() - ABOVE_HOTBAR_CLEARANCE - h;
+            // With camera: above the held-item name text; mic only: closer to the hotbar.
+            case ABOVE_HOTBAR, HOTBAR_ONLY -> showCamIcon
+                    ? g.guiHeight() - 66 - h
+                    : g.guiHeight() - 28 - h;
             case TOP_LEFT, TOP_RIGHT -> MARGIN;
             default -> g.guiHeight() - h - MARGIN;
         };
@@ -134,7 +139,7 @@ public final class AtomHudOverlay implements HudElement {
                         || cfg.hudPosition == AtomConfig.HudPosition.TOP_RIGHT)
                         ? y + h + 6
                         : ((cfg.hudPosition == AtomConfig.HudPosition.HOTBAR_DOCKED
-                        || cfg.hudPosition == AtomConfig.HudPosition.HOTBAR_ONLY) ? g.guiHeight() - 62 : y - 18);
+                        || cfg.hudPosition == AtomConfig.HudPosition.HOTBAR_ONLY) ? g.guiHeight() - 80 : Math.min(y - 18, g.guiHeight() - 80));
                 AtomUiDraw.drawMcSlot(g, tx, ty, tw, 15);
                 g.text(font, tel, tx + 6, ty + 4, AtomUiDraw.TEXT_MUTED, true);
             }
@@ -154,7 +159,7 @@ public final class AtomHudOverlay implements HudElement {
         float dAnim = demoDeafened ? 1.0f : 0.0f;
 
         if (cfg.hudPosition == AtomConfig.HudPosition.HIDDEN) {
-            String hidden = "HUD сховано";
+            String hidden = I18n.tr("HUD сховано");
             g.text(font, hidden, bx + (bw - font.width(hidden)) / 2, by + (bh - 8) / 2, AtomUiDraw.TEXT_MUTED, true);
             return;
         }

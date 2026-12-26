@@ -1,5 +1,7 @@
 package dev.atom.voice.fabric.ui;
 
+import dev.atom.voice.fabric.I18n;
+
 import dev.atom.voice.config.AtomConfig;
 import dev.atom.voice.fabric.AtomFabricMod;
 import dev.atom.voice.fabric.ui.AtomWidgets.AtomButton;
@@ -22,7 +24,7 @@ public final class AudioTab implements AtomTab {
 
     @Override
     public String title() {
-        return "Звук";
+        return I18n.tr("Звук");
     }
 
     @Override
@@ -37,7 +39,7 @@ public final class AudioTab implements AtomTab {
         int btnW = (w - 6) / 2;
 
         ctx.addWidget().accept(AtomButton.iconToggle(x, btnY, btnW, 20,
-                () -> hud.micMuted ? "Мікрофон: OFF" : "Мікрофон: ON",
+                () -> hud.micMuted ? I18n.tr("Мікрофон: OFF") : I18n.tr("Мікрофон: ON"),
                 () -> hud.micMuted ? AtomUiDraw.ICON_MIC_OFF : AtomUiDraw.ICON_MIC,
                 () -> hud.micMuted ? AtomUiDraw.ACCENT_RED : AtomUiDraw.ACCENT_GREEN,
                 () -> true,
@@ -45,7 +47,7 @@ public final class AudioTab implements AtomTab {
                 .withEnabled(() -> !hud.deafened));
 
         ctx.addWidget().accept(AtomButton.iconToggle(x + btnW + 6, btnY, w - btnW - 6, 20,
-                () -> hud.deafened ? "Звук: OFF" : "Звук: ON",
+                () -> hud.deafened ? I18n.tr("Звук: OFF") : I18n.tr("Звук: ON"),
                 () -> hud.deafened ? AtomUiDraw.ICON_HEADPHONE_OFF : AtomUiDraw.ICON_HEADPHONES,
                 () -> hud.deafened ? AtomUiDraw.ACCENT_RED : AtomUiDraw.ACCENT_GREEN,
                 () -> true,
@@ -53,7 +55,7 @@ public final class AudioTab implements AtomTab {
 
         // Row 2: Mic test button (y+32, h=20)
         ctx.addWidget().accept(AtomButton.danger(x, y + 32, 88, 20,
-                () -> mod.isMicTesting() ? "Зупинити" : "Тест мікро",
+                () -> mod.isMicTesting() ? I18n.tr("Зупинити") : I18n.tr("Тест мікро"),
                 mod::isMicTesting,
                 mod::toggleMicTest)
                 .withEnabled(() -> mod.isMicTesting() || mod.canTestMic()));
@@ -63,10 +65,10 @@ public final class AudioTab implements AtomTab {
         int refreshW = 20;
         int devW = (w - 12 - refreshW) / 2;
         ctx.addWidget().accept(AtomButton.textPill(x, devY, devW, 20,
-                () -> (dd.isOpen(DD_INPUT) ? "▴ " : "▾ ") + "Вхід: " + mod.currentInputDeviceLabel(),
+                () -> (dd.isOpen(DD_INPUT) ? "▴ " : "▾ ") + I18n.tr("Вхід: ") + mod.currentInputDeviceLabel(),
                 true, () -> {
                     List<AtomDropdown.Option> opts = new ArrayList<>();
-                    opts.add(new AtomDropdown.Option("За замовчуванням (ОС)", cfg.inputDeviceIndex == -1,
+                    opts.add(new AtomDropdown.Option(I18n.tr("За замовчуванням (ОС)"), cfg.inputDeviceIndex == -1,
                             () -> mod.selectInputDevice(-1)));
                     List<String> devs = mod.inputDevices();
                     for (int i = 0; i < devs.size(); i++) {
@@ -78,10 +80,10 @@ public final class AudioTab implements AtomTab {
                 }));
 
         ctx.addWidget().accept(AtomButton.textPill(x + devW + 6, devY, devW, 20,
-                () -> (dd.isOpen(DD_OUTPUT) ? "▴ " : "▾ ") + "Вихід: " + mod.currentOutputDeviceLabel(),
+                () -> (dd.isOpen(DD_OUTPUT) ? "▴ " : "▾ ") + I18n.tr("Вихід: ") + mod.currentOutputDeviceLabel(),
                 true, () -> {
                     List<AtomDropdown.Option> opts = new ArrayList<>();
-                    opts.add(new AtomDropdown.Option("За замовчуванням (ОС)", cfg.outputDeviceIndex == -1,
+                    opts.add(new AtomDropdown.Option(I18n.tr("За замовчуванням (ОС)"), cfg.outputDeviceIndex == -1,
                             () -> mod.selectOutputDevice(-1)));
                     List<String> devs = mod.outputDevices();
                     for (int i = 0; i < devs.size(); i++) {
@@ -98,14 +100,14 @@ public final class AudioTab implements AtomTab {
         // Row 4: Mic gain + Master volume sliders (y+88, h=22)
         int slHalfW = (w - 10) / 2;
         ctx.addWidget().accept(new AtomSlider(x, y + 88, slHalfW, 22,
-                "Мікрофон",
+                I18n.tr("Мікрофон"),
                 () -> cfg.microphoneGain / 2.0,
                 () -> Math.round(cfg.microphoneGain * 100) + "%",
                 f -> { cfg.microphoneGain = (float) (f * 2.0); mod.syncLoopbackParams(); },
                 mod::saveConfig));
 
         ctx.addWidget().accept(new AtomSlider(x + slHalfW + 10, y + 88, w - slHalfW - 10, 22,
-                "Гучність",
+                I18n.tr("Гучність"),
                 () -> cfg.masterVolume / 2.0,
                 () -> Math.round(cfg.masterVolume * 100) + "%",
                 f -> { cfg.masterVolume = (float) (f * 2.0); mod.syncLoopbackParams(); },
@@ -114,14 +116,14 @@ public final class AudioTab implements AtomTab {
         // Row 5: PTT tail / manual VAD threshold / Auto AI indicator (y+118, h=22)
         if (cfg.pushToTalk) {
             ctx.addWidget().accept(new AtomSlider(x, y + 118, w, 22,
-                    "Хвіст PTT",
+                    I18n.tr("Хвіст PTT"),
                     () -> cfg.pttHoldMs / 500.0,
-                    () -> cfg.pttHoldMs + " мс",
+                    () -> cfg.pttHoldMs + I18n.tr(" мс"),
                     f -> cfg.pttHoldMs = (int) Math.round(f * 500.0),
                     mod::saveConfig));
         } else if (!cfg.voiceActivationAuto) {
             ctx.addWidget().accept(new AtomSlider(x, y + 118, w, 22,
-                    "Поріг голосу",
+                    I18n.tr("Поріг голосу"),
                     () -> cfg.vadThreshold,
                     () -> Math.round(cfg.vadThreshold * 100) + "%",
                     f -> cfg.vadThreshold = (float) f,
@@ -132,7 +134,7 @@ public final class AudioTab implements AtomTab {
         int denY = y + 162;
         int denTotalW = (w - 6) / 2;
         int segW = (denTotalW - 4) / 2;
-        ctx.addWidget().accept(AtomButton.tab(x, denY, segW, 20, "Вимк",
+        ctx.addWidget().accept(AtomButton.tab(x, denY, segW, 20, I18n.tr("Вимк"),
                 () -> cfg.denoiserMode == AtomHudState.DenoiserMode.OFF,
                 () -> {
                     cfg.denoiserMode = AtomHudState.DenoiserMode.OFF;
@@ -153,7 +155,7 @@ public final class AudioTab implements AtomTab {
         int actW = w - denTotalW - 6;
         int actGap = 3;
         int actSegW = (actW - actGap * 2) / 3;
-        ctx.addWidget().accept(AtomButton.tab(actX, denY, actSegW, 20, "Авто",
+        ctx.addWidget().accept(AtomButton.tab(actX, denY, actSegW, 20, I18n.tr("Авто"),
                 () -> !cfg.pushToTalk && cfg.voiceActivationAuto,
                 () -> {
                     cfg.pushToTalk = false;
@@ -162,7 +164,7 @@ public final class AudioTab implements AtomTab {
                     mod.saveConfig();
                     ctx.rebuild().run();
                 }));
-        ctx.addWidget().accept(AtomButton.tab(actX + actSegW + actGap, denY, actSegW, 20, "Поріг",
+        ctx.addWidget().accept(AtomButton.tab(actX + actSegW + actGap, denY, actSegW, 20, I18n.tr("Поріг"),
                 () -> !cfg.pushToTalk && !cfg.voiceActivationAuto,
                 () -> {
                     cfg.pushToTalk = false;
@@ -171,7 +173,7 @@ public final class AudioTab implements AtomTab {
                     mod.saveConfig();
                     ctx.rebuild().run();
                 }));
-        ctx.addWidget().accept(AtomButton.tab(actX + (actSegW + actGap) * 2, denY, actW - (actSegW + actGap) * 2, 20, "Клавіша",
+        ctx.addWidget().accept(AtomButton.tab(actX + (actSegW + actGap) * 2, denY, actW - (actSegW + actGap) * 2, 20, I18n.tr("Клавіша"),
                 () -> cfg.pushToTalk,
                 () -> { cfg.pushToTalk = true; mod.syncLoopbackParams(); mod.saveConfig(); ctx.rebuild().run(); }));
     }
@@ -201,19 +203,24 @@ public final class AudioTab implements AtomTab {
                 int thrX = barX + 2 + Math.round((barW - 4) * Math.max(0f, Math.min(1f, cfg.vadThreshold)));
                 g.fill(thrX, barY - 1, thrX + 2, barY + 13, AtomUiDraw.ACCENT_AMBER);
             }
-            String badge = (aboveThr && isSpeech) ? "Голос" : (aboveThr ? "Шум" : "Тиша");
+            String badge = (aboveThr && isSpeech) ? I18n.tr("Голос") : (aboveThr ? I18n.tr("Шум") : I18n.tr("Тиша"));
             int badgeColor = (aboveThr && isSpeech) ? 0xFF66FF88 : (aboveThr ? 0xFFFFBB33 : AtomUiDraw.TEXT_MUTED);
             g.text(font, badge, barX + barW - font.width(badge) - 4, barY + 2, badgeColor, true);
         }
         if (!cfg.pushToTalk && cfg.voiceActivationAuto) {
-            AtomUiDraw.drawMcSlot(g, x, y + 118, w, 22);
-            String note = "Автоматичне розпізнавання голосу (AI) активне";
-            g.text(font, note, x + (w - font.width(note)) / 2, y + 125, AtomUiDraw.ACCENT_GREEN, true);
+            g.text(font, I18n.tr("Розпізнавання голосу"), x + 1, y + 118, AtomUiDraw.TEXT_MUTED, true);
+            String val = isSpeech && aboveThr ? I18n.tr("AI · голос") : I18n.tr("AI · авто");
+            g.text(font, val, x + w - font.width(val) - 1, y + 118, AtomUiDraw.ACCENT_GREEN, true);
+            AtomUiDraw.drawMcSlot(g, x, y + 130, w, 10);
+            int pw = Math.round((w - 4) * Math.max(0f, Math.min(1f, speechProb)));
+            if (pw > 0) {
+                g.fill(x + 2, y + 132, x + 2 + pw, y + 138, AtomUiDraw.ACCENT_GREEN);
+            }
         }
 
         // Compact section labels above denoiser/activation row
         int actX = x + (w - 6) / 2 + 6;
-        g.text(font, "Шумодав", x + 1, y + 150, AtomUiDraw.TEXT_MUTED, true);
-        g.text(font, "Активація", actX + 1, y + 150, AtomUiDraw.TEXT_MUTED, true);
+        g.text(font, I18n.tr("Шумодав"), x + 1, y + 150, AtomUiDraw.TEXT_MUTED, true);
+        g.text(font, I18n.tr("Активація"), actX + 1, y + 150, AtomUiDraw.TEXT_MUTED, true);
     }
 }
