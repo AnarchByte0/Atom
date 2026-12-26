@@ -765,7 +765,8 @@ public final class AtomFabricMod implements ClientModInitializer {
             return pollPttActive(mc);
         }
         long now = System.currentTimeMillis();
-        if (pollLiveVuLevel() >= config.vadThreshold && pollSpeechProbability() >= 0.45f) {
+        float minVu = config.voiceActivationAuto ? 0.015f : config.vadThreshold;
+        if (pollLiveVuLevel() >= minVu && pollSpeechProbability() >= 0.45f) {
             lastVadSpeakMs = now;
             return true;
         }

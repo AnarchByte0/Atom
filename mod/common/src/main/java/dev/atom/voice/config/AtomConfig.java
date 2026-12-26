@@ -114,6 +114,7 @@ public final class AtomConfig {
     public float microphoneGain = 1.0f;
     public float masterVolume = 1.0f;
     public float vadThreshold = 0.08f; // 0.0..1.0 normalized VU threshold
+    public boolean voiceActivationAuto = true; // true = pure neural AI voice activation (no manual threshold)
     public boolean pushToTalk = false;
     public int pttHoldMs = 180;        // 0..500 ms release tail after releasing PTT key
     public AtomHudState.DenoiserMode denoiserMode = AtomHudState.DenoiserMode.RNNOISE;
@@ -228,6 +229,7 @@ public final class AtomConfig {
         microphoneGain = 1.0f;
         masterVolume = 1.0f;
         vadThreshold = 0.08f;
+        voiceActivationAuto = true;
         pushToTalk = false;
         pttHoldMs = 180;
         denoiserMode = AtomHudState.DenoiserMode.RNNOISE;
@@ -276,6 +278,7 @@ public final class AtomConfig {
             microphoneGain = parseFloat(p, "microphoneGain", microphoneGain);
             masterVolume = parseFloat(p, "masterVolume", masterVolume);
             vadThreshold = parseFloat(p, "vadThreshold", vadThreshold);
+            voiceActivationAuto = Boolean.parseBoolean(p.getProperty("voiceActivationAuto", String.valueOf(voiceActivationAuto)));
             pushToTalk = Boolean.parseBoolean(p.getProperty("pushToTalk", String.valueOf(pushToTalk)));
             pttHoldMs = Math.max(0, Math.min(500, parseInt(p, "pttHoldMs", pttHoldMs)));
             videoEnabled = Boolean.parseBoolean(p.getProperty("videoEnabled", String.valueOf(videoEnabled)));
@@ -355,6 +358,7 @@ public final class AtomConfig {
         p.setProperty("microphoneGain", String.valueOf(microphoneGain));
         p.setProperty("masterVolume", String.valueOf(masterVolume));
         p.setProperty("vadThreshold", String.valueOf(vadThreshold));
+        p.setProperty("voiceActivationAuto", String.valueOf(voiceActivationAuto));
         p.setProperty("pushToTalk", String.valueOf(pushToTalk));
         p.setProperty("pttHoldMs", String.valueOf(pttHoldMs));
         p.setProperty("denoiserMode", denoiserMode.name());
