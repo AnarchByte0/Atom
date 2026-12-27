@@ -2,6 +2,18 @@
 
 Crystal-clear **3D proximity voice chat** and **live overhead webcams** for Minecraft — built for natural conversations, ultra-low latency, and smooth FPS.
 
+<div align="center">
+
+![Mod Loader: Fabric](https://img.shields.io/badge/Mod%20Loader-Fabric-dbd0b4?style=flat-square&logo=fabric&logoColor=white&labelColor=555555)
+![Mod Loader: NeoForge](https://img.shields.io/badge/Mod%20Loader-NeoForge-d97736?style=flat-square&labelColor=555555)
+![Environment: Client & Server](https://img.shields.io/badge/Environment-Client%20%26%20Server-9c27b0?style=flat-square&labelColor=555555)
+![Modrinth Downloads](https://img.shields.io/modrinth/dt/atom-pro?style=flat-square&logo=modrinth&label=downloads&color=1bd96a&labelColor=555555)
+<br>
+[![Ko-fi](https://img.shields.io/badge/Ko--fi-Support-F16061?style=flat-square&logo=ko-fi&logoColor=white)](https://ko-fi.com/anarchbyte)
+[![Buy Me A Coffee](https://img.shields.io/badge/Buy%20Me%20A%20Coffee-Support-FFDD00?style=flat-square&logo=buy-me-a-coffee&logoColor=black)](https://buymeacoffee.com/anarchbyte)
+
+</div>
+
 ## What You Experience
 
 - **Natural 3D Voice**: Hear players from the exact direction they are standing, with smart AI voice detection that filters out keyboard clicks and desk knocks. Switch easily between Auto AI, Voice Threshold, and Push-to-Talk.
