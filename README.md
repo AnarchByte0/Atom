@@ -12,6 +12,7 @@ Built for natural conversations, ultra-low latency, and smooth FPS.
 ![Environment: Client & Server](https://img.shields.io/badge/Environment-Client%20%26%20Server-9c27b0?style=flat-square&labelColor=555555)
 ![Modrinth Downloads](https://img.shields.io/modrinth/dt/atom-pro?style=flat-square&logo=modrinth&label=downloads&color=1bd96a&labelColor=555555)
 <br>
+[![GitHub Sponsors](https://img.shields.io/badge/GitHub%20Sponsors-Support-EA4AAA?style=flat-square&logo=github-sponsors&logoColor=white)](https://github.com/sponsors/AnarchByte0)
 [![Ko-fi](https://img.shields.io/badge/Ko--fi-Support-F16061?style=flat-square&logo=ko-fi&logoColor=white)](https://ko-fi.com/anarchbyte)
 [![Buy Me A Coffee](https://img.shields.io/badge/Buy%20Me%20A%20Coffee-Support-FFDD00?style=flat-square&logo=buy-me-a-coffee&logoColor=black)](https://buymeacoffee.com/anarchbyte)
 
@@ -86,6 +87,7 @@ See the full [**Server Setup Guide**](docs/SERVER_SETUP.md) for Firewall, Pterod
 
 If you enjoy Atom and want to support ongoing development:
 
+[![GitHub Sponsors](https://img.shields.io/badge/GitHub%20Sponsors-Support%20Atom-EA4AAA?style=for-the-badge&logo=github-sponsors&logoColor=white)](https://github.com/sponsors/AnarchByte0)
 [![Ko-fi](https://img.shields.io/badge/Ko--fi-Support%20Atom-F16061?style=for-the-badge&logo=ko-fi&logoColor=white)](https://ko-fi.com/anarchbyte)
 [![Buy Me A Coffee](https://img.shields.io/badge/Buy%20Me%20A%20Coffee-Support%20Atom-FFDD00?style=for-the-badge&logo=buy-me-a-coffee&logoColor=black)](https://buymeacoffee.com/anarchbyte)
 
