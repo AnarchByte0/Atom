@@ -164,5 +164,14 @@
     "Група + поруч":  "Group + nearby",
     "Усі поруч чують вас":  "Nearby players hear you",
     "Лише учасники групи":  "Group members only",
-    "АРУ":  "AGC"
+    "АРУ":  "AGC",
+    "Швидкий старт":  "Flýtibyjun",
+    "Камера вимкнена за замовчуванням — вмикається лише вручну.":  "Myndavél er sjálfgefið slökkt — aðeins kveikt handvirkt.",
+    "Голос і відео зашифровані та передаються лише на сервер гри.":  "Rödd og myndband eru dulkóðuð og send aðeins á leikjaþjóninn.",
+    "Активація голосу":  "Raddvirkjun",
+    "Авто (AI)":  "Sjálfvirkt (AI)",
+    "Клавіша (PTT)":  "Ýta til að tala (PTT)",
+    "Клавіші: V Меню · M Мут · H Звук · N Камера · Alt Шепіт":  "Lyklar: V Valmynd · M Þagga · H Hljóð · N Myndavél · Alt Hvísla",
+    "Пропустити":  "Sleppa",
+    "Налаштування":  "Stillingar"
 }

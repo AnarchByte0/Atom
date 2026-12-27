@@ -164,5 +164,14 @@
     "Група + поруч":  "Group + nearby",
     "Усі поруч чують вас":  "Nearby players hear you",
     "Лише учасники групи":  "Group members only",
-    "АРУ":  "AGC"
+    "АРУ":  "AGC",
+    "Швидкий старт":  "Bắt đầu nhanh",
+    "Камера вимкнена за замовчуванням — вмикається лише вручну.":  "Camera mặc định TẮT — chỉ bật khi bạn chọn.",
+    "Голос і відео зашифровані та передаються лише на сервер гри.":  "Giọng nói và video được mã hóa và chỉ gửi đến máy chủ trò chơi.",
+    "Активація голосу":  "Kích hoạt bằng giọng nói",
+    "Авто (AI)":  "Tự động (AI)",
+    "Клавіша (PTT)":  "Nhấn để nói (PTT)",
+    "Клавіші: V Меню · M Мут · H Звук · N Камера · Alt Шепіт":  "Phím: V Menu · M Tắt mic · H Tắt tiếng · N Camera · Alt Thì thầm",
+    "Пропустити":  "Bỏ qua",
+    "Налаштування":  "Cài đặt"
 }

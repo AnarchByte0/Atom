@@ -164,5 +164,14 @@
     "Група + поруч":  "Group + nearby",
     "Усі поруч чують вас":  "Nearby players hear you",
     "Лише учасники групи":  "Group members only",
-    "АРУ":  "AGC"
+    "АРУ":  "AGC",
+    "Швидкий старт":  "Tús Tapa",
+    "Камера вимкнена за замовчуванням — вмикається лише вручну.":  "Tá an ceamara MÚCHTA mar réamhshocrú — ní chumasaítear ach de láimh é.",
+    "Голос і відео зашифровані та передаються лише на сервер гри.":  "Tá guth agus físeán criptithe agus ní sheoltar ach chuig freastalaí an chluiche iad.",
+    "Активація голосу":  "Gníomhachtú gutha",
+    "Авто (AI)":  "Uathoibríoch (AI)",
+    "Клавіша (PTT)":  "Brúigh le Labhairt",
+    "Клавіші: V Меню · M Мут · H Звук · N Камера · Alt Шепіт":  "Eochracha: V Roghchlár · M Balbhaigh · H Fuaim · N Ceamara · Alt Cogar",
+    "Пропустити":  "Scipeáil",
+    "Налаштування":  "Socruithe"
 }

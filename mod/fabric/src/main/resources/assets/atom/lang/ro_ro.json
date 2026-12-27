@@ -164,5 +164,14 @@
     "Група + поруч":  "Group + nearby",
     "Усі поруч чують вас":  "Nearby players hear you",
     "Лише учасники групи":  "Group members only",
-    "АРУ":  "AGC"
+    "АРУ":  "AGC",
+    "Швидкий старт":  "Start rapid",
+    "Камера вимкнена за замовчуванням — вмикається лише вручну.":  "Camera este oprită implicit — se pornește doar manual.",
+    "Голос і відео зашифровані та передаються лише на сервер гри.":  "Vocea și videoul sunt criptate și trimise doar către serverul jocului.",
+    "Активація голосу":  "Activare vocală",
+    "Авто (AI)":  "Auto (AI)",
+    "Клавіша (PTT)":  "Push-to-Talk",
+    "Клавіші: V Меню · M Мут · H Звук · N Камера · Alt Шепіт":  "Taste: V Meniu · M Mut · H Audio · N Cameră · Alt Șoaptă",
+    "Пропустити":  "Omite",
+    "Налаштування":  "Setări"
 }

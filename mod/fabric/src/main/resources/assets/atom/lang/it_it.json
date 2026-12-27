@@ -164,5 +164,14 @@
     "Група + поруч":  "Group + nearby",
     "Усі поруч чують вас":  "Nearby players hear you",
     "Лише учасники групи":  "Group members only",
-    "АРУ":  "AGC"
+    "АРУ":  "AGC",
+    "Швидкий старт":  "Avvio rapido",
+    "Камера вимкнена за замовчуванням — вмикається лише вручну.":  "La fotocamera è spenta per impostazione predefinita — si attiva solo manualmente.",
+    "Голос і відео зашифровані та передаються лише на сервер гри.":  "Voce e video sono crittografati e inviati solo al server di gioco.",
+    "Активація голосу":  "Attivazione vocale",
+    "Авто (AI)":  "Auto (IA)",
+    "Клавіша (PTT)":  "Push-to-Talk",
+    "Клавіші: V Меню · M Мут · H Звук · N Камера · Alt Шепіт":  "Tasti: V Menu · M Muto · H Audio · N Cam · Alt Sussurro",
+    "Пропустити":  "Salta",
+    "Налаштування":  "Impostazioni"
 }
