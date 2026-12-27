@@ -207,29 +207,39 @@ jobs:
     needs: [publish-release]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - mc_label: "26.2"
+            game_versions: |
+              26.2
+          - mc_label: "26.3"
+            game_versions: |
+              26.3
+          - mc_label: "26.4.x"
+            game_versions: |
+              26.4
+              26.4.1
     env:
       MODRINTH_TOKEN: ${{ secrets.MODRINTH_TOKEN }}
       MODRINTH_PROJECT_ID: ${{ vars.MODRINTH_PROJECT_ID }}
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: java-mods
+          name: java-mods-${{ matrix.mc_label }}
           path: mods-dist
           merge-multiple: true
 
-      - name: Publish to Modrinth
+      - name: Publish to Modrinth (MC ${{ matrix.mc_label }})
         if: env.MODRINTH_TOKEN != '' && env.MODRINTH_PROJECT_ID != ''
         uses: Kir-Antipov/mc-publish@v3.3
         with:
           modrinth-id: ${{ vars.MODRINTH_PROJECT_ID }}
           modrinth-token: ${{ secrets.MODRINTH_TOKEN }}
-          version: ${{ github.ref_name }}
+          version: ${{ github.ref_name }}+mc${{ matrix.mc_label }}
           version-type: beta
-          game-versions: |
-            26.2
-            26.3
-            26.4
-            26.4.1
+          game-versions: ${{ matrix.game_versions }}
           loaders: |
             fabric
           files: mods-dist/*-fabric.jar
@@ -239,8 +249,21 @@ jobs:
         run: echo "MODRINTH_TOKEN or MODRINTH_PROJECT_ID not set; skipping Modrinth upload."
 
   build-mods:
-    name: Build Java 25 Mods (Fabric + Server)
+    name: Build Java 25 Mods (MC ${{ matrix.mc_label }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - mc_label: "26.2"
+            mc_version: "26.2"
+            fabric_api: "0.161.2+26.2"
+          - mc_label: "26.3"
+            mc_version: "26.3"
+            fabric_api: "0.170.0+26.3"
+          - mc_label: "26.4.x"
+            mc_version: "26.4.1"
+            fabric_api: "0.170.1+26.4.1"
     steps:
       - uses: actions/checkout@v4
 
@@ -252,18 +275,23 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: .cache/atom-java-deps
-          key: atom-java-deps-mc26.3-fapi0.170.0
+          key: atom-java-deps-${{ matrix.mc_version }}-${{ matrix.fabric_api }}-srv1
 
-      - name: Build runnable Fabric & Server JARs
+      - name: Build Fabric + 4-Platform Universal Server JAR (MC ${{ matrix.mc_label }})
         shell: bash
         run: |
           VERSION="${GITHUB_REF_NAME#v}"
           if [ -z "$VERSION" ] || [ "$VERSION" = "main" ]; then
-            VERSION="0.1.5"
+            VERSION="0.1.6"
           fi
-          python3 scripts/ci_build_mods.py --version "$VERSION" --out-dir mods-dist
+          python3 scripts/ci_build_mods.py \
+            --version "$VERSION" \
+            --mc-version "${{ matrix.mc_version }}" \
+            --fabric-api "${{ matrix.fabric_api }}" \
+            --mc-label "${{ matrix.mc_label }}" \
+            --out-dir mods-dist
 
       - uses: actions/upload-artifact@v4
         with:
-          name: java-mods
+          name: java-mods-${{ matrix.mc_label }}
           path: mods-dist/*.jar

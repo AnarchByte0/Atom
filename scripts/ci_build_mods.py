@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build runnable Atom Fabric & Server thin pure-Java JARs without Gradle."""
+"""Build per-MC Atom Fabric JAR and 4-platform universal Server JAR (Fabric, NeoForge, Paper/Purpur, Velocity)."""
 
 from __future__ import annotations
 
@@ -7,26 +7,51 @@ import argparse
 import json
 import os
 import pathlib
+import re
 import shutil
 import subprocess
 import urllib.parse
 import urllib.request
 import zipfile
 
-USER_AGENT = "AnarchByte0/Atom-CI/0.1.5 (https://github.com/AnarchByte0/Atom)"
-MC_VERSION = "26.3"
-MC_LABEL = "26.2-26.4.x"
+USER_AGENT = "AnarchByte0/Atom-CI/0.1.6 (https://github.com/AnarchByte0/Atom)"
 FABRIC_LOADER_VERSION = "0.20.1"
-FABRIC_API_VERSION = "0.170.0+26.3"
 MODRINTH_API = "https://api.modrinth.com/v2"
 MOJANG_MANIFEST = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json"
 FABRIC_MAVEN = "https://maven.fabricmc.net"
+PAPER_API_URL = (
+    "https://repo.papermc.io/repository/maven-public/io/papermc/paper/paper-api/"
+    "26.4.1.build.91-beta/paper-api-26.4.1.build.91-beta.jar"
+)
+VELOCITY_META_URL = (
+    "https://repo.papermc.io/repository/maven-public/com/velocitypowered/"
+    "velocity-api/3.4.0-SNAPSHOT/maven-metadata.xml"
+)
+GUICE_URL = "https://repo1.maven.org/maven2/com/google/inject/guice/7.0.0/guice-7.0.0.jar"
+JAKARTA_INJECT_URL = "https://repo1.maven.org/maven2/jakarta/inject/jakarta.inject-api/2.0.1/jakarta.inject-api-2.0.1.jar"
+JAVAX_INJECT_URL = "https://repo1.maven.org/maven2/javax/inject/javax.inject/1/javax.inject-1.jar"
+NEOFORGE_UNIVERSAL_URL = (
+    "https://maven.neoforged.net/releases/net/neoforged/neoforge/"
+    "26.4.1.7-beta/neoforge-26.4.1.7-beta-universal.jar"
+)
+NEOFORGE_LOADER_URL = (
+    "https://maven.neoforged.net/releases/net/neoforged/fancymodloader/loader/"
+    "13.0.5/loader-13.0.5.jar"
+)
+NEOFORGE_BUS_URL = (
+    "https://maven.neoforged.net/releases/net/neoforged/bus/"
+    "8.0.5/bus-8.0.5.jar"
+)
+
+
+def fetch_text(url: str) -> str:
+    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+    with urllib.request.urlopen(req, timeout=60) as resp:
+        return resp.read().decode("utf-8")
 
 
 def fetch_json(url: str) -> object:
-    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-    with urllib.request.urlopen(req, timeout=60) as resp:
-        return json.loads(resp.read().decode("utf-8"))
+    return json.loads(fetch_text(url))
 
 
 def download_file(url: str, dest: pathlib.Path) -> pathlib.Path:
@@ -41,9 +66,10 @@ def download_file(url: str, dest: pathlib.Path) -> pathlib.Path:
     return dest
 
 
-def download_modrinth_jar(slug: str, cache_dir: pathlib.Path) -> pathlib.Path:
+def download_modrinth_jar(slug: str, mc_version: str, cache_dir: pathlib.Path) -> pathlib.Path:
     queries = [
-        f'{MODRINTH_API}/project/{slug}/version?loaders={urllib.parse.quote(json.dumps(["fabric"]))}&game_versions={urllib.parse.quote(json.dumps([MC_VERSION]))}',
+        f'{MODRINTH_API}/project/{slug}/version?loaders={urllib.parse.quote(json.dumps(["fabric"]))}&game_versions={urllib.parse.quote(json.dumps([mc_version]))}',
+        f'{MODRINTH_API}/project/{slug}/version?loaders={urllib.parse.quote(json.dumps(["fabric"]))}&game_versions={urllib.parse.quote(json.dumps(["26.3"]))}',
         f'{MODRINTH_API}/project/{slug}/version?loaders={urllib.parse.quote(json.dumps(["fabric"]))}',
     ]
     for q in queries:
@@ -59,28 +85,27 @@ def download_modrinth_jar(slug: str, cache_dir: pathlib.Path) -> pathlib.Path:
     raise RuntimeError(f"Could not find Fabric JAR for Modrinth project '{slug}'")
 
 
-def fetch_minecraft_and_libs(cache_dir: pathlib.Path) -> tuple[pathlib.Path, list[pathlib.Path]]:
+def fetch_minecraft_and_libs(mc_version: str, cache_dir: pathlib.Path) -> tuple[pathlib.Path, list[pathlib.Path]]:
     manifest = fetch_json(MOJANG_MANIFEST)
     assert isinstance(manifest, dict)
-    entry = next((v for v in manifest["versions"] if v["id"] == MC_VERSION), None)
+    entry = next((v for v in manifest["versions"] if v["id"] == mc_version), None)
     if entry is None:
-        raise RuntimeError(f"Minecraft version '{MC_VERSION}' not found in Mojang manifest")
+        raise RuntimeError(f"Minecraft version '{mc_version}' not found in Mojang manifest")
 
-    meta_path = cache_dir / "mojang" / f"{MC_VERSION}.json"
+    meta_path = cache_dir / "mojang" / f"{mc_version}.json"
     if not meta_path.exists():
         meta_path.parent.mkdir(parents=True, exist_ok=True)
         meta_path.write_text(json.dumps(fetch_json(entry["url"])), encoding="utf-8")
     meta = json.loads(meta_path.read_text(encoding="utf-8"))
 
     client_url = meta["downloads"]["client"]["url"]
-    client_jar = download_file(client_url, cache_dir / "mojang" / f"minecraft-{MC_VERSION}-client.jar")
+    client_jar = download_file(client_url, cache_dir / "mojang" / f"minecraft-{mc_version}-client.jar")
 
     lib_jars: list[pathlib.Path] = []
     for lib in meta.get("libraries", []):
         artifact = (lib.get("downloads") or {}).get("artifact")
         if not artifact or not artifact.get("url") or not artifact.get("path"):
             continue
-        # Skip platform-specific native-only bundles when compiling pure Java
         path_str = artifact["path"]
         if "-natives-" in path_str:
             continue
@@ -90,7 +115,7 @@ def fetch_minecraft_and_libs(cache_dir: pathlib.Path) -> tuple[pathlib.Path, lis
     return client_jar, lib_jars
 
 
-def fetch_fabric_deps(cache_dir: pathlib.Path) -> tuple[pathlib.Path, list[pathlib.Path]]:
+def fetch_fabric_deps(fabric_api_version: str, cache_dir: pathlib.Path) -> tuple[pathlib.Path, list[pathlib.Path]]:
     loader_url = (
         f"{FABRIC_MAVEN}/net/fabricmc/fabric-loader/{FABRIC_LOADER_VERSION}/"
         f"fabric-loader-{FABRIC_LOADER_VERSION}.jar"
@@ -98,12 +123,12 @@ def fetch_fabric_deps(cache_dir: pathlib.Path) -> tuple[pathlib.Path, list[pathl
     loader_jar = download_file(loader_url, cache_dir / "fabric" / f"fabric-loader-{FABRIC_LOADER_VERSION}.jar")
 
     fapi_url = (
-        f"{FABRIC_MAVEN}/net/fabricmc/fabric-api/fabric-api/{FABRIC_API_VERSION}/"
-        f"fabric-api-{FABRIC_API_VERSION}.jar"
+        f"{FABRIC_MAVEN}/net/fabricmc/fabric-api/fabric-api/{fabric_api_version}/"
+        f"fabric-api-{fabric_api_version}.jar"
     )
-    fapi_jar = download_file(fapi_url, cache_dir / "fabric" / f"fabric-api-{FABRIC_API_VERSION}.jar")
+    fapi_jar = download_file(fapi_url, cache_dir / "fabric" / f"fabric-api-{fabric_api_version}.jar")
 
-    nested_dir = cache_dir / "fabric" / f"fapi-nested-{FABRIC_API_VERSION}"
+    nested_dir = cache_dir / "fabric" / f"fapi-nested-{fabric_api_version}"
     nested_jars: list[pathlib.Path] = []
     if nested_dir.exists() and any(nested_dir.glob("*.jar")):
         nested_jars = sorted(nested_dir.glob("*.jar"))
@@ -120,11 +145,50 @@ def fetch_fabric_deps(cache_dir: pathlib.Path) -> tuple[pathlib.Path, list[pathl
     return loader_jar, [fapi_jar, *nested_jars]
 
 
-def run_javac(sources: list[pathlib.Path], out_dir: pathlib.Path, classpath: list[pathlib.Path], work_dir: pathlib.Path) -> None:
+def fetch_server_apis(cache_dir: pathlib.Path) -> dict[str, list[pathlib.Path]]:
+    srv = cache_dir / "server-apis"
+    paper_jar = download_file(PAPER_API_URL, srv / "paper-api-26.4.1.build.91-beta.jar")
+
+    vel_xml = fetch_text(VELOCITY_META_URL)
+    m = re.search(
+        r"<snapshotVersion>\s*<extension>jar</extension>\s*<value>([^<]+)</value>",
+        vel_xml,
+        re.DOTALL,
+    )
+    if not m:
+        raise RuntimeError("Could not resolve Velocity 3.4.0-SNAPSHOT jar version")
+    vel_ver = m.group(1).strip()
+    vel_url = (
+        f"https://repo.papermc.io/repository/maven-public/com/velocitypowered/"
+        f"velocity-api/3.4.0-SNAPSHOT/velocity-api-{vel_ver}.jar"
+    )
+    vel_jar = download_file(vel_url, srv / f"velocity-api-{vel_ver}.jar")
+    guice_jar = download_file(GUICE_URL, srv / "guice-7.0.0.jar")
+    jakarta_jar = download_file(JAKARTA_INJECT_URL, srv / "jakarta.inject-api-2.0.1.jar")
+    javax_jar = download_file(JAVAX_INJECT_URL, srv / "javax.inject-1.jar")
+
+    nf_universal = download_file(NEOFORGE_UNIVERSAL_URL, srv / "neoforge-26.4.1.7-beta-universal.jar")
+    nf_loader = download_file(NEOFORGE_LOADER_URL, srv / "fml-loader-13.0.5.jar")
+    nf_bus = download_file(NEOFORGE_BUS_URL, srv / "neoforge-bus-8.0.5.jar")
+
+    return {
+        "paper": [paper_jar],
+        "velocity": [vel_jar, guice_jar, jakarta_jar, javax_jar],
+        "neoforge": [nf_universal, nf_loader, nf_bus],
+    }
+
+
+def run_javac(
+    label: str,
+    sources: list[pathlib.Path],
+    out_dir: pathlib.Path,
+    classpath: list[pathlib.Path],
+    work_dir: pathlib.Path,
+) -> None:
     if not sources:
-        raise RuntimeError(f"No Java sources found for output {out_dir}")
+        raise RuntimeError(f"No Java sources found for {label}")
     out_dir.mkdir(parents=True, exist_ok=True)
-    args_file = work_dir / f"javac-{out_dir.name}.args"
+    args_file = work_dir / f"javac-{label}.args"
     lines = ["--release", "25", "-encoding", "UTF-8"]
     if classpath:
         cp_str = os.pathsep.join(str(p).replace("\\", "/") for p in classpath)
@@ -151,37 +215,45 @@ def copy_tree(src: pathlib.Path, dst: pathlib.Path) -> None:
             shutil.copy2(pathlib.Path(root) / fname, target_dir / fname)
 
 
+def stamp_fabric_mod_json(stage_dir: pathlib.Path, full_version: str) -> None:
+    fmj = stage_dir / "fabric.mod.json"
+    data = json.loads(fmj.read_text(encoding="utf-8"))
+    data["version"] = full_version
+    fmj.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+
+
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Build Atom Fabric and Server JARs")
+    parser = argparse.ArgumentParser(description="Build Atom Fabric and Universal Server JARs")
     parser.add_argument("--version", required=True, help="Release version without leading 'v'")
+    parser.add_argument("--mc-version", default="26.3", help="Target Mojang Minecraft version ID")
+    parser.add_argument("--fabric-api", default="0.170.0+26.3", help="Fabric API Maven version")
+    parser.add_argument("--mc-label", default="26.3", help="Version label used in output JAR filenames")
     parser.add_argument("--out-dir", required=True, help="Output directory for JAR artifacts")
     parser.add_argument(
         "--cache-dir",
         default=str(pathlib.Path(".cache") / "atom-java-deps"),
-        help="Cache directory for Mojang/Fabric/Modrinth dependencies",
+        help="Cache directory for downloaded dependencies",
     )
     args = parser.parse_args()
 
     repo = pathlib.Path(__file__).resolve().parent.parent
     out_dir = pathlib.Path(args.out_dir).resolve()
     cache_dir = pathlib.Path(args.cache_dir).resolve()
-    work_dir = repo / "mod" / "build" / "ci-work"
+    work_dir = repo / "mod" / "build" / f"ci-work-{args.mc_label}"
 
     if work_dir.exists():
         shutil.rmtree(work_dir)
     work_dir.mkdir(parents=True, exist_ok=True)
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    print(f"[build] Fetching MC {MC_VERSION} + libraries...")
-    mc_jar, lib_jars = fetch_minecraft_and_libs(cache_dir)
+    print(f"[build] MC={args.mc_version} (label={args.mc_label}), Fabric API={args.fabric_api}")
+    mc_jar, lib_jars = fetch_minecraft_and_libs(args.mc_version, cache_dir)
     print(f"[build] MC jar ready ({mc_jar.stat().st_size:,} bytes), {len(lib_jars)} library jars")
 
-    print(f"[build] Fetching Fabric Loader {FABRIC_LOADER_VERSION} + Fabric API {FABRIC_API_VERSION}...")
-    loader_jar, fapi_jars = fetch_fabric_deps(cache_dir)
-    print(f"[build] Fabric deps ready ({len(fapi_jars)} jars)")
-
-    modmenu_jar = download_modrinth_jar("modmenu", cache_dir)
-    spr_jar = download_modrinth_jar("sound-physics-remastered", cache_dir)
+    loader_jar, fapi_jars = fetch_fabric_deps(args.fabric_api, cache_dir)
+    modmenu_jar = download_modrinth_jar("modmenu", args.mc_version, cache_dir)
+    spr_jar = download_modrinth_jar("sound-physics-remastered", args.mc_version, cache_dir)
+    srv_apis = fetch_server_apis(cache_dir)
 
     common_classes = work_dir / "common-classes"
     fabric_classes = work_dir / "fabric-classes"
@@ -189,21 +261,21 @@ def main() -> None:
 
     # 1. Compile mod/common
     common_src = list((repo / "mod" / "common" / "src" / "main" / "java").rglob("*.java"))
-    print(f"[javac] Compiling mod/common ({len(common_src)} files)...")
-    run_javac(common_src, common_classes, [], work_dir)
+    print(f"[javac] mod/common ({len(common_src)} files)...")
+    run_javac("common", common_src, common_classes, [], work_dir)
 
     # 2. Compile mod/fabric
     fabric_src = list((repo / "mod" / "fabric" / "src" / "main" / "java").rglob("*.java"))
     fabric_cp = [common_classes, mc_jar, *lib_jars, loader_jar, *fapi_jars, modmenu_jar, spr_jar]
-    print(f"[javac] Compiling mod/fabric ({len(fabric_src)} files)...")
-    run_javac(fabric_src, fabric_classes, fabric_cp, work_dir)
+    print(f"[javac] mod/fabric ({len(fabric_src)} files)...")
+    run_javac("fabric", fabric_src, fabric_classes, fabric_cp, work_dir)
 
-    # 3. Package Fabric JAR (no '-client' suffix)
     fabric_stage = work_dir / "stage-fabric"
     copy_tree(common_classes, fabric_stage)
     copy_tree(fabric_classes, fabric_stage)
     copy_tree(repo / "mod" / "fabric" / "src" / "main" / "resources", fabric_stage)
-    fabric_jar = out_dir / f"atom-{args.version}-fabric.jar"
+    stamp_fabric_mod_json(fabric_stage, f"{args.version}+mc{args.mc_label}")
+    fabric_jar = out_dir / f"atom-{args.version}+mc{args.mc_label}-fabric.jar"
     package_jar(fabric_stage, fabric_jar)
 
     with zipfile.ZipFile(fabric_jar, "r") as zf:
@@ -211,21 +283,50 @@ def main() -> None:
             raise RuntimeError(f"fabric.mod.json missing from {fabric_jar}")
     print(f"[ok] {fabric_jar.name} ({fabric_jar.stat().st_size:,} bytes)")
 
-    # 4. Compile mod/server core + Fabric server adapter
-    server_root = repo / "mod" / "server" / "src" / "main" / "java" / "dev" / "atom" / "voice" / "server"
-    server_src = list(server_root.glob("*.java")) + list((server_root / "fabric").glob("*.java"))
-    server_cp = [common_classes, mc_jar, *lib_jars, loader_jar, *fapi_jars]
-    print(f"[javac] Compiling mod/server ({len(server_src)} files: core + fabric)...")
-    run_javac(server_src, server_classes, server_cp, work_dir)
+    # 3. Compile ALL 4 server adapters into one universal server JAR
+    srv_root = repo / "mod" / "server" / "src" / "main" / "java" / "dev" / "atom" / "voice" / "server"
+    fabric_srv_src = list(srv_root.glob("*.java")) + list((srv_root / "fabric").glob("*.java"))
+    paper_srv_src = list((srv_root / "paper").glob("*.java"))
+    velocity_srv_src = list((srv_root / "velocity").glob("*.java"))
+    neoforge_srv_src = list((srv_root / "neoforge").glob("*.java"))
 
-    # 5. Package Server JAR
+    print(f"[javac] mod/server Fabric ({len(fabric_srv_src)} files)...")
+    run_javac("server-fabric", fabric_srv_src, server_classes, [common_classes, mc_jar, *lib_jars, loader_jar, *fapi_jars], work_dir)
+
+    print(f"[javac] mod/server Paper/Purpur ({len(paper_srv_src)} files)...")
+    run_javac("server-paper", paper_srv_src, server_classes, [common_classes, *srv_apis["paper"], *lib_jars], work_dir)
+
+    print(f"[javac] mod/server Velocity ({len(velocity_srv_src)} files)...")
+    run_javac("server-velocity", velocity_srv_src, server_classes, [common_classes, *srv_apis["velocity"], *lib_jars], work_dir)
+
+    print(f"[javac] mod/server NeoForge ({len(neoforge_srv_src)} files)...")
+    run_javac("server-neoforge", neoforge_srv_src, server_classes, [common_classes, mc_jar, *srv_apis["neoforge"], *lib_jars], work_dir)
+
     server_stage = work_dir / "stage-server"
     copy_tree(common_classes, server_stage)
     copy_tree(server_classes, server_stage)
     copy_tree(repo / "mod" / "server" / "src" / "main" / "resources", server_stage)
-    server_jar = out_dir / f"atom-{args.version}-server.jar"
+    stamp_fabric_mod_json(server_stage, f"{args.version}+mc{args.mc_label}")
+    server_jar = out_dir / f"atom-{args.version}+mc{args.mc_label}-server.jar"
     package_jar(server_stage, server_jar)
-    print(f"[ok] {server_jar.name} ({server_jar.stat().st_size:,} bytes)")
+
+    required_adapters = [
+        "dev/atom/voice/server/fabric/AtomFabricServerMod.class",
+        "dev/atom/voice/server/neoforge/AtomNeoForgeServerMod.class",
+        "dev/atom/voice/server/paper/AtomPaperServerPlugin.class",
+        "dev/atom/voice/server/velocity/AtomVelocityServerPlugin.class",
+        "fabric.mod.json",
+        "META-INF/neoforge.mods.toml",
+        "plugin.yml",
+        "paper-plugin.yml",
+        "velocity-plugin.json",
+    ]
+    with zipfile.ZipFile(server_jar, "r") as zf:
+        names = set(zf.namelist())
+        missing = [r for r in required_adapters if r not in names]
+        if missing:
+            raise RuntimeError(f"Universal server JAR missing entries: {missing}")
+    print(f"[ok] {server_jar.name} ({server_jar.stat().st_size:,} bytes) — verified all 4 adapters!")
 
     shutil.rmtree(work_dir, ignore_errors=True)
 
