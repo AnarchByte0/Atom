@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "atom_server",
-  "version": "0.1.8",
+  "version": "0.1.9",
   "name": "Atom Server",
   "description": "Unified Atom Voice and Video server mod/plugin (Fabric, NeoForge, Paper/Purpur, Velocity).",
   "environment": "server",
@@ -13,7 +13,7 @@
   "depends": {
     "fabricloader": ">=0.16.0",
     "fabric-api": "*",
-    "minecraft": ">=26.2 <26.5",
+    "minecraft": ">=26.2",
     "java": ">=25"
   }
 }

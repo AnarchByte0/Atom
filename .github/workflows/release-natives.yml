@@ -244,21 +244,52 @@ jobs:
             fabric
           files: mods-dist/*-fabric.jar
 
-      - name: Publish Server JAR to Modrinth (MC ${{ matrix.mc_label }})
+      - name: Skip Modrinth when secret is not configured
+        if: env.MODRINTH_TOKEN == '' || env.MODRINTH_PROJECT_ID == ''
+        run: echo "MODRINTH_TOKEN or MODRINTH_PROJECT_ID not set; skipping Modrinth upload."
+
+  publish-modrinth-server:
+    needs: [publish-release]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    env:
+      MODRINTH_TOKEN: ${{ secrets.MODRINTH_TOKEN }}
+      MODRINTH_PROJECT_ID: ${{ vars.MODRINTH_PROJECT_ID }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: java-mods-26.4.x
+          path: server-dist
+          merge-multiple: true
+
+      - name: Prepare universal server JAR
+        shell: bash
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          cp server-dist/*-server.jar "server-dist/atom-${VERSION}-server-universal.jar"
+
+      - name: Publish Universal Server JAR to Modrinth
         if: env.MODRINTH_TOKEN != '' && env.MODRINTH_PROJECT_ID != ''
         uses: Kir-Antipov/mc-publish@v3.3
         with:
           modrinth-id: ${{ vars.MODRINTH_PROJECT_ID }}
           modrinth-token: ${{ secrets.MODRINTH_TOKEN }}
-          version: ${{ github.ref_name }}+mc${{ matrix.mc_label }}-server
+          version: ${{ github.ref_name }}-server
           version-type: beta
-          game-versions: ${{ matrix.game_versions }}
+          game-versions: |
+            26.2
+            26.3
+            26.4
+            26.4.1
           loaders: |
             paper
             purpur
+            spigot
+            bukkit
+            folia
             velocity
             neoforge
-          files: mods-dist/*-server.jar
+          files: server-dist/atom-*-server-universal.jar
 
       - name: Skip Modrinth when secret is not configured
         if: env.MODRINTH_TOKEN == '' || env.MODRINTH_PROJECT_ID == ''
@@ -298,7 +329,7 @@ jobs:
         run: |
           VERSION="${GITHUB_REF_NAME#v}"
           if [ -z "$VERSION" ] || [ "$VERSION" = "main" ]; then
-            VERSION="0.1.8"
+            VERSION="0.1.9"
           fi
           python3 scripts/ci_build_mods.py \
             --version "$VERSION" \

@@ -1,6 +1,7 @@
 name: Atom
-version: '0.1.8'
+version: '0.1.9'
 main: dev.atom.voice.server.paper.AtomPaperServerPlugin
 api-version: '1.21'
+folia-supported: true
 description: Unified Atom Voice and Video server mod/plugin (Fabric, NeoForge, Paper/Purpur, Velocity)
 author: AtomVoice
