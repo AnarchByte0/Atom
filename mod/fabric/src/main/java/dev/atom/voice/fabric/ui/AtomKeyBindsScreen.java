@@ -5,6 +5,7 @@ import dev.atom.voice.fabric.I18n;
 import com.mojang.blaze3d.platform.InputConstants;
 import dev.atom.voice.fabric.AtomFabricMod;
 import dev.atom.voice.fabric.AtomFabricMod.KeyAction;
+import dev.atom.voice.fabric.compat.McCompat;
 import dev.atom.voice.fabric.ui.AtomWidgets.AtomButton;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
@@ -22,7 +23,7 @@ import java.util.List;
  * Click a row's button, hold 1–3 keys or mouse buttons (e.g. Left Ctrl + Mouse 5),
  * and release to save the exact combo directly in one slot.
  */
-public final class AtomKeyBindsScreen extends Screen {
+public final class AtomKeyBindsScreen extends McCompat.AtomBaseScreen {
     private static final int CARD_W = 380;
     private static final int CARD_H = 242;
 
@@ -129,7 +130,7 @@ public final class AtomKeyBindsScreen extends Screen {
                 recorded.clear();
                 return true;
             }
-            InputConstants.Key k = InputConstants.Type.KEYBOARD.getOrCreate(event.key());
+            InputConstants.Key k = McCompat.keyTypeKeyboard().getOrCreate(event.key());
             if (!recorded.contains(k) && recorded.size() < 3) {
                 recorded.add(k);
             }
@@ -169,7 +170,7 @@ public final class AtomKeyBindsScreen extends Screen {
     }
 
     @Override
-    public void extractRenderState(GuiGraphicsExtractor g, int mouseX, int mouseY, float partialTick) {
+    protected void renderAtom(GuiGraphicsExtractor g, int mouseX, int mouseY, float partialTick) {
         g.fill(0, 0, this.width, this.height, 0x77000000);
         AtomUiDraw.drawMcPanel(g, cardX, cardY, CARD_W, CARD_H,
                 AtomUiDraw.BG_CARD, AtomUiDraw.BORDER_HI, AtomUiDraw.BORDER_LO);
@@ -192,6 +193,6 @@ public final class AtomKeyBindsScreen extends Screen {
         int footY = cardY + CARD_H - 27;
         g.fill(cardX + 12, footY - 6, cardX + CARD_W - 12, footY - 5, AtomUiDraw.BORDER_LO);
         g.fill(cardX + 12, footY - 5, cardX + CARD_W - 12, footY - 4, AtomUiDraw.BORDER_HI);
-        super.extractRenderState(g, mouseX, mouseY, partialTick);
+        renderAtomSuper(g, mouseX, mouseY, partialTick);
     }
 }

@@ -1,5 +1,6 @@
 package dev.atom.voice.fabric.ui;
 
+import dev.atom.voice.fabric.compat.McCompat;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
@@ -31,7 +32,7 @@ public final class AtomWidgets {
         ICON_ONLY
     }
 
-    public static final class AtomButton extends AbstractWidget {
+    public static final class AtomButton extends McCompat.AtomBaseWidget {
         private final Style style;
         private final Supplier<String> labelSupplier;
         private final IntSupplier iconSupplier;
@@ -96,7 +97,7 @@ public final class AtomWidgets {
         }
 
         @Override
-        protected void extractWidgetRenderState(GuiGraphicsExtractor g, int mouseX, int mouseY, float partialTick) {
+        protected void renderAtomWidget(GuiGraphicsExtractor g, int mouseX, int mouseY, float partialTick) {
             Font font = Minecraft.getInstance().font;
             int x = this.getX();
             int y = this.getY();
@@ -234,7 +235,7 @@ public final class AtomWidgets {
         }
     }
 
-    public static final class AtomSlider extends AbstractWidget {
+    public static final class AtomSlider extends McCompat.AtomBaseWidget {
         private final String label;
         private final DoubleSupplier valueGetter;
         private final Supplier<String> valueText;
@@ -263,7 +264,7 @@ public final class AtomWidgets {
         }
 
         @Override
-        protected void extractWidgetRenderState(GuiGraphicsExtractor g, int mouseX, int mouseY, float partialTick) {
+        protected void renderAtomWidget(GuiGraphicsExtractor g, int mouseX, int mouseY, float partialTick) {
             Font font = Minecraft.getInstance().font;
             AtomUiDraw.drawSlider(g, font, this.getX(), this.getY(), this.getWidth(),
                     label, valueText.get(), (float) valueGetter.getAsDouble());

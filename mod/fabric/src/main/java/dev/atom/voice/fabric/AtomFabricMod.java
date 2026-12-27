@@ -3,6 +3,7 @@ package dev.atom.voice.fabric;
 import com.mojang.blaze3d.platform.InputConstants;
 import dev.atom.voice.AtomClientCore;
 import dev.atom.voice.config.AtomConfig;
+import dev.atom.voice.fabric.compat.McCompat;
 import dev.atom.voice.fabric.compat.SoundPhysicsBridge;
 import dev.atom.voice.fabric.net.AtomPayloads;
 import dev.atom.voice.fabric.net.AtomPayloads.ClientHelloPayload;
@@ -568,12 +569,12 @@ public final class AtomFabricMod implements ClientModInitializer {
     }
 
     private static boolean isModifierKey(InputConstants.Key key) {
-        if (key == null || key.getType() != InputConstants.Type.KEYBOARD) return false;
+        if (key == null || key.getType() != McCompat.keyTypeKeyboard()) return false;
         int c = key.getValue();
         return c == InputConstants.KEY_LCONTROL || c == InputConstants.KEY_RCONTROL
                 || c == InputConstants.KEY_LSHIFT || c == InputConstants.KEY_RSHIFT
                 || c == InputConstants.KEY_LALT || c == InputConstants.KEY_RALT
-                || c == InputConstants.KEY_LGUI || c == InputConstants.KEY_RGUI;
+                || c == McCompat.KEY_LWIN_CODE || c == McCompat.KEY_RWIN_CODE;
     }
 
     private List<InputConstants.Key> parseChord(KeyAction action) {
@@ -597,19 +598,13 @@ public final class AtomFabricMod implements ClientModInitializer {
     private boolean isKeyDown(InputConstants.Key key, KeyMapping vanilla) {
         if (key == null || key.equals(InputConstants.UNKNOWN)) return false;
         try {
-            if (key.getType() == InputConstants.Type.KEYBOARD) {
-                return key.getValue() > 0 && InputConstants.isKeyDown(key.getValue());
+            if (key.getType() == McCompat.keyTypeKeyboard()) {
+                return McCompat.isKeyDown(key.getValue());
             }
             if (vanilla != null && key.equals(KeyMappingHelper.getBoundKeyOf(vanilla))) {
                 return vanilla.isDown();
             }
-            Minecraft mc = Minecraft.getInstance();
-            return switch (key.getValue()) {
-                case InputConstants.MOUSE_BUTTON_LEFT -> mc.mouseHandler.isLeftPressed();
-                case InputConstants.MOUSE_BUTTON_RIGHT -> mc.mouseHandler.isRightPressed();
-                case InputConstants.MOUSE_BUTTON_MIDDLE -> mc.mouseHandler.isMiddlePressed();
-                default -> false;
-            };
+            return McCompat.isMouseButtonDown(Minecraft.getInstance(), key.getValue());
         } catch (Throwable t) {
             return false;
         }
@@ -708,7 +703,7 @@ public final class AtomFabricMod implements ClientModInitializer {
         if (b == null) return;
         setRawChord(action, "");
         try {
-            b.vanilla.setKey(InputConstants.Type.KEYBOARD.getOrCreate(action.defaultKey()));
+            b.vanilla.setKey(McCompat.keyTypeKeyboard().getOrCreate(action.defaultKey()));
             KeyMapping.resetMapping();
         } catch (Throwable ignored) {}
         saveConfig();
@@ -747,11 +742,11 @@ public final class AtomFabricMod implements ClientModInitializer {
             } else {
                 try {
                     InputConstants.Key bound = KeyMappingHelper.getBoundKeyOf(b.vanilla);
-                    if (bound != null && bound.getType() == InputConstants.Type.KEYBOARD) {
+                    if (bound != null && bound.getType() == McCompat.keyTypeKeyboard()) {
                         int code = bound.getValue();
                         boolean isPrintable = code >= InputConstants.KEY_SPACE && code <= InputConstants.KEY_Z;
                         if (code > 0 && (!isPrintable || b.vanilla.isDown())) {
-                            down = InputConstants.isKeyDown(code);
+                            down = McCompat.isKeyDown(code);
                         }
                     } else {
                         down = b.vanilla.isDown();
@@ -793,11 +788,11 @@ public final class AtomFabricMod implements ClientModInitializer {
             } else {
                 try {
                     InputConstants.Key bound = KeyMappingHelper.getBoundKeyOf(b.vanilla);
-                    if (bound != null && bound.getType() == InputConstants.Type.KEYBOARD) {
+                    if (bound != null && bound.getType() == McCompat.keyTypeKeyboard()) {
                         int code = bound.getValue();
                         boolean isPrintable = code >= InputConstants.KEY_SPACE && code <= InputConstants.KEY_Z;
                         if (code > 0 && (!isPrintable || b.vanilla.isDown())) {
-                            down = InputConstants.isKeyDown(code);
+                            down = McCompat.isKeyDown(code);
                         }
                     } else {
                         down = b.vanilla.isDown();

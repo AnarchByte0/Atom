@@ -26,7 +26,7 @@ import java.util.UUID;
 @Plugin(
         id = "atom",
         name = "Atom Server",
-        version = "0.1.6",
+        version = "0.1.7",
         description = "Unified Atom Voice and Video server mod/plugin (Fabric, NeoForge, Paper/Purpur, Velocity)",
         authors = {"AtomVoice"}
 )

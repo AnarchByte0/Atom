@@ -3,9 +3,8 @@ package dev.atom.voice.fabric.render;
 import dev.atom.voice.fabric.I18n;
 
 import com.mojang.blaze3d.platform.NativeImage;
+import dev.atom.voice.fabric.compat.McCompat;
 import dev.atom.voice.nativeapi.AtomNative;
-import net.minecraft.client.Minecraft;
-import net.minecraft.client.renderer.texture.DynamicTexture;
 import net.minecraft.resources.Identifier;
 
 import java.lang.foreign.Arena;
@@ -30,7 +29,7 @@ public final class WebcamTextureManager {
     private final byte[] heapScratch = new byte[MAX_BYTES];
 
     private MemorySegment cameraHandle = MemorySegment.NULL;
-    private DynamicTexture dynamicTexture;
+    private McCompat.DynTex dynamicTexture;
     private int texW = 0;
     private int texH = 0;
     private long lastSeq = 0;
@@ -136,7 +135,7 @@ public final class WebcamTextureManager {
 
             MemorySegment.copy(rgbaBuf, ValueLayout.JAVA_BYTE, 0, heapScratch, 0, w * h * 4);
             ensureTexture(w, h);
-            NativeImage img = dynamicTexture.getPixels();
+            NativeImage img = dynamicTexture.pixels();
             if (img == null) return false;
 
             int idx = 0;
@@ -192,16 +191,14 @@ public final class WebcamTextureManager {
         if (dynamicTexture != null && texW == w && texH == h) {
             return;
         }
-        Minecraft mc = Minecraft.getInstance();
         if (dynamicTexture != null) {
             try {
                 dynamicTexture.close();
             } catch (Throwable ignored) {}
         }
-        this.dynamicTexture = new DynamicTexture("atom_webcam_self", w, h, false);
+        this.dynamicTexture = McCompat.createDynamicTexture("atom_webcam_self", LIVE_WEBCAM_TEXTURE, w, h);
         this.texW = w;
         this.texH = h;
-        mc.getTextureManager().register(LIVE_WEBCAM_TEXTURE, this.dynamicTexture);
     }
 
     public Identifier activeTexture() {

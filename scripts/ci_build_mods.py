@@ -14,7 +14,7 @@ import urllib.parse
 import urllib.request
 import zipfile
 
-USER_AGENT = "AnarchByte0/Atom-CI/0.1.6 (https://github.com/AnarchByte0/Atom)"
+USER_AGENT = "AnarchByte0/Atom-CI/0.1.7 (https://github.com/AnarchByte0/Atom)"
 FABRIC_LOADER_VERSION = "0.20.1"
 MODRINTH_API = "https://api.modrinth.com/v2"
 MOJANG_MANIFEST = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json"
@@ -277,10 +277,17 @@ def main() -> None:
     print(f"[javac] mod/common ({len(common_src)} files)...")
     run_javac("common", common_src, common_classes, [], work_dir)
 
-    # 2. Compile mod/fabric
-    fabric_src = list((repo / "mod" / "fabric" / "src" / "main" / "java").rglob("*.java"))
+    # 2. Compile mod/fabric (main + MC-version compatibility shim)
+    if args.mc_version.startswith("26.2"):
+        compat_name = "mc26_2"
+    elif args.mc_version.startswith("26.3"):
+        compat_name = "mc26_3"
+    else:
+        compat_name = "mc26_4"
+    compat_src = list((repo / "mod" / "fabric" / "src" / compat_name / "java").rglob("*.java"))
+    fabric_src = list((repo / "mod" / "fabric" / "src" / "main" / "java").rglob("*.java")) + compat_src
     fabric_cp = [common_classes, mc_jar, *lib_jars, loader_jar, *fapi_jars, modmenu_jar, spr_jar]
-    print(f"[javac] mod/fabric ({len(fabric_src)} files)...")
+    print(f"[javac] mod/fabric ({len(fabric_src)} files, shim={compat_name})...")
     run_javac("fabric", fabric_src, fabric_classes, fabric_cp, work_dir)
 
     fabric_stage = work_dir / "stage-fabric"

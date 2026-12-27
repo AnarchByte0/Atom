@@ -211,9 +211,16 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - mc_label: "26.2"
+            game_versions: |
+              26.2
           - mc_label: "26.3"
             game_versions: |
               26.3
+          - mc_label: "26.4.x"
+            game_versions: |
+              26.4
+              26.4.1
     env:
       MODRINTH_TOKEN: ${{ secrets.MODRINTH_TOKEN }}
       MODRINTH_PROJECT_ID: ${{ vars.MODRINTH_PROJECT_ID }}
@@ -248,9 +255,15 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - mc_label: "26.2"
+            mc_version: "26.2"
+            fabric_api: "0.161.2+26.2"
           - mc_label: "26.3"
             mc_version: "26.3"
             fabric_api: "0.170.0+26.3"
+          - mc_label: "26.4.x"
+            mc_version: "26.4.1"
+            fabric_api: "0.170.1+26.4.1"
     steps:
       - uses: actions/checkout@v4
 
@@ -269,7 +282,7 @@ jobs:
         run: |
           VERSION="${GITHUB_REF_NAME#v}"
           if [ -z "$VERSION" ] || [ "$VERSION" = "main" ]; then
-            VERSION="0.1.6"
+            VERSION="0.1.7"
           fi
           python3 scripts/ci_build_mods.py \
             --version "$VERSION" \

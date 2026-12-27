@@ -5,14 +5,13 @@ import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.math.Axis;
 import dev.atom.voice.config.AtomConfig;
 import dev.atom.voice.fabric.AtomFabricMod;
+import dev.atom.voice.fabric.compat.McCompat;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.model.player.PlayerModel;
 import net.minecraft.client.renderer.SubmitNodeCollector;
 import net.minecraft.client.renderer.entity.RenderLayerParent;
 import net.minecraft.client.renderer.entity.layers.RenderLayer;
 import net.minecraft.client.renderer.entity.state.AvatarRenderState;
-import net.minecraft.client.renderer.rendertype.RenderTypes;
-import net.minecraft.client.renderer.texture.DynamicTexture;
 import net.minecraft.client.renderer.texture.OverlayTexture;
 import net.minecraft.resources.Identifier;
 
@@ -33,13 +32,12 @@ public final class HeadVideoRenderLayer extends RenderLayer<AvatarRenderState, P
     private static void ensureWhiteTexture() {
         if (whiteTexRegistered) return;
         whiteTexRegistered = true;
-        DynamicTexture tex = new DynamicTexture("atom_solid_white", 1, 1, false);
-        NativeImage img = tex.getPixels();
+        McCompat.DynTex tex = McCompat.createDynamicTexture("atom_solid_white", SOLID_WHITE_TEXTURE, 1, 1);
+        NativeImage img = tex.pixels();
         if (img != null) {
             img.setPixelABGR(0, 0, 0xFFFFFFFF);
             tex.upload();
         }
-        Minecraft.getInstance().getTextureManager().register(SOLID_WHITE_TEXTURE, tex);
     }
 
     public HeadVideoRenderLayer(RenderLayerParent<AvatarRenderState, PlayerModel> parent) {
@@ -115,16 +113,16 @@ public final class HeadVideoRenderLayer extends RenderLayer<AvatarRenderState, P
                 case BILLBOARD -> {
                     float crouchShift = state.isCrouching ? 0.22f : 0.0f;
                     poseStack.translate(ox, lift + crouchShift, 0.0f);
-                    poseStack.rotateDegrees(Axis.YP, 180.0f - state.bodyRot);
+                    McCompat.rotateAxis(poseStack, Axis.YP, 180.0f - state.bodyRot);
                     if (mc.gameRenderer != null && mc.gameRenderer.mainCamera() != null) {
-                        poseStack.rotateDegrees(Axis.YP, -mc.gameRenderer.mainCamera().yRot());
-                        poseStack.rotateDegrees(Axis.XP, mc.gameRenderer.mainCamera().xRot());
+                        McCompat.rotateAxis(poseStack, Axis.YP, -mc.gameRenderer.mainCamera().yRot());
+                        McCompat.rotateAxis(poseStack, Axis.XP, mc.gameRenderer.mainCamera().xRot());
                     }
                 }
             }
 
             // Flip upright (entity space Y is inverted)
-            poseStack.rotateDegrees(Axis.ZP, 180.0f);
+            McCompat.rotateAxis(poseStack, Axis.ZP, 180.0f);
             int alpha = Math.max(0, Math.min(255, Math.round(cfg.videoOpacity * distAlpha * 255.0f)));
 
             boolean muted = mod.client().hud.micMuted || mod.client().hud.deafened;
@@ -158,7 +156,7 @@ public final class HeadVideoRenderLayer extends RenderLayer<AvatarRenderState, P
                 final int borderTint = (bAlpha << 24) | borderRgb;
                 collector.submitCustomGeometry(
                         poseStack,
-                        RenderTypes.entityTranslucentCull(SOLID_WHITE_TEXTURE),
+                        McCompat.entityVideoRenderType(SOLID_WHITE_TEXTURE),
                         (pose, vc) -> {
                             // Front backing (slightly behind front video face)
                             vc.addVertex(pose, -bw, -bh, -0.002f).setColor(borderTint).setUv(0, 1).setOverlay(OverlayTexture.NO_OVERLAY).setLight(FULL_BRIGHT).setNormal(pose, 0, 0, 1);
@@ -187,7 +185,7 @@ public final class HeadVideoRenderLayer extends RenderLayer<AvatarRenderState, P
 
             collector.submitCustomGeometry(
                     poseStack,
-                    RenderTypes.entityTranslucentCull(videoTex),
+                    McCompat.entityVideoRenderType(videoTex),
                     (pose, vc) -> {
                         // Front face
                         vc.addVertex(pose, -halfW, -halfH, 0.0f).setColor(frameTint).setUv(fu0, v1).setOverlay(OverlayTexture.NO_OVERLAY).setLight(FULL_BRIGHT).setNormal(pose, 0.0f, 0.0f, 1.0f);

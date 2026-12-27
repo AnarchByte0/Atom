@@ -1,8 +1,8 @@
 package dev.atom.voice.fabric.ui;
 
+import dev.atom.voice.fabric.compat.McCompat;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
-import net.minecraft.client.renderer.RenderPipelines;
 import net.minecraft.resources.Identifier;
 
 /**
@@ -84,13 +84,13 @@ public final class AtomUiDraw {
 
     /** Draws the native 32x32 logo (transparent background). */
     public static void drawLogo(GuiGraphicsExtractor g, int x, int y) {
-        g.blit(RenderPipelines.GUI_TEXTURED, LOGO_TEXTURE, x, y, 0f, 0f, 32, 32, 32, 32, 32, 32, 0xFFFFFFFF);
+        McCompat.blitTextured(g, LOGO_TEXTURE, x, y, 0f, 0f, 32, 32, 32, 32, 32, 32, 0xFFFFFFFF);
     }
 
     public static void drawIcon(GuiGraphicsExtractor g, int iconIndex, int x, int y, int size, int argbTint) {
         float u = iconIndex * ICON_CELL;
-        g.blit(
-                RenderPipelines.GUI_TEXTURED,
+        McCompat.blitTextured(
+                g,
                 ICONS_TEXTURE,
                 x, y,
                 u, 0f,

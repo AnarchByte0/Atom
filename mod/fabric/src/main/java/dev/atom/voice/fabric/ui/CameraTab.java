@@ -4,6 +4,7 @@ import dev.atom.voice.fabric.I18n;
 
 import dev.atom.voice.config.AtomConfig;
 import dev.atom.voice.fabric.AtomFabricMod;
+import dev.atom.voice.fabric.compat.McCompat;
 import dev.atom.voice.fabric.render.HeadVideoRenderLayer;
 import dev.atom.voice.fabric.render.WebcamTextureManager;
 import dev.atom.voice.fabric.ui.AtomWidgets.AtomButton;
@@ -11,7 +12,6 @@ import dev.atom.voice.fabric.ui.AtomWidgets.AtomSlider;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
-import net.minecraft.client.gui.screens.inventory.InventoryScreen;
 import net.minecraft.client.input.MouseButtonEvent;
 
 import java.util.ArrayList;
@@ -214,7 +214,7 @@ public final class CameraTab implements AtomTab {
             if (mc.player != null) {
                 HeadVideoRenderLayer.inGuiPreview = true;
                 try {
-                    InventoryScreen.extractEntityInInventoryFollowsMouse(
+                    McCompat.extractEntityPreview(
                             g, x + 2, sy + 2, x + STAGE_W - 2, sy + STAGE_H - 2,
                             ENTITY_SCALE, 0.65f, (float) mouseX, (float) mouseY, mc.player
                     );

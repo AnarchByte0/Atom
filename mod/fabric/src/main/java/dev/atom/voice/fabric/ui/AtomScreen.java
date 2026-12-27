@@ -4,6 +4,7 @@ import dev.atom.voice.fabric.I18n;
 
 import dev.atom.voice.config.AtomConfig;
 import dev.atom.voice.fabric.AtomFabricMod;
+import dev.atom.voice.fabric.compat.McCompat;
 import dev.atom.voice.fabric.ui.AtomWidgets.AtomButton;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
@@ -18,7 +19,7 @@ import net.minecraft.network.chat.Component;
  * Clean Vanilla Dark Stone shell hosting 6 focused, zero-duplicate tabs:
  * `Загальні` | `Звук` | `Камера` | `Гравці` | `Групи` | `Додатково`.
  */
-public final class AtomScreen extends Screen {
+public final class AtomScreen extends McCompat.AtomBaseScreen {
     private static final int CARD_W = 460;
     private static final int CARD_H = 276;
     private static final int BODY_PAD = 12;
@@ -143,7 +144,7 @@ public final class AtomScreen extends Screen {
     }
 
     @Override
-    public void extractRenderState(GuiGraphicsExtractor g, int mouseX, int mouseY, float partialTick) {
+    protected void renderAtom(GuiGraphicsExtractor g, int mouseX, int mouseY, float partialTick) {
         g.fill(0, 0, this.width, this.height, 0x77000000);
 
         AtomFabricMod mod = AtomFabricMod.get();
@@ -192,7 +193,7 @@ public final class AtomScreen extends Screen {
                 : ((mod.isMicTesting() || !"NONE".equals(proto) || mod.isNativeReady()) ? AtomUiDraw.ACCENT_GREEN : AtomUiDraw.TEXT_MUTED));
         g.text(font, AtomUiDraw.truncate(font, footLeft, 248), x + 14, footY + 6, footColor, true);
 
-        super.extractRenderState(g, mouseX, mouseY, partialTick);
+        renderAtomSuper(g, mouseX, mouseY, partialTick);
         if (!mod.isVideoSupportedOnServer() && AtomUiDraw.hit(mouseX, mouseY, camTabX, camTabY, camTabW, camTabH)) {
             g.nextStratum();
             String tip = I18n.tr("Сервер (") + mod.client().hud.activeProtocol + I18n.tr(") не підтримує камеру");

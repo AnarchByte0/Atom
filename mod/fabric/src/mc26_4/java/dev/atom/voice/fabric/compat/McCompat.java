@@ -1,0 +1,145 @@
+package dev.atom.voice.fabric.compat;
+
+import com.mojang.blaze3d.platform.InputConstants;
+import com.mojang.blaze3d.platform.NativeImage;
+import com.mojang.blaze3d.vertex.PoseStack;
+import com.mojang.math.Axis;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.gui.GuiPipeline;
+import net.minecraft.client.gui.components.AbstractWidget;
+import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.client.renderer.rendertype.RenderType;
+import net.minecraft.client.renderer.rendertype.RenderTypes;
+import net.minecraft.client.renderer.texture.ExternalTextureProvider;
+import net.minecraft.client.renderer.texture.TextureResources;
+import net.minecraft.network.chat.Component;
+import net.minecraft.resources.Identifier;
+import org.lwjgl.glfw.GLFW;
+
+/**
+ * Minecraft 26.4 / 26.4.1 compatibility shim.
+ */
+public final class McCompat {
+    private McCompat() {}
+
+    public static final int KEY_LWIN_CODE = 343;
+    public static final int KEY_RWIN_CODE = 347;
+
+    public static InputConstants.Type keyTypeKeyboard() {
+        return InputConstants.Type.KEYBOARD;
+    }
+
+    public static boolean isKeyDown(int code) {
+        return code > 0 && InputConstants.isKeyDown(code);
+    }
+
+    public static boolean isMouseButtonDown(Minecraft mc, int button) {
+        try {
+            long handle = mc.getWindow().handle();
+            return handle != 0L && GLFW.glfwGetMouseButton(handle, button) == GLFW.GLFW_PRESS;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    public static void blitTextured(
+            GuiGraphicsExtractor g, Identifier tex,
+            int x, int y, float u, float v,
+            int w, int h, int rw, int rh, int tw, int th, int color
+    ) {
+        g.blit(GuiPipeline.TEXTURED, tex, x, y, u, v, w, h, rw, rh, tw, th, color);
+    }
+
+    public static RenderType entityVideoRenderType(Identifier tex) {
+        return RenderTypes.entityTranslucentCull(tex);
+    }
+
+    public static void rotateAxis(PoseStack poseStack, Axis axis, float degrees) {
+        poseStack.rotateDegrees(axis, degrees);
+    }
+
+    public static void extractEntityPreview(
+            GuiGraphicsExtractor g,
+            int x1, int y1, int x2, int y2,
+            int scale, float yOffset, float mouseX, float mouseY, LocalPlayer player
+    ) {
+        // InventoryScreen.extractEntityInInventoryFollowsMouse was removed in 26.4.1.
+    }
+
+    public interface DynTex {
+        NativeImage pixels();
+        void upload();
+        void close();
+    }
+
+    public static DynTex createDynamicTexture(String label, Identifier id, int w, int h) {
+        NativeImage img = new NativeImage(w, h, false);
+        return new DynTex() {
+            private TextureResources current;
+
+            @Override
+            public NativeImage pixels() {
+                return img;
+            }
+
+            @Override
+            public void upload() {
+                try {
+                    NativeImage copy = new NativeImage(w, h, false);
+                    copy.copyFrom(img);
+                    TextureResources next = TextureResources.from2dImage(() -> label, copy);
+                    if (current != null) {
+                        current.close();
+                    }
+                    current = next;
+                    Minecraft.getInstance().getTextureManager().registerProvider(id, new ExternalTextureProvider(next));
+                } catch (Throwable ignored) {}
+            }
+
+            @Override
+            public void close() {
+                try {
+                    if (current != null) {
+                        current.close();
+                        current = null;
+                    }
+                } catch (Throwable ignored) {}
+                try {
+                    img.close();
+                } catch (Throwable ignored) {}
+            }
+        };
+    }
+
+    public abstract static class AtomBaseScreen extends Screen {
+        protected AtomBaseScreen(Component title) {
+            super(title);
+        }
+
+        @Override
+        public void extractRenderState(GuiGraphicsExtractor g) {
+            renderAtom(g, g.mouseX(), g.mouseY(), g.partialTicks());
+        }
+
+        protected final void renderAtomSuper(GuiGraphicsExtractor g, int mouseX, int mouseY, float partialTick) {
+            super.extractRenderState(g);
+        }
+
+        protected abstract void renderAtom(GuiGraphicsExtractor g, int mouseX, int mouseY, float partialTick);
+    }
+
+    public abstract static class AtomBaseWidget extends AbstractWidget {
+        protected AtomBaseWidget(int x, int y, int w, int h, Component message) {
+            super(x, y, w, h, message);
+        }
+
+        @Override
+        protected void extractWidgetRenderState(GuiGraphicsExtractor g) {
+            renderAtomWidget(g, g.mouseX(), g.mouseY(), g.partialTicks());
+        }
+
+        protected abstract void renderAtomWidget(GuiGraphicsExtractor g, int mouseX, int mouseY, float partialTick);
+    }
+}

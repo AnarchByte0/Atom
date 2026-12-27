@@ -1,9 +1,9 @@
 package dev.atom.voice.fabric.render;
 
 import com.mojang.blaze3d.platform.NativeImage;
+import dev.atom.voice.fabric.compat.McCompat;
 import dev.atom.voice.nativeapi.AtomNative;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.renderer.texture.DynamicTexture;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.entity.player.Player;
 
@@ -32,7 +32,7 @@ public final class RemoteVideoManager {
         final UUID uuid;
         final String name;
         final Identifier textureId;
-        DynamicTexture texture;
+        McCompat.DynTex texture;
         int texW;
         int texH;
         long lastFrameMs;
@@ -106,12 +106,11 @@ public final class RemoteVideoManager {
                 if (pv.texture != null) {
                     pv.texture.close();
                 }
-                pv.texture = new DynamicTexture("atom_remote_" + senderId, w, h, false);
+                pv.texture = McCompat.createDynamicTexture("atom_remote_" + senderId, pv.textureId, w, h);
                 pv.texW = w;
                 pv.texH = h;
-                mc.getTextureManager().register(pv.textureId, pv.texture);
             }
-            NativeImage img = pv.texture.getPixels();
+            NativeImage img = pv.texture.pixels();
             if (img == null) return;
             int i = 0;
             for (int y = 0; y < h; y++) {
