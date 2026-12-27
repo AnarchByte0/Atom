@@ -125,12 +125,49 @@ jobs:
         if: matrix.use_zig
         uses: taiki-e/install-action@cargo-zigbuild
 
+      - name: Install riscv64 ALSA sysroot
+        if: matrix.platform == 'linux-riscv64'
+        shell: bash
+        run: |
+          if [ -f /etc/apt/sources.list.d/ubuntu.sources ]; then
+            sudo sed -i '/^Architectures:/d' /etc/apt/sources.list.d/ubuntu.sources
+            sudo sed -i '/^Types:/a Architectures: amd64' /etc/apt/sources.list.d/ubuntu.sources
+          fi
+          sudo tee /etc/apt/sources.list.d/riscv64.sources >/dev/null <<'EOF'
+          Types: deb
+          URIs: http://ports.ubuntu.com/ubuntu-ports/
+          Suites: noble noble-updates noble-security
+          Components: main universe
+          Architectures: riscv64
+          Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
+          EOF
+          sudo dpkg --add-architecture riscv64
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev:riscv64
+          echo "PKG_CONFIG_LIBDIR=/usr/lib/riscv64-linux-gnu/pkgconfig" >> "$GITHUB_ENV"
+          echo "PKG_CONFIG_SYSROOT_DIR=/" >> "$GITHUB_ENV"
+          echo "EXTRA_RUSTFLAGS=-L native=/usr/lib/riscv64-linux-gnu" >> "$GITHUB_ENV"
+
+      - name: Install FreeBSD 14 sysroot
+        if: matrix.platform == 'freebsd-x86_64'
+        shell: bash
+        run: |
+          mkdir -p /tmp/freebsd-sysroot
+          if ! curl -fsSL https://download.freebsd.org/releases/amd64/14.2-RELEASE/base.txz -o /tmp/freebsd-base.txz; then
+            curl -fsSL https://download.freebsd.org/releases/amd64/14.3-RELEASE/base.txz -o /tmp/freebsd-base.txz
+          fi
+          tar -xf /tmp/freebsd-base.txz -C /tmp/freebsd-sysroot ./usr/include ./usr/lib ./lib
+          rm -f /tmp/freebsd-base.txz
+          echo "CFLAGS_x86_64_unknown_freebsd=--sysroot=/tmp/freebsd-sysroot" >> "$GITHUB_ENV"
+          echo "CXXFLAGS_x86_64_unknown_freebsd=--sysroot=/tmp/freebsd-sysroot" >> "$GITHUB_ENV"
+          echo "EXTRA_RUSTFLAGS=-C link-arg=--sysroot=/tmp/freebsd-sysroot" >> "$GITHUB_ENV"
+
       - name: Build atom-core cdylib
         shell: bash
         env:
-          RUSTFLAGS: ${{ matrix.rustflags }}
           PKG_CONFIG_ALLOW_CROSS: 1
         run: |
+          export RUSTFLAGS="${{ matrix.rustflags }} ${EXTRA_RUSTFLAGS:-}"
           if [ "${{ matrix.use_zig }}" = "true" ]; then
             cargo zigbuild --release -p atom-ffi --target "${{ matrix.build_target }}"
           else
