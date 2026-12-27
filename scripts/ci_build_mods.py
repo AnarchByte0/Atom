@@ -249,6 +249,45 @@ def stamp_neoforge_toml(stage_dir: pathlib.Path, full_version: str) -> None:
     toml_path.write_text(updated, encoding="utf-8")
 
 
+def stamp_server_manifests(stage_dir: pathlib.Path, version: str, full_version: str) -> None:
+    stamp_fabric_mod_json(stage_dir, full_version)
+    stamp_neoforge_toml(stage_dir, full_version)
+
+    for yml_name in ("plugin.yml", "paper-plugin.yml"):
+        yml_path = stage_dir / yml_name
+        if yml_path.exists():
+            text = yml_path.read_text(encoding="utf-8")
+            updated, count = re.subn(
+                r"(?m)^version:\s*'[^']*'",
+                f"version: '{version}'",
+                text,
+                count=1,
+            )
+            if count != 1:
+                raise RuntimeError(f"Failed to stamp version in {yml_path}")
+            yml_path.write_text(updated, encoding="utf-8")
+
+    vel_path = stage_dir / "velocity-plugin.json"
+    if vel_path.exists():
+        data = json.loads(vel_path.read_text(encoding="utf-8"))
+        data["version"] = version
+        vel_path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+
+
+def verify_native_loader_version(repo: pathlib.Path, expected_version: str) -> None:
+    core_java = repo / "mod" / "common" / "src" / "main" / "java" / "dev" / "atom" / "voice" / "AtomClientCore.java"
+    text = core_java.read_text(encoding="utf-8")
+    m = re.search(r'DEFAULT_VERSION\s*=\s*"([^"]+)"', text)
+    if not m:
+        raise RuntimeError(f"Could not find DEFAULT_VERSION in {core_java}")
+    actual = m.group(1)
+    if actual != expected_version:
+        raise RuntimeError(
+            f"Version mismatch: AtomClientCore.DEFAULT_VERSION is '{actual}' but --version is '{expected_version}'. "
+            "Sync DEFAULT_VERSION so the released JAR downloads the matching native library."
+        )
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Build Atom Fabric and Universal Server JARs")
     parser.add_argument("--version", required=True, help="Release version without leading 'v'")
@@ -264,6 +303,7 @@ def main() -> None:
     args = parser.parse_args()
 
     repo = pathlib.Path(__file__).resolve().parent.parent
+    verify_native_loader_version(repo, args.version)
     out_dir = pathlib.Path(args.out_dir).resolve()
     cache_dir = pathlib.Path(args.cache_dir).resolve()
     work_dir = repo / "mod" / "build" / f"ci-work-{args.mc_label}"
@@ -356,7 +396,7 @@ def main() -> None:
     copy_tree(common_classes, server_stage)
     copy_tree(server_classes, server_stage)
     copy_tree(repo / "mod" / "server" / "src" / "main" / "resources", server_stage)
-    stamp_fabric_mod_json(server_stage, f"{args.version}+mc{args.mc_label}")
+    stamp_server_manifests(server_stage, args.version, f"{args.version}+mc{args.mc_label}")
     server_jar = out_dir / f"atom-{args.version}+mc{args.mc_label}-server.jar"
     package_jar(server_stage, server_jar)
 

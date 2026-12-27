@@ -1,7 +1,7 @@
 {
   "id": "atom",
   "name": "Atom Server",
-  "version": "1.0.1",
+  "version": "1.1.1",
   "description": "Unified Atom Voice and Video server mod/plugin (Fabric, NeoForge, Paper/Purpur, Velocity)",
   "authors": ["AtomVoice"],
   "main": "dev.atom.voice.server.velocity.AtomVelocityServerPlugin"

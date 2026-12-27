@@ -458,29 +458,81 @@ impl SfuServer {
     }
 
     /// Zero-copy video fan-out with Screen-Space Resolution Scaling & Congestion Control filtering.
+    /// Uses `peers.read()` on the steady-state fast path; only takes `peers.write()` to bind an unbound sender address.
     async fn handle_video(&self, header: PacketHeader, raw: &[u8], src: SocketAddr) {
         let MediaMeta::Video(vmeta) = header.media_meta else {
             return;
         };
+        let now_ms = self.inner.start_instant.elapsed().as_millis().max(1) as u64;
 
-        let targets: Vec<SocketAddr> = {
-            let mut peers = self.inner.peers.write();
-            let Some(sender) = peers.get_mut(&header.sender_id) else {
+        let (needs_bind, mut targets): (bool, Vec<SocketAddr>) = {
+            let peers = self.inner.peers.read();
+            let Some(sender) = peers.get(&header.sender_id) else {
                 return;
             };
             if !sender.limiter.lock().video_bps.allow(raw.len() as f64) {
                 return;
             }
-            if sender.addr.is_some() && sender.addr != Some(src) {
+            if sender.addr.is_none() {
+                (true, Vec::new())
+            } else if sender.addr != Some(src) {
                 return;
-            }
-            sender.addr = Some(src);
-            let sender_mode = sender.target_video_mode;
-            let now_ms = self.inner.start_instant.elapsed().as_millis().max(1) as u64;
-            let last_ms = sender.last_audio_ms.load(std::sync::atomic::Ordering::Relaxed);
-            let is_active_speaker = last_ms > 0 && now_ms.saturating_sub(last_ms) < 2000;
+            } else {
+                let sender_mode = sender.target_video_mode;
+                let last_ms = sender.last_audio_ms.load(std::sync::atomic::Ordering::Relaxed);
+                let is_active_speaker = last_ms > 0 && now_ms.saturating_sub(last_ms) < 2000;
 
-            let mut out = Vec::new();
+                let mut out = Vec::new();
+                for (vid, viewer) in peers.iter() {
+                    if *vid == header.sender_id {
+                        continue;
+                    }
+                    let Some(addr) = viewer.addr else {
+                        continue;
+                    };
+                    let Some(vis) = viewer.visibility.get(&header.sender_id) else {
+                        continue;
+                    };
+                    if vis.screen_px == 0 || (vis.flags & VisibilityEntry::FLAG_HIDDEN_BY_USER) != 0 {
+                        continue;
+                    }
+                    if vmeta.temporal_layer > viewer.max_temporal_layer() {
+                        continue;
+                    }
+                    let base_sl = viewer.target_spatial_layer(vis.screen_px, &self.inner.config);
+                    let Some(desired_sl) = effective_video_layer(
+                        base_sl,
+                        viewer.congestion_level,
+                        vis.screen_px,
+                        self.inner.config.mid_px_threshold,
+                        is_active_speaker,
+                    ) else {
+                        continue;
+                    };
+                    // When sender runs single-stream MID (mode 2, <3 far viewers), let far viewers receive it
+                    // instead of wasting upload bandwidth on a second stream.
+                    let allow_mid_fallback = sender_mode == 2 && vmeta.spatial_layer == SpatialLayer::Mid;
+                    if vmeta.spatial_layer > desired_sl && !allow_mid_fallback {
+                        continue;
+                    }
+                    out.push(addr);
+                }
+                (false, out)
+            }
+        };
+
+        if needs_bind {
+            let mut peers = self.inner.peers.write();
+            let Some((sender_mode, last_ms)) = peers.get_mut(&header.sender_id).map(|sender| {
+                sender.addr = Some(src);
+                (
+                    sender.target_video_mode,
+                    sender.last_audio_ms.load(std::sync::atomic::Ordering::Relaxed),
+                )
+            }) else {
+                return;
+            };
+            let is_active_speaker = last_ms > 0 && now_ms.saturating_sub(last_ms) < 2000;
             for (vid, viewer) in peers.iter() {
                 if *vid == header.sender_id {
                     continue;
@@ -507,16 +559,13 @@ impl SfuServer {
                 ) else {
                     continue;
                 };
-                // When sender runs single-stream MID (mode 2, <3 far viewers), let far viewers receive it
-                // instead of wasting upload bandwidth on a second stream.
                 let allow_mid_fallback = sender_mode == 2 && vmeta.spatial_layer == SpatialLayer::Mid;
                 if vmeta.spatial_layer > desired_sl && !allow_mid_fallback {
                     continue;
                 }
-                out.push(addr);
+                targets.push(addr);
             }
-            out
-        };
+        }
 
         if !targets.is_empty() {
             // Check server-wide egress video cap without holding the mutex across syscalls.
