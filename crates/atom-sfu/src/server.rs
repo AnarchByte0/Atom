@@ -49,7 +49,7 @@ struct PeerState {
     ctrl_seq: u32,
     ctrl_nonce: u64,
     codec_caps: CodecCaps,
-    limiter: PeerRateLimiter,
+    limiter: parking_lot::Mutex<PeerRateLimiter>,
     /// Map of `target_player_id -> VisibilityEntry` reported by this viewer.
     visibility: FxHashMap<u16, VisibilityEntry>,
     /// Congestion level: 0 = full, 1 = drop TL2 (30->15), 2 = drop TL1+TL2 (7.5), 3 = cap SL at Low
@@ -61,8 +61,8 @@ struct PeerState {
     /// Demand-driven video stream mode:
     /// 1 = single LOW (128x96), 2 = single MID (192x144), 3 = dual LOW+MID simulcast.
     target_video_mode: u8,
-    /// Last time this peer transmitted an audio packet (drives Active Speaker Video Boost).
-    last_audio_at: Option<Instant>,
+    /// Elapsed ms since SFU start when this peer last transmitted audio (0 = never).
+    last_audio_ms: std::sync::atomic::AtomicU64,
     /// Whether this sender is server-muted (`/atom mute`).
     muted: bool,
     /// Pending sealed audio packets to coalesce and flush to this viewer (per-peer lock).
@@ -155,6 +155,7 @@ impl PacketPool {
 struct SfuInner {
     socket: UdpSocket,
     config: SfuConfig,
+    start_instant: Instant,
     max_speakers_per_viewer: std::sync::atomic::AtomicUsize,
     max_player_bitrate_kbps: std::sync::atomic::AtomicU32,
     server_video_limiter: parking_lot::Mutex<Option<TokenBucket>>,
@@ -201,6 +202,7 @@ impl SfuServer {
             inner: Arc::new(SfuInner {
                 socket,
                 config,
+                start_instant: Instant::now(),
                 max_speakers_per_viewer: std::sync::atomic::AtomicUsize::new(max_speakers),
                 max_player_bitrate_kbps: std::sync::atomic::AtomicU32::new(max_player_kbps),
                 server_video_limiter: parking_lot::Mutex::new(server_limiter),
@@ -227,9 +229,9 @@ impl SfuServer {
             .store(max_player_bitrate_kbps, Ordering::Relaxed);
         *self.inner.server_video_limiter.lock() =
             make_server_video_limiter(max_server_bitrate_mbps);
-        let mut peers = self.inner.peers.write();
-        for peer in peers.values_mut() {
-            peer.limiter.set_video_kbps(max_player_bitrate_kbps);
+        let peers = self.inner.peers.read();
+        for peer in peers.values() {
+            peer.limiter.lock().set_video_kbps(max_player_bitrate_kbps);
         }
     }
 
@@ -253,13 +255,13 @@ impl SfuServer {
                 ctrl_seq: 1,
                 ctrl_nonce: 1,
                 codec_caps,
-                limiter: PeerRateLimiter::with_video_kbps(player_kbps),
+                limiter: parking_lot::Mutex::new(PeerRateLimiter::with_video_kbps(player_kbps)),
                 visibility: FxHashMap::default(),
                 congestion_level: 0,
                 video_paused: true,
                 active_video_codec: VideoCodecId::H264,
                 target_video_mode: 2,
-                last_audio_at: None,
+                last_audio_ms: std::sync::atomic::AtomicU64::new(0),
                 muted: false,
                 pending_audio: parking_lot::Mutex::new(Vec::new()),
             },
@@ -375,7 +377,7 @@ impl SfuServer {
         let Some(peer) = peers.get_mut(&sender_id) else {
             return;
         };
-        if !peer.limiter.control_pps.allow(1.0) {
+        if !peer.limiter.lock().control_pps.allow(1.0) {
             return;
         }
         if let Ok((hdr, _, _)) = PacketEnvelope::open_rotating(&peer.control_cipher, Direction::ClientToServer, raw)
@@ -385,50 +387,73 @@ impl SfuServer {
         }
     }
 
-    /// Zero-copy audio fan-out: never decrypts media payload, queues into each viewer's coalescing buffer.
+    /// Zero-copy audio fan-out under `peers.read()` on the steady-state fast path.
     fn handle_audio(&self, header: PacketHeader, raw: &[u8], src: SocketAddr) {
-        let mut peers = self.inner.peers.write();
-        let sender_ok = match peers.get_mut(&header.sender_id) {
-            Some(sender) => {
-                if sender.muted {
-                    return;
-                }
-                if !sender.limiter.audio_pps.allow(1.0) {
-                    return;
-                }
-                if sender.addr.is_some() && sender.addr != Some(src) {
-                    return;
-                }
-                sender.addr = Some(src);
-                sender.last_audio_at = Some(Instant::now());
-                true
-            }
-            None => false,
-        };
-        if !sender_ok {
-            return;
-        }
-
+        let now_ms = self.inner.start_instant.elapsed().as_millis().max(1) as u64;
         let max_speakers = self
             .inner
             .max_speakers_per_viewer
             .load(std::sync::atomic::Ordering::Relaxed);
-        let mut pool = self.inner.pool.lock();
-        for (id, viewer) in peers.iter() {
-            if *id == header.sender_id || viewer.addr.is_none() {
-                continue;
+
+        let needs_bind = {
+            let peers = self.inner.peers.read();
+            let Some(sender) = peers.get(&header.sender_id) else {
+                return;
+            };
+            if sender.muted {
+                return;
             }
-            // Server-side distance filter (SVC-style): skip viewers whose own
-            // reported cutoff the sender already exceeds (with 10% margin).
-            // Viewers that never reported distance data are never filtered.
-            if !audio_within_range(viewer.visibility.get(&header.sender_id)) {
-                continue;
+            if !sender.limiter.lock().audio_pps.allow(1.0) {
+                return;
             }
-            let mut pending = viewer.pending_audio.lock();
-            if pending.len() >= max_speakers {
-                continue;
+            if sender.addr.is_none() {
+                true
+            } else if sender.addr != Some(src) {
+                return;
+            } else {
+                sender
+                    .last_audio_ms
+                    .store(now_ms, std::sync::atomic::Ordering::Relaxed);
+                let mut pool = self.inner.pool.lock();
+                for (id, viewer) in peers.iter() {
+                    if *id == header.sender_id || viewer.addr.is_none() {
+                        continue;
+                    }
+                    if !audio_within_range(viewer.visibility.get(&header.sender_id)) {
+                        continue;
+                    }
+                    let mut pending = viewer.pending_audio.lock();
+                    if pending.len() >= max_speakers {
+                        continue;
+                    }
+                    pending.push(pool.acquire_copy(raw));
+                }
+                return;
             }
-            pending.push(pool.acquire_copy(raw));
+        };
+
+        if needs_bind {
+            let mut peers = self.inner.peers.write();
+            if let Some(sender) = peers.get_mut(&header.sender_id) {
+                sender.addr = Some(src);
+                sender
+                    .last_audio_ms
+                    .store(now_ms, std::sync::atomic::Ordering::Relaxed);
+            }
+            let mut pool = self.inner.pool.lock();
+            for (id, viewer) in peers.iter() {
+                if *id == header.sender_id || viewer.addr.is_none() {
+                    continue;
+                }
+                if !audio_within_range(viewer.visibility.get(&header.sender_id)) {
+                    continue;
+                }
+                let mut pending = viewer.pending_audio.lock();
+                if pending.len() >= max_speakers {
+                    continue;
+                }
+                pending.push(pool.acquire_copy(raw));
+            }
         }
     }
 
@@ -443,7 +468,7 @@ impl SfuServer {
             let Some(sender) = peers.get_mut(&header.sender_id) else {
                 return;
             };
-            if !sender.limiter.video_bps.allow(raw.len() as f64) {
+            if !sender.limiter.lock().video_bps.allow(raw.len() as f64) {
                 return;
             }
             if sender.addr.is_some() && sender.addr != Some(src) {
@@ -451,9 +476,9 @@ impl SfuServer {
             }
             sender.addr = Some(src);
             let sender_mode = sender.target_video_mode;
-            let is_active_speaker = sender
-                .last_audio_at
-                .is_some_and(|t| t.elapsed() < Duration::from_secs(2));
+            let now_ms = self.inner.start_instant.elapsed().as_millis().max(1) as u64;
+            let last_ms = sender.last_audio_ms.load(std::sync::atomic::Ordering::Relaxed);
+            let is_active_speaker = last_ms > 0 && now_ms.saturating_sub(last_ms) < 2000;
 
             let mut out = Vec::new();
             for (vid, viewer) in peers.iter() {
@@ -523,7 +548,7 @@ impl SfuServer {
         let Some(peer) = peers.get_mut(&sender_id) else {
             return;
         };
-        if !peer.limiter.control_pps.allow(1.0) {
+        if !peer.limiter.lock().control_pps.allow(1.0) {
             return;
         }
         let Ok((hdr, _, pt)) = PacketEnvelope::open_rotating(&peer.control_cipher, Direction::ClientToServer, raw) else {
@@ -550,7 +575,7 @@ impl SfuServer {
             let Some(viewer) = peers.get_mut(&viewer_id) else {
                 return;
             };
-            if !viewer.limiter.control_pps.allow(1.0) {
+            if !viewer.limiter.lock().control_pps.allow(1.0) {
                 return;
             }
             let Ok((hdr, _, pt)) = PacketEnvelope::open_rotating(&viewer.control_cipher, Direction::ClientToServer, raw) else {
@@ -648,7 +673,7 @@ impl SfuServer {
             let Some(peer) = peers.get_mut(&sender_id) else {
                 return;
             };
-            if !peer.limiter.control_pps.allow(1.0) {
+            if !peer.limiter.lock().control_pps.allow(1.0) {
                 return;
             }
             let Ok((hdr, _, pt)) = PacketEnvelope::open_rotating(&peer.control_cipher, Direction::ClientToServer, raw) else {
@@ -663,7 +688,7 @@ impl SfuServer {
             };
 
             if ctrl.opcode == StreamControlOpcode::RequestKeyframe {
-                if !peer.limiter.allow_pli() {
+                if !peer.limiter.lock().allow_pli() {
                     return;
                 }
                 if let Some(target) = peers.get_mut(&ctrl.target_player_id) {

@@ -259,6 +259,7 @@ pub struct OpenH264Codec {
     decoder: Option<openh264::decoder::Decoder>,
     force_keyframe: bool,
     target_kbps: u32,
+    i420_scratch: Vec<u8>,
 }
 
 impl Default for OpenH264Codec {
@@ -276,6 +277,7 @@ impl OpenH264Codec {
             decoder,
             force_keyframe: true,
             target_kbps: 250,
+            i420_scratch: Vec::new(),
         }
     }
 
@@ -366,21 +368,22 @@ impl VideoCodec for OpenH264Codec {
         for nal in openh264::nal_units(encoded) {
             if let Ok(Some(yuv)) = dec.decode(nal) {
                 let (w, h) = openh264::formats::YUVSource::dimensions(&yuv);
-                let mut out = Vec::with_capacity(w * h * 3 / 2);
                 let (ys, us, vs) = openh264::formats::YUVSource::strides(&yuv);
                 let y_plane = openh264::formats::YUVSource::y(&yuv);
                 let u_plane = openh264::formats::YUVSource::u(&yuv);
                 let v_plane = openh264::formats::YUVSource::v(&yuv);
+                self.i420_scratch.clear();
+                self.i420_scratch.reserve(w * h * 3 / 2);
                 for row in 0..h {
-                    out.extend_from_slice(&y_plane[row * ys..row * ys + w]);
+                    self.i420_scratch.extend_from_slice(&y_plane[row * ys..row * ys + w]);
                 }
                 for row in 0..h / 2 {
-                    out.extend_from_slice(&u_plane[row * us..row * us + w / 2]);
+                    self.i420_scratch.extend_from_slice(&u_plane[row * us..row * us + w / 2]);
                 }
                 for row in 0..h / 2 {
-                    out.extend_from_slice(&v_plane[row * vs..row * vs + w / 2]);
+                    self.i420_scratch.extend_from_slice(&v_plane[row * vs..row * vs + w / 2]);
                 }
-                last = Some((w as u32, h as u32, out));
+                last = Some((w as u32, h as u32, self.i420_scratch.clone()));
             }
         }
         last

@@ -51,6 +51,7 @@ public final class RemoteVideoManager {
 
     private final Map<Integer, PeerVideo> peersBySender = new ConcurrentHashMap<>();
     private final Map<UUID, Integer> senderByUuid = new ConcurrentHashMap<>();
+    private final Map<Integer, PeerVideo> peerByEntityId = new ConcurrentHashMap<>();
     private volatile AtomNative lastApi;
 
     public void registerPeer(int senderId, UUID uuid, String name) {
@@ -66,6 +67,7 @@ public final class RemoteVideoManager {
         PeerVideo pv = peersBySender.remove(senderId);
         if (pv != null) {
             senderByUuid.remove(pv.uuid);
+            peerByEntityId.values().removeIf(v -> v == pv);
             if (pv.texture != null) {
                 Minecraft mc = Minecraft.getInstance();
                 mc.execute(() -> {
@@ -91,6 +93,7 @@ public final class RemoteVideoManager {
             removePeer(id);
         }
         senderByUuid.clear();
+        peerByEntityId.clear();
     }
 
     public void onEncodedFrame(AtomNative api, int senderId, byte[] encoded) {
@@ -181,6 +184,12 @@ public final class RemoteVideoManager {
 
     /** Returns the active remote video texture for a player entity ID, or null if none / stale. */
     public Identifier textureForEntity(int entityId) {
+        PeerVideo cached = peerByEntityId.get(entityId);
+        if (cached != null) {
+            if (cached.texture == null) return null;
+            if (System.currentTimeMillis() - cached.lastFrameMs > STALE_TIMEOUT_MS) return null;
+            return cached.textureId;
+        }
         Minecraft mc = Minecraft.getInstance();
         if (mc.level == null) return null;
         if (!(mc.level.getEntity(entityId) instanceof Player p)) return null;
@@ -188,6 +197,7 @@ public final class RemoteVideoManager {
         if (senderId == null) return null;
         PeerVideo pv = peersBySender.get(senderId);
         if (pv == null || pv.texture == null) return null;
+        peerByEntityId.put(entityId, pv);
         if (System.currentTimeMillis() - pv.lastFrameMs > STALE_TIMEOUT_MS) return null;
         return pv.textureId;
     }

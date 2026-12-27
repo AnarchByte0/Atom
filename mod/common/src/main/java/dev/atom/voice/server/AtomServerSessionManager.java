@@ -3,6 +3,7 @@ package dev.atom.voice.server;
 import dev.atom.voice.AtomClientCore;
 import dev.atom.voice.api.AtomApi;
 import dev.atom.voice.api.AtomEventListener;
+import dev.atom.voice.api.AtomPermissionProvider;
 import dev.atom.voice.nativeapi.AtomNative;
 import dev.atom.voice.server.AtomWireCodec.GroupEntry;
 import dev.atom.voice.server.AtomWireCodec.GroupSync;
@@ -288,6 +289,9 @@ public final class AtomServerSessionManager {
     /** Applies an authoritative group action (`CREATE`, `JOIN`, `LEAVE`). */
     public void onGroupAction(UUID uuid, byte op, String groupId, String name, String password) {
         if (!config.allowGroups) return;
+        if (op != AtomWireCodec.GROUP_OP_LEAVE && !hasPermission(uuid, AtomPermissionProvider.PERM_GROUPS, true)) {
+            return;
+        }
         switch (op) {
             case AtomWireCodec.GROUP_OP_CREATE -> {
                 removePlayerFromGroup(uuid);
@@ -303,6 +307,9 @@ public final class AtomServerSessionManager {
             case AtomWireCodec.GROUP_OP_JOIN -> {
                 ServerGroup target = groups.get(groupId);
                 if (target != null) {
+                    if (config.maxGroupSize > 0 && !target.members.contains(uuid) && target.members.size() >= config.maxGroupSize) {
+                        return;
+                    }
                     String given = password == null ? "" : password.trim();
                     if (target.password.isEmpty() || target.password.equals(given)) {
                         removePlayerFromGroup(uuid);

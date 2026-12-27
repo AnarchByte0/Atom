@@ -1,8 +1,12 @@
 package dev.atom.voice.server.paper;
 
+import dev.atom.voice.api.AtomApi;
+import dev.atom.voice.api.AtomPermissionProvider;
 import dev.atom.voice.server.AtomServerSessionManager;
 import dev.atom.voice.server.AtomWireCodec;
 import org.bukkit.Bukkit;
+import org.bukkit.command.Command;
+import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.Listener;
@@ -22,6 +26,10 @@ public final class AtomPaperServerPlugin extends JavaPlugin implements PluginMes
     @Override
     public void onEnable() {
         sessions.start(getDataFolder().toPath().toAbsolutePath().normalize());
+        AtomApi.get().setPermissionProvider((uuid, node, def) -> {
+            Player p = Bukkit.getPlayer(uuid);
+            return p != null ? p.hasPermission(node) : def;
+        });
         var messenger = getServer().getMessenger();
         messenger.registerIncomingPluginChannel(this, AtomWireCodec.CH_CLIENT_HELLO, this);
         messenger.registerIncomingPluginChannel(this, AtomWireCodec.CH_GROUP_ACTION, this);
@@ -86,6 +94,43 @@ public final class AtomPaperServerPlugin extends JavaPlugin implements PluginMes
             }
         }
         player.sendPluginMessage(this, AtomWireCodec.CH_GROUP_SYNC, AtomWireCodec.encodeGroupSync(res.groupsForJoiner()));
+    }
+
+    @Override
+    public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
+        if (!"atom".equalsIgnoreCase(command.getName())) return false;
+        if (!sender.isOp() && !sender.hasPermission(AtomPermissionProvider.PERM_ADMIN)) {
+            sender.sendMessage("[Atom] No permission.");
+            return true;
+        }
+        if (args.length == 0 || "status".equalsIgnoreCase(args[0])) {
+            sender.sendMessage(sessions.statusSummary());
+            return true;
+        }
+        if ("reload".equalsIgnoreCase(args[0])) {
+            boolean ok = sessions.reloadConfig();
+            sender.sendMessage(ok
+                    ? "[Atom] Reloaded atom-server.properties and applied SFU limits."
+                    : "[Atom] Config reload unavailable.");
+            return true;
+        }
+        if (args.length >= 2 && ("mute".equalsIgnoreCase(args[0]) || "unmute".equalsIgnoreCase(args[0]))) {
+            Player target = Bukkit.getPlayerExact(args[1]);
+            if (target == null) {
+                sender.sendMessage("[Atom] Player not found: " + args[1]);
+                return true;
+            }
+            if ("mute".equalsIgnoreCase(args[0])) {
+                sessions.mutePlayer(target.getUniqueId());
+                sender.sendMessage("[Atom] Muted " + target.getName());
+            } else {
+                sessions.unmutePlayer(target.getUniqueId());
+                sender.sendMessage("[Atom] Unmuted " + target.getName());
+            }
+            return true;
+        }
+        sender.sendMessage("[Atom] Usage: /atom <status|reload|mute <player>|unmute <player>>");
+        return true;
     }
 
     private void broadcastGroups() {

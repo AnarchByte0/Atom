@@ -126,13 +126,14 @@ public final class HeadVideoRenderLayer extends RenderLayer<AvatarRenderState, P
             int alpha = Math.max(0, Math.min(255, Math.round(cfg.videoOpacity * distAlpha * 255.0f)));
 
             boolean muted = mod.client().hud.micMuted || mod.client().hud.deafened;
+            boolean showMuted = isSelf && muted;
             boolean speaking = cfg.videoVoiceGlow && (isSelf ? (!muted && mod.isSpeaking()) : mod.isEntitySpeaking(state.id));
             int rgb = 0x00FFFFFF;
             if (cfg.videoVoiceGlow) {
                 if (speaking) {
                     rgb = 0x00DCFFDC; // subtle emerald live glow
-                } else if (muted) {
-                    rgb = 0x00FFCCCC; // subtle redstone muted tint
+                } else if (showMuted) {
+                    rgb = 0x00FFCCCC; // subtle redstone muted tint (self only)
                 }
             }
             final int frameTint = (alpha << 24) | rgb;
@@ -147,7 +148,7 @@ public final class HeadVideoRenderLayer extends RenderLayer<AvatarRenderState, P
                 float borderAlphaFactor;
                 if (cfg.videoBorderStyle == AtomConfig.VideoBorderStyle.VANILLA) {
                     borderAlphaFactor = 1.0f;
-                    borderRgb = muted ? 0x00CC3333 : (speaking ? 0x0033EE66 : 0x001A1A1A);
+                    borderRgb = showMuted ? 0x00CC3333 : (speaking ? 0x0033EE66 : 0x001A1A1A);
                 } else {
                     borderAlphaFactor = speaking ? 0.80f : 0.60f;
                     borderRgb = speaking ? 0x0044FF77 : 0x00FFFFFF;

@@ -1143,6 +1143,7 @@ public final class AtomFabricMod implements ClientModInitializer {
         // Standalone SVC / Plasmo Voice compat loop (Opus 48 kHz + AES-128-GCM + 3D mixer + SPR)
         if (!compatClientHandle.equals(MemorySegment.NULL)) {
             tickCounter++;
+            final long tickNowMs = System.currentTimeMillis();
             if (!loopbackHandle.equals(MemorySegment.NULL)) {
                 try {
                     boolean speaking = isSpeaking();
@@ -1164,7 +1165,7 @@ public final class AtomFabricMod implements ClientModInitializer {
                     if (client.hud.deafened || loopbackHandle.equals(MemorySegment.NULL)) continue;
                     UUID senderUuid = bytesToUuid(a.senderUuid());
                     if (config.mutedPlayers.contains(senderUuid)) continue;
-                    remoteSpeakingUntilMs.put(senderUuid, System.currentTimeMillis() + 300L);
+                    remoteSpeakingUntilMs.put(senderUuid, tickNowMs + 300L);
                     int peerId = compatPeerIdFor(senderUuid);
                     compatRxPackets++;
                     if (compatRxPackets <= 5 || compatRxPackets % 250 == 0) {
