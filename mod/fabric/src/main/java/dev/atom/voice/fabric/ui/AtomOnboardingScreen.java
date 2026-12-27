@@ -1,6 +1,7 @@
 package dev.atom.voice.fabric.ui;
 
 import dev.atom.voice.config.AtomConfig;
+import dev.atom.voice.config.AtomMigration;
 import dev.atom.voice.fabric.AtomFabricMod;
 import dev.atom.voice.fabric.I18n;
 import dev.atom.voice.fabric.compat.McCompat;
@@ -31,6 +32,7 @@ public final class AtomOnboardingScreen extends McCompat.AtomBaseScreen {
     private int cardX;
     private int cardY;
     private boolean finished = false;
+    private String importFeedback = "";
 
     public AtomOnboardingScreen(Screen parent) {
         super(Component.literal("Atom"));
@@ -120,9 +122,29 @@ public final class AtomOnboardingScreen extends McCompat.AtomBaseScreen {
 
         // Footer buttons
         int footY = cardY + CARD_H - 28;
-        addRenderableWidget(AtomButton.textPill(x, footY, 84, 20,
+        java.nio.file.Path gameDir = net.fabricmc.loader.api.FabricLoader.getInstance().getGameDir();
+        boolean hasSvc = AtomMigration.hasSvcConfig(gameDir);
+        boolean hasPlasmo = AtomMigration.hasPlasmoConfig(gameDir);
+        int leftBtnX = x;
+        addRenderableWidget(AtomButton.textPill(leftBtnX, footY, 72, 20,
                 () -> I18n.tr("Пропустити"), false, () -> finish(false)));
-        addRenderableWidget(AtomButton.textPill(x + w - 178, footY, 100, 20,
+        leftBtnX += 76;
+        if (hasSvc) {
+            addRenderableWidget(AtomButton.textPill(leftBtnX, footY, 82, 20,
+                    () -> importFeedback.isEmpty() ? I18n.tr("Імпорт із SVC") : importFeedback,
+                    false, () -> {
+                        var res = mod.importFromSvc();
+                        importFeedback = res.success() ? I18n.tr("Імпортовано!") : I18n.tr("Конфіг не знайдено");
+                    }));
+        } else if (hasPlasmo) {
+            addRenderableWidget(AtomButton.textPill(leftBtnX, footY, 92, 20,
+                    () -> importFeedback.isEmpty() ? I18n.tr("Імпорт із Plasmo") : importFeedback,
+                    false, () -> {
+                        var res = mod.importFromPlasmo();
+                        importFeedback = res.success() ? I18n.tr("Імпортовано!") : I18n.tr("Конфіг не знайдено");
+                    }));
+        }
+        addRenderableWidget(AtomButton.textPill(x + w - 166, footY, 90, 20,
                 () -> I18n.tr("Налаштування"), false, () -> finish(true)));
         addRenderableWidget(AtomButton.primary(x + w - 72, footY, 72, 20,
                 () -> I18n.tr("Готово"), () -> finish(false)));

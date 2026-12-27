@@ -158,6 +158,8 @@ public final class AtomConfig {
     public boolean hudBlinkRecDot = true;
     public boolean hudSpeakGlow = true;
     public boolean hudMuteTint = true;
+    public boolean showOverheadVoiceIcons = true;
+    public boolean hudShowGroupMembers = true;
     public boolean showDebugTelemetry = false;
 
     public boolean autoCompatSvc = true;
@@ -271,6 +273,8 @@ public final class AtomConfig {
         hudBlinkRecDot = true;
         hudSpeakGlow = true;
         hudMuteTint = true;
+        showOverheadVoiceIcons = true;
+        hudShowGroupMembers = true;
         showDebugTelemetry = false;
         autoCompatSvc = true;
         autoCompatPlasmo = true;
@@ -319,6 +323,8 @@ public final class AtomConfig {
             hudBlinkRecDot = Boolean.parseBoolean(p.getProperty("hudBlinkRecDot", String.valueOf(hudBlinkRecDot)));
             hudSpeakGlow = Boolean.parseBoolean(p.getProperty("hudSpeakGlow", String.valueOf(hudSpeakGlow)));
             hudMuteTint = Boolean.parseBoolean(p.getProperty("hudMuteTint", String.valueOf(hudMuteTint)));
+            showOverheadVoiceIcons = Boolean.parseBoolean(p.getProperty("showOverheadVoiceIcons", String.valueOf(showOverheadVoiceIcons)));
+            hudShowGroupMembers = Boolean.parseBoolean(p.getProperty("hudShowGroupMembers", String.valueOf(hudShowGroupMembers)));
             keyOpenUi = p.getProperty("keyOpenUi", "").trim();
             keyToggleMute = p.getProperty("keyToggleMute", "").trim();
             keyToggleDeafen = p.getProperty("keyToggleDeafen", "").trim();
@@ -407,6 +413,8 @@ public final class AtomConfig {
         p.setProperty("hudBlinkRecDot", String.valueOf(hudBlinkRecDot));
         p.setProperty("hudSpeakGlow", String.valueOf(hudSpeakGlow));
         p.setProperty("hudMuteTint", String.valueOf(hudMuteTint));
+        p.setProperty("showOverheadVoiceIcons", String.valueOf(showOverheadVoiceIcons));
+        p.setProperty("hudShowGroupMembers", String.valueOf(hudShowGroupMembers));
         p.setProperty("keyOpenUi", keyOpenUi == null ? "" : keyOpenUi);
         p.setProperty("keyToggleMute", keyToggleMute == null ? "" : keyToggleMute);
         p.setProperty("keyToggleDeafen", keyToggleDeafen == null ? "" : keyToggleDeafen);

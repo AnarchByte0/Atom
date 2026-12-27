@@ -93,6 +93,23 @@ public final class AtomNeoForgeScreen extends Screen {
                 Component.literal("Protocol: " + client.core().hud.activeProtocol),
                 btn -> {}
         ).bounds(cx - bw / 2, y, bw, bh).build());
+        y += gap;
+
+        int half = (bw - 6) / 2;
+        addRenderableWidget(Button.builder(
+                Component.literal("Import SVC"),
+                btn -> {
+                    var res = client.importFromSvc();
+                    btn.setMessage(Component.literal(res.success() ? "Imported!" : "Not found"));
+                }
+        ).bounds(cx - bw / 2, y, half, bh).build());
+        addRenderableWidget(Button.builder(
+                Component.literal("Import Plasmo"),
+                btn -> {
+                    var res = client.importFromPlasmo();
+                    btn.setMessage(Component.literal(res.success() ? "Imported!" : "Not found"));
+                }
+        ).bounds(cx - bw / 2 + half + 6, y, bw - half - 6, bh).build());
     }
 
     private void initSound(int cx, int y, int bw, int bh, int gap) {

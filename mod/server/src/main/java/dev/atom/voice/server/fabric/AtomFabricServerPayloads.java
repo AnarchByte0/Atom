@@ -40,7 +40,9 @@ public final class AtomFabricServerPayloads {
     }
 
     public record SessionInitPayload(
-            String udpHost, int udpPort, int senderId, byte[] mediaKey, byte[] controlKey, byte keyEpoch
+            String udpHost, int udpPort, int senderId, byte[] mediaKey, byte[] controlKey, byte keyEpoch,
+            int maxVoiceDistance, int whisperDistance, boolean allowWhisper,
+            boolean allowVideo, int maxVideoDistance, int maxVideoFps
     ) implements CustomPacketPayload {
         public static final Type<SessionInitPayload> TYPE =
                 new Type<>(Identifier.fromNamespaceAndPath("atom", "session_init"));
@@ -52,9 +54,18 @@ public final class AtomFabricServerPayloads {
                     buf.writeByteArray(p.mediaKey());
                     buf.writeByteArray(p.controlKey());
                     buf.writeByte(p.keyEpoch());
+                    buf.writeInt(p.maxVoiceDistance());
+                    buf.writeInt(p.whisperDistance());
+                    buf.writeBoolean(p.allowWhisper());
+                    buf.writeBoolean(p.allowVideo());
+                    buf.writeInt(p.maxVideoDistance());
+                    buf.writeInt(p.maxVideoFps());
                 },
-                buf -> new SessionInitPayload(buf.readUtf(), buf.readInt(), Short.toUnsignedInt(buf.readShort()),
-                        buf.readByteArray(32), buf.readByteArray(32), buf.readByte())
+                buf -> new SessionInitPayload(
+                        buf.readUtf(), buf.readInt(), Short.toUnsignedInt(buf.readShort()),
+                        buf.readByteArray(32), buf.readByteArray(32), buf.readByte(),
+                        buf.readInt(), buf.readInt(), buf.readBoolean(),
+                        buf.readBoolean(), buf.readInt(), buf.readInt())
         );
         @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
     }

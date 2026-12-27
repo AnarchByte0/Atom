@@ -3,6 +3,7 @@ package dev.atom.voice.fabric;
 import com.mojang.blaze3d.platform.InputConstants;
 import dev.atom.voice.AtomClientCore;
 import dev.atom.voice.config.AtomConfig;
+import dev.atom.voice.config.AtomMigration;
 import dev.atom.voice.fabric.compat.McCompat;
 import dev.atom.voice.fabric.compat.SoundPhysicsBridge;
 import dev.atom.voice.fabric.net.AtomPayloads;
@@ -106,6 +107,13 @@ public final class AtomFabricMod implements ClientModInitializer {
     private final java.util.Set<Integer> compatGroupPeers = new java.util.HashSet<>();
     /** Server voiceChatDistance from the SVC secret payload (default 48). */
     private float svcVoiceChatDistance = 48f;
+    private boolean svcAllowRecording = true;
+    private int serverMaxVoiceDistance = 48;
+    private int serverWhisperDistance = 16;
+    private boolean serverAllowWhisper = true;
+    private boolean serverAllowVideo = true;
+    private int serverMaxVideoDistance = 32;
+    private int serverMaxVideoFps = 30;
     private volatile boolean serverSyncedGroups = false;
     private final RemoteVideoManager remoteVideo = new RemoteVideoManager();
     private final SoundPhysicsBridge soundPhysics = new SoundPhysicsBridge();
@@ -410,7 +418,120 @@ public final class AtomFabricMod implements ClientModInitializer {
     public boolean isVideoSupportedOnServer() {
         if (client == null) return true;
         String proto = client.hud.activeProtocol;
-        return !"SVC".equals(proto) && !"PLASMO".equals(proto);
+        if ("SVC".equals(proto) || "PLASMO".equals(proto)) return false;
+        if (!udpClientHandle.equals(MemorySegment.NULL) && !serverAllowVideo) return false;
+        return true;
+    }
+
+    public boolean isRecordingAllowed() {
+        if (client != null && "SVC".equals(client.hud.activeProtocol)) {
+            return svcAllowRecording;
+        }
+        return true;
+    }
+
+    public boolean startRecording(Path dir) {
+        if (!isRecordingAllowed()) {
+            lastError = I18n.tr("Запис заборонено сервером");
+            return false;
+        }
+        if (loopbackHandle.equals(MemorySegment.NULL) || client == null || client.nativeApi() == null) {
+            return false;
+        }
+        return client.nativeApi().loopbackStartRecording(loopbackHandle, dir);
+    }
+
+    public void stopRecording() {
+        if (loopbackHandle.equals(MemorySegment.NULL) || client == null || client.nativeApi() == null) {
+            return;
+        }
+        client.nativeApi().loopbackStopRecording(loopbackHandle);
+    }
+
+    public boolean isEntityMuted(int entityId) {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.level == null) return false;
+        if (!(mc.level.getEntity(entityId) instanceof Player p)) return false;
+        return config.mutedPlayers.contains(p.getUUID());
+    }
+
+    public boolean isEntityVoiceConnected(int entityId) {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.level == null) return false;
+        if (!(mc.level.getEntity(entityId) instanceof Player p)) return false;
+        return isPlayerVoiceConnected(p.getUUID());
+    }
+
+    public record GroupMemberHudEntry(UUID uuid, String name, boolean speaking) {}
+
+    public List<GroupMemberHudEntry> activeGroupMemberHudList() {
+        AtomGroupState.GroupInfo active = groups.activeGroup();
+        if (active == null) return List.of();
+        Minecraft mc = Minecraft.getInstance();
+        if (mc == null || mc.player == null) return List.of();
+        Map<UUID, String> namesById = new HashMap<>();
+        namesById.put(mc.player.getUUID(), mc.player.getName().getString());
+        if (mc.getConnection() != null) {
+            for (var info : mc.getConnection().getOnlinePlayers()) {
+                namesById.put(info.getProfile().id(), info.getProfile().name());
+            }
+        }
+        List<GroupMemberHudEntry> out = new ArrayList<>();
+        long now = System.currentTimeMillis();
+        if (!compatClientHandle.equals(MemorySegment.NULL) && svcActiveGroupId != null) {
+            for (Map.Entry<UUID, UUID> e : svcPlayerGroups.entrySet()) {
+                if (svcActiveGroupId.equals(e.getValue())) {
+                    UUID id = e.getKey();
+                    boolean sp = id.equals(mc.player.getUUID())
+                            ? isSpeaking()
+                            : (remoteSpeakingUntilMs.getOrDefault(id, 0L) > now);
+                    out.add(new GroupMemberHudEntry(id, namesById.getOrDefault(id, id.toString().substring(0, 8)), sp));
+                }
+            }
+        } else {
+            for (UUID id : atomGroupMembers) {
+                boolean sp = id.equals(mc.player.getUUID())
+                        ? isSpeaking()
+                        : (remoteSpeakingUntilMs.getOrDefault(id, 0L) > now);
+                out.add(new GroupMemberHudEntry(id, namesById.getOrDefault(id, id.toString().substring(0, 8)), sp));
+            }
+        }
+        out.sort((a, b) -> a.name().compareToIgnoreCase(b.name()));
+        return out;
+    }
+
+    public void invitePlayerToGroup(String playerName) {
+        if (playerName == null || playerName.isBlank()) return;
+        Minecraft mc = Minecraft.getInstance();
+        if (mc == null || mc.getConnection() == null) return;
+        String clean = playerName.trim();
+        if (!compatClientHandle.equals(MemorySegment.NULL)) {
+            mc.getConnection().sendCommand("voicechat invite " + clean);
+        } else {
+            mc.getConnection().sendCommand("atom invite " + clean);
+        }
+    }
+
+    public AtomMigration.MigrationResult importFromSvc() {
+        Path gameDir = FabricLoader.getInstance().getGameDir();
+        AtomMigration.MigrationResult res = AtomMigration.importFromSvc(gameDir, config);
+        if (res.success()) {
+            if (client != null) client.hud.denoiserMode = config.denoiserMode;
+            syncLoopbackParams();
+            saveConfig();
+        }
+        return res;
+    }
+
+    public AtomMigration.MigrationResult importFromPlasmo() {
+        Path gameDir = FabricLoader.getInstance().getGameDir();
+        AtomMigration.MigrationResult res = AtomMigration.importFromPlasmo(gameDir, config);
+        if (res.success()) {
+            if (client != null) client.hud.denoiserMode = config.denoiserMode;
+            syncLoopbackParams();
+            saveConfig();
+        }
+        return res;
     }
 
     public void setCameraEnabled(boolean enabled) {
@@ -826,6 +947,11 @@ public final class AtomFabricMod implements ClientModInitializer {
                 }
             }
         }
+        if (!serverAllowWhisper && !udpClientHandle.equals(MemorySegment.NULL)) {
+            whisperActive = false;
+            if (client != null) client.hud.whispering = false;
+            return false;
+        }
         whisperActive = down;
         if (client != null) {
             client.hud.whispering = down;
@@ -969,9 +1095,18 @@ public final class AtomFabricMod implements ClientModInitializer {
                     host, init.udpPort(), init.senderId(), init.mediaKey(), init.controlKey(), AtomHandshake.UNIVERSAL_BASELINE);
             if (!h.equals(MemorySegment.NULL)) {
                 this.udpClientHandle = h;
+                this.serverMaxVoiceDistance = Math.max(4, init.maxVoiceDistance());
+                this.serverWhisperDistance = Math.max(2, init.whisperDistance());
+                this.serverAllowWhisper = init.allowWhisper();
+                this.serverAllowVideo = init.allowVideo();
+                this.serverMaxVideoDistance = Math.max(4, init.maxVideoDistance());
+                this.serverMaxVideoFps = Math.max(5, Math.min(60, init.maxVideoFps()));
                 this.client.hud.activeProtocol = "ATOM";
                 this.client.hud.udpEndpoint = host + ":" + init.udpPort();
                 this.client.hud.udpConnected = true;
+                if (!serverAllowVideo && webcam.isRunning()) {
+                    webcam.stop(client.nativeApi());
+                }
                 if (!loopbackHandle.equals(MemorySegment.NULL)) {
                     client.nativeApi().loopbackSetOpusMode(loopbackHandle, true);
                 }
@@ -1088,6 +1223,7 @@ public final class AtomFabricMod implements ClientModInitializer {
             if (secret.voiceChatDistance() > 0) {
                 svcVoiceChatDistance = (float) secret.voiceChatDistance();
             }
+            svcAllowRecording = secret.allowRecording();
             groups.setGroupsEnabled(secret.groupsEnabled());
             MemorySegment h = client.nativeApi().compatCreate(
                     0, host, port, uuidToBytes(secret.playerUuid()), secret.secret());
@@ -1202,10 +1338,42 @@ public final class AtomFabricMod implements ClientModInitializer {
     }
 
     private void onPlasmoPacket(PlasmoV2Payload packet) {
-        if (client != null && "NONE".equals(client.hud.activeProtocol)) {
+        if (client == null || client.nativeApi() == null) return;
+        if ("NONE".equals(client.hud.activeProtocol)) {
             client.hud.activeProtocol = "PLASMO";
-            if (webcam.isRunning() && client.nativeApi() != null) {
+            if (webcam.isRunning()) {
                 webcam.stop(client.nativeApi());
+            }
+        }
+        if (compatClientHandle.equals(MemorySegment.NULL) && packet != null && packet.raw() != null) {
+            byte[] raw = packet.raw();
+            int offset = (raw.length == 35) ? 1 : 0;
+            if (raw.length >= offset + 34) {
+                try {
+                    ByteBuffer bb = ByteBuffer.wrap(raw, offset, 34);
+                    int port = Short.toUnsignedInt(bb.getShort());
+                    byte[] secret = new byte[16];
+                    byte[] uuid = new byte[16];
+                    bb.get(secret);
+                    bb.get(uuid);
+                    String host = resolveServerHost(Minecraft.getInstance());
+                    if (port > 0 && port <= 65535) {
+                        MemorySegment h = client.nativeApi().compatCreate(1, host, port, uuid, secret);
+                        if (!h.equals(MemorySegment.NULL)) {
+                            this.compatClientHandle = h;
+                            this.client.hud.activeProtocol = "PLASMO";
+                            this.client.hud.udpEndpoint = host + ":" + port;
+                            this.client.hud.udpConnected = false;
+                            if (!loopbackHandle.equals(MemorySegment.NULL)) {
+                                client.nativeApi().loopbackSetOpusMode(loopbackHandle, true);
+                            }
+                            client.nativeApi().compatSendKeepalive(h);
+                            System.out.println("[Atom] Connected standalone Plasmo Voice v2 to " + host + ":" + port);
+                        }
+                    }
+                } catch (Throwable t) {
+                    System.out.println("[Atom] Plasmo compat connect failed: " + t.getMessage());
+                }
             }
         }
     }
@@ -1246,6 +1414,13 @@ public final class AtomFabricMod implements ClientModInitializer {
         svcPlayerGroups.clear();
         atomGroupMembers.clear();
         svcActiveGroupId = null;
+        svcAllowRecording = true;
+        serverMaxVoiceDistance = 48;
+        serverWhisperDistance = 16;
+        serverAllowWhisper = true;
+        serverAllowVideo = true;
+        serverMaxVideoDistance = 32;
+        serverMaxVideoFps = 30;
         groups.setGroupsEnabled(true);
         groups.setLastError("");
         if (client != null && client.nativeApi() != null) {
@@ -1525,7 +1700,9 @@ public final class AtomFabricMod implements ClientModInitializer {
         // Compat mode uses SVC packet radii (see per-peer volume below);
         // maxDist only drives the native Atom SFU attenuation curve.
         boolean compatMode = !compatClientHandle.equals(MemorySegment.NULL);
-        float maxDist = Math.max(compatMode ? 64f : 8f, config.videoMaxDistance * 2.5f);
+        float maxDist = compatMode
+                ? Math.max(64f, config.videoMaxDistance * 2.5f)
+                : (whisperActive ? (float) serverWhisperDistance : (float) serverMaxVoiceDistance);
         float attenFactor = soundPhysics.attenuationFactor();
         float roomSize = soundPhysics.evaluateReverbRoomSize(mc, eye);
         if (roomSize < 0f) {

@@ -175,5 +175,15 @@
     "Пропустити":  "Ignorar",
     "Налаштування":  "Definições",
     "● Підключення (":  "● A ligar (",
-    "○ Не підключено":  "○ Não ligado"
+    "○ Не підключено":  "○ Não ligado",
+    "Запросити":  "Invite",
+    "Запрошення надіслано!":  "Invite sent!",
+    "Немає гравців поруч":  "No players online",
+    "Імпорт із SVC":  "Import SVC",
+    "Імпорт із Plasmo":  "Import Plasmo",
+    "Імпортовано!":  "Imported!",
+    "Конфіг не знайдено":  "Config not found",
+    "Іконки над головами":  "3D Voice Icons",
+    "Список групи HUD":  "Group Members HUD",
+    "Запис заборонено сервером":  "Recording disabled by server"
 }

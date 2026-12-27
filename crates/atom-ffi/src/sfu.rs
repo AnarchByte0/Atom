@@ -15,11 +15,34 @@ pub struct SfuHandle {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn atom_sfu_start(bind_port: u16) -> *mut SfuHandle {
+    unsafe { atom_sfu_start_addr(std::ptr::null(), 0, bind_port) }
+}
+
+/// Starts the embedded Rust SFU bound to `bind_addr:bind_port` (falling back to `0.0.0.0`
+/// if `bind_addr_ptr` is null, empty, or invalid UTF-8 / IP).
+///
+/// # Safety
+/// If `bind_addr_ptr` is non-null, it must point to `bind_addr_len` readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn atom_sfu_start_addr(
+    bind_addr_ptr: *const u8,
+    bind_addr_len: usize,
+    bind_port: u16,
+) -> *mut SfuHandle {
     ffi_guard_ptr(|| {
+        let host = if !bind_addr_ptr.is_null() && bind_addr_len > 0 {
+            let raw = unsafe { slice::from_raw_parts(bind_addr_ptr, bind_addr_len) };
+            std::str::from_utf8(raw).unwrap_or("0.0.0.0").trim()
+        } else {
+            "0.0.0.0"
+        };
+        let host = if host.is_empty() { "0.0.0.0" } else { host };
+        let bind_addr: SocketAddr = format!("{host}:{bind_port}")
+            .parse()
+            .unwrap_or_else(|_| format!("0.0.0.0:{bind_port}").parse().unwrap());
         let Ok(runtime) = Runtime::new() else {
             return std::ptr::null_mut();
         };
-        let bind_addr: SocketAddr = format!("0.0.0.0:{bind_port}").parse().unwrap();
         let cfg = SfuConfig {
             bind_addr,
             coalesce_interval: Duration::from_millis(5),

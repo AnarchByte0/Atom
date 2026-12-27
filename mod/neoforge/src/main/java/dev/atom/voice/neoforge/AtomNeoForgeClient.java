@@ -3,6 +3,7 @@ package dev.atom.voice.neoforge;
 import com.mojang.blaze3d.platform.InputConstants;
 import dev.atom.voice.AtomClientCore;
 import dev.atom.voice.config.AtomConfig;
+import dev.atom.voice.config.AtomMigration;
 import dev.atom.voice.nativeapi.AtomNative;
 import dev.atom.voice.neoforge.net.AtomNeoForgePayloads.ClientHelloPayload;
 import dev.atom.voice.neoforge.net.AtomNeoForgePayloads.GroupSyncPayload;
@@ -179,11 +180,40 @@ public final class AtomNeoForgeClient {
     }
 
     public void onGroupSync(GroupSyncPayload sync) {
+        groups.setGroupsEnabled(sync.groupsEnabled());
+        groups.setLastError(sync.wrongPassword() ? "Невірний пароль" : "");
         List<AtomGroupState.GroupInfo> list = new ArrayList<>(sync.groups().size());
         for (var e : sync.groups()) {
-            list.add(new AtomGroupState.GroupInfo(e.id(), e.name(), e.passwordProtected(), e.memberCount()));
+            list.add(new AtomGroupState.GroupInfo(
+                    e.id(),
+                    e.name(),
+                    e.passwordProtected(),
+                    e.memberCount(),
+                    AtomGroupState.GroupType.fromCode(e.groupType()),
+                    false
+            ));
         }
         groups.replaceFromServer(list, sync.activeGroupId());
+    }
+
+    public AtomMigration.MigrationResult importFromSvc() {
+        AtomMigration.MigrationResult res = AtomMigration.importFromSvc(configFile.getParent().getParent(), config);
+        if (res.success()) {
+            core.hud.denoiserMode = config.denoiserMode;
+            syncLoopbackParams();
+            config.save(configFile);
+        }
+        return res;
+    }
+
+    public AtomMigration.MigrationResult importFromPlasmo() {
+        AtomMigration.MigrationResult res = AtomMigration.importFromPlasmo(configFile.getParent().getParent(), config);
+        if (res.success()) {
+            core.hud.denoiserMode = config.denoiserMode;
+            syncLoopbackParams();
+            config.save(configFile);
+        }
+        return res;
     }
 
     public void toggleMute() {

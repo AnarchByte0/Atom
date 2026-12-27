@@ -35,8 +35,18 @@ public final class AtomWireCodec {
             int senderId,
             byte[] mediaKey,
             byte[] controlKey,
-            byte keyEpoch
-    ) {}
+            byte keyEpoch,
+            int maxVoiceDistance,
+            int whisperDistance,
+            boolean allowWhisper,
+            boolean allowVideo,
+            int maxVideoDistance,
+            int maxVideoFps
+    ) {
+        public SessionInit(String udpHost, int udpPort, int senderId, byte[] mediaKey, byte[] controlKey, byte keyEpoch) {
+            this(udpHost, udpPort, senderId, mediaKey, controlKey, keyEpoch, 48, 16, true, true, 32, 30);
+        }
+    }
 
     public record PeerKey(
             int peerId,
@@ -75,7 +85,7 @@ public final class AtomWireCodec {
     }
 
     public static byte[] encodeSessionInit(SessionInit p) {
-        ByteArrayOutputStream baos = new ByteArrayOutputStream(96);
+        ByteArrayOutputStream baos = new ByteArrayOutputStream(112);
         try (DataOutputStream out = new DataOutputStream(baos)) {
             writeUtf(out, p.udpHost() == null ? "" : p.udpHost());
             out.writeInt(p.udpPort());
@@ -83,20 +93,32 @@ public final class AtomWireCodec {
             writeByteArray(out, p.mediaKey());
             writeByteArray(out, p.controlKey());
             out.writeByte(p.keyEpoch());
+            out.writeInt(p.maxVoiceDistance());
+            out.writeInt(p.whisperDistance());
+            out.writeBoolean(p.allowWhisper());
+            out.writeBoolean(p.allowVideo());
+            out.writeInt(p.maxVideoDistance());
+            out.writeInt(p.maxVideoFps());
         } catch (IOException ignored) {}
         return baos.toByteArray();
     }
 
     public static SessionInit decodeSessionInit(byte[] data) throws IOException {
         try (DataInputStream in = new DataInputStream(new ByteArrayInputStream(data))) {
-            return new SessionInit(
-                    readUtf(in),
-                    in.readInt(),
-                    Short.toUnsignedInt(in.readShort()),
-                    readByteArray(in, 32),
-                    readByteArray(in, 32),
-                    in.readByte()
-            );
+            String host = readUtf(in);
+            int port = in.readInt();
+            int senderId = Short.toUnsignedInt(in.readShort());
+            byte[] mediaKey = readByteArray(in, 32);
+            byte[] controlKey = readByteArray(in, 32);
+            byte epoch = in.readByte();
+            int maxVoiceDist = in.available() >= 4 ? in.readInt() : 48;
+            int whisperDist = in.available() >= 4 ? in.readInt() : 16;
+            boolean allowWhisper = in.available() < 1 || in.readBoolean();
+            boolean allowVideo = in.available() < 1 || in.readBoolean();
+            int maxVideoDist = in.available() >= 4 ? in.readInt() : 32;
+            int maxVideoFps = in.available() >= 4 ? in.readInt() : 30;
+            return new SessionInit(host, port, senderId, mediaKey, controlKey, epoch,
+                    maxVoiceDist, whisperDist, allowWhisper, allowVideo, maxVideoDist, maxVideoFps);
         }
     }
 

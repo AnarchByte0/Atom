@@ -292,6 +292,21 @@ impl AutomaticGainControl {
     }
 }
 
+/// Soft-knee master output limiter: transparent below `0.75`, smoothly saturates
+/// peaks above `0.75` toward `±0.985` so 10+ simultaneous speakers never hard-clip.
+#[inline]
+pub fn soft_limit_sample(x: f32) -> f32 {
+    const KNEE: f32 = 0.75;
+    const HEADROOM: f32 = 0.235; // KNEE + HEADROOM = 0.985 ceiling
+    let abs = x.abs();
+    if abs <= KNEE {
+        x
+    } else {
+        let excess = (abs - KNEE) / HEADROOM;
+        x.signum() * (KNEE + HEADROOM * excess.tanh())
+    }
+}
+
 /// Shared HUD & 3D-frame smoothing state so Fabric and NeoForge animate identically.
 #[derive(Debug, Clone, Copy)]
 pub struct UiAnimState {
@@ -336,7 +351,18 @@ impl UiAnimState {
 
 #[cfg(test)]
 mod tests {
-    use super::{AutomaticGainControl, BinauralHrtf, CubicResampler, UiAnimState};
+    use super::{AutomaticGainControl, BinauralHrtf, CubicResampler, UiAnimState, soft_limit_sample};
+
+    #[test]
+    fn soft_limiter_passes_quiet_and_prevents_clipping() {
+        assert!((soft_limit_sample(0.0) - 0.0).abs() < 1e-6);
+        assert!((soft_limit_sample(0.5) - 0.5).abs() < 1e-6);
+        assert!((soft_limit_sample(-0.75) - -0.75).abs() < 1e-6);
+        let hot = soft_limit_sample(3.0);
+        assert!(hot > 0.75 && hot < 0.99, "expected soft limit, got {hot}");
+        let neg_hot = soft_limit_sample(-3.0);
+        assert!(neg_hot < -0.75 && neg_hot > -0.99, "expected soft limit, got {neg_hot}");
+    }
 
     #[test]
     fn hrtf_and_cubic_resampler_produce_expected_output() {

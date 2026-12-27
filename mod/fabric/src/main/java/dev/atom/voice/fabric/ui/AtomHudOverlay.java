@@ -130,6 +130,7 @@ public final class AtomHudOverlay {
         }
 
         drawStatusWarningBadges(g, hotbarLeft, hotbarTop, offhand, cfg, w, hud, mcRef.getCurrentServer() != null, now);
+        drawGroupMembersHud(g, mcRef, mod, cfg);
 
         if (cfg.showDebugTelemetry) {
             Font font = mcRef.font;
@@ -495,6 +496,39 @@ public final class AtomHudOverlay {
         g.fill(x + 13, y + 6, x + 15, y + 8, 0xAA000000);
         g.fill(x + 12, y, x + 14, y + 4, (Math.round(255 * pulse) << 24) | 0xFF4444);
         g.fill(x + 12, y + 5, x + 14, y + 7, (Math.round(255 * pulse) << 24) | 0xFF4444);
+    }
+
+    private static void drawGroupMembersHud(GuiGraphicsExtractor g, Minecraft mc, AtomFabricMod mod, AtomConfig cfg) {
+        if (!cfg.hudShowGroupMembers || mc.font == null) return;
+        var active = mod.groupState().activeGroup();
+        if (active == null) return;
+        var members = mod.activeGroupMemberHudList();
+        if (members.isEmpty()) return;
+
+        Font font = mc.font;
+        int maxShow = Math.min(8, members.size());
+        int rowH = 12;
+        int panelW = 104;
+        for (int i = 0; i < maxShow; i++) {
+            panelW = Math.max(panelW, Math.min(168, font.width(members.get(i).name()) + 22));
+        }
+        String header = AtomUiDraw.truncate(font, active.name(), panelW - 14);
+        int panelH = 14 + maxShow * rowH + 4;
+        boolean placeRight = cfg.hudPosition == AtomConfig.HudPosition.TOP_LEFT;
+        int px = placeRight ? (g.guiWidth() - panelW - MARGIN) : MARGIN;
+        int py = MARGIN;
+
+        AtomUiDraw.drawMcPanel(g, px, py, panelW, panelH, 0xBB16181A, AtomUiDraw.BORDER_HI, AtomUiDraw.BORDER_LO);
+        g.text(font, header, px + 6, py + 4, AtomUiDraw.ACCENT_GREEN, true);
+        int ry = py + 15;
+        for (int i = 0; i < maxShow; i++) {
+            var m = members.get(i);
+            int dotCol = m.speaking() ? 0xFF55FF55 : 0xFF777777;
+            g.fill(px + 6, ry + 2, px + 11, ry + 7, dotCol);
+            int nameCol = m.speaking() ? AtomUiDraw.TEXT_PRIMARY : AtomUiDraw.TEXT_MUTED;
+            g.text(font, AtomUiDraw.truncate(font, m.name(), panelW - 20), px + 15, ry, nameCol, true);
+            ry += rowH;
+        }
     }
 
     private static int lerpColor(int a, int b, float t) {

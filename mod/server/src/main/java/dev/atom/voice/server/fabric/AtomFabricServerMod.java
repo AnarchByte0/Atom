@@ -13,6 +13,7 @@ import dev.atom.voice.server.fabric.AtomFabricServerPayloads.SessionInitPayload;
 import net.fabricmc.api.ModInitializer;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.fabricmc.loader.api.FabricLoader;
@@ -29,6 +30,7 @@ import java.util.UUID;
  */
 public final class AtomFabricServerMod implements ModInitializer {
     private final AtomServerSessionManager sessions = new AtomServerSessionManager();
+    private int checkTickCounter = 0;
 
     @Override
     public void onInitialize() {
@@ -38,8 +40,42 @@ public final class AtomFabricServerMod implements ModInitializer {
                 sessions.start(FabricLoader.getInstance().getGameDir()));
         ServerLifecycleEvents.SERVER_STOPPED.register(server ->
                 sessions.stop());
+        ServerPlayConnectionEvents.JOIN.register((handler, sender, server) ->
+                sessions.onPlayerJoin(handler.player.getUUID()));
+        ServerTickEvents.END_SERVER_TICK.register(server -> {
+            if (!sessions.config().requireVoiceMod) return;
+            if (++checkTickCounter < 40) return;
+            checkTickCounter = 0;
+            for (UUID id : sessions.drainUnverifiedPlayers(10_000L)) {
+                ServerPlayer sp = server.getPlayerList().getPlayer(id);
+                if (sp != null) {
+                    sp.connection.disconnect(Component.literal(sessions.config().kickMessage));
+                }
+            }
+        });
 
-        CommandRegistrationCallback.EVENT.register((dispatcher, registryAccess, environment) ->
+        CommandRegistrationCallback.EVENT.register((dispatcher, registryAccess, environment) -> {
+                dispatcher.register(Commands.literal("atom")
+                        .then(Commands.literal("invite")
+                                .then(Commands.argument("player", EntityArgument.player())
+                                        .executes(ctx -> {
+                                            ServerPlayer sender = ctx.getSource().getPlayer();
+                                            ServerPlayer target = EntityArgument.getPlayer(ctx, "player");
+                                            if (sender == null) return 0;
+                                            String groupName = sessions.activeGroupNameFor(sender.getUUID());
+                                            if (groupName == null) {
+                                                ctx.getSource().sendFailure(Component.literal("[Atom] You are not in a voice group."));
+                                                return 0;
+                                            }
+                                            target.sendSystemMessage(Component.literal(
+                                                    "[Atom] " + sender.getName().getString()
+                                                            + " invited you to voice group '" + groupName + "'!"));
+                                            ctx.getSource().sendSuccess(
+                                                    () -> Component.literal("[Atom] Invited " + target.getName().getString() + " to '" + groupName + "'."),
+                                                    false
+                                            );
+                                            return 1;
+                                        }))));
                 dispatcher.register(Commands.literal("atom")
                         .requires(src -> {
                             ServerPlayer player = src.getPlayer();
@@ -129,6 +165,7 @@ public final class AtomFabricServerMod implements ModInitializer {
                                             ctx.getSource().sendSuccess(() -> Component.literal(msg), false);
                                             return zones.size();
                                         })))));
+        });
 
         ServerPlayNetworking.registerGlobalReceiver(ClientHelloPayload.TYPE, (payload, context) -> {
             ServerPlayer player = context.player();
@@ -176,7 +213,9 @@ public final class AtomFabricServerMod implements ModInitializer {
             AtomWireCodec.SessionInit init = res.sessionInit();
             ServerPlayNetworking.send(player, new SessionInitPayload(
                     init.udpHost(), init.udpPort(), init.senderId(),
-                    init.mediaKey(), init.controlKey(), init.keyEpoch()));
+                    init.mediaKey(), init.controlKey(), init.keyEpoch(),
+                    init.maxVoiceDistance(), init.whisperDistance(), init.allowWhisper(),
+                    init.allowVideo(), init.maxVideoDistance(), init.maxVideoFps()));
         }
         for (AtomWireCodec.PeerKey other : res.existingPeersForJoiner()) {
             if (ServerPlayNetworking.canSend(player, PeerKeyPayload.TYPE)) {

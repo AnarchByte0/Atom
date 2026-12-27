@@ -721,7 +721,10 @@ fn run_loopback_thread(
             last_raw = (left, right);
         }
         let (left, right) = if locked { (left, right) } else { last_raw };
-        ((left * vol).clamp(-1.0, 1.0), (right * vol).clamp(-1.0, 1.0))
+        (
+            crate::dsp::soft_limit_sample(left * vol),
+            crate::dsp::soft_limit_sample(right * vol),
+        )
     };
 
     let out_stream = match out_cfg.sample_format() {

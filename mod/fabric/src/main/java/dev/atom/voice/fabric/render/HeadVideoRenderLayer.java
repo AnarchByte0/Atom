@@ -6,6 +6,7 @@ import com.mojang.math.Axis;
 import dev.atom.voice.config.AtomConfig;
 import dev.atom.voice.fabric.AtomFabricMod;
 import dev.atom.voice.fabric.compat.McCompat;
+import dev.atom.voice.fabric.ui.AtomUiDraw;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.model.player.PlayerModel;
 import net.minecraft.client.renderer.SubmitNodeCollector;
@@ -56,10 +57,16 @@ public final class HeadVideoRenderLayer extends RenderLayer<AvatarRenderState, P
         try {
             AtomFabricMod mod = AtomFabricMod.get();
             if (mod == null || mod.client() == null) return;
-            if (!inGuiPreview && !mod.isVideoSupportedOnServer()) return;
             AtomConfig cfg = mod.config();
             Minecraft mc = Minecraft.getInstance();
             boolean isSelf = mc.player != null && state.id == mc.player.getId();
+
+            // 1) Overhead 3D voice status icon (works on both SVC and Atom, even when video is off)
+            if (!isSelf && !inGuiPreview && cfg.showOverheadVoiceIcons) {
+                submitOverheadVoiceIcon(poseStack, collector, mc, mod, state);
+            }
+
+            if (!inGuiPreview && !mod.isVideoSupportedOnServer()) return;
             final Identifier videoTex;
             if (isSelf) {
                 if (!cfg.videoEnabled && !mod.client().hud.cameraEnabled) return;
@@ -205,5 +212,55 @@ public final class HeadVideoRenderLayer extends RenderLayer<AvatarRenderState, P
             poseStack.popPose();
         } catch (Throwable ignored) {
         }
+    }
+
+    private void submitOverheadVoiceIcon(
+            PoseStack poseStack,
+            SubmitNodeCollector collector,
+            Minecraft mc,
+            AtomFabricMod mod,
+            AvatarRenderState state
+    ) {
+        if (state.distanceToCameraSq > 48.0 * 48.0) return;
+        boolean speaking = mod.isEntitySpeaking(state.id);
+        boolean muted = mod.isEntityMuted(state.id);
+        boolean disconnected = mod.isVoiceConnected() && !mod.isEntityVoiceConnected(state.id);
+
+        final Identifier iconTex;
+        final int tint;
+        if (speaking) {
+            iconTex = AtomUiDraw.ICON_MIC;
+            tint = 0xFF55FF55;
+        } else if (muted) {
+            iconTex = AtomUiDraw.ICON_MIC_OFF;
+            tint = 0xFFFF5555;
+        } else if (disconnected) {
+            iconTex = AtomUiDraw.ICON_HEADPHONE_OFF;
+            tint = 0xFFFF5555;
+        } else {
+            return;
+        }
+
+        float hs = 0.14f;
+        float crouchShift = state.isCrouching ? 0.22f : 0.0f;
+        poseStack.pushPose();
+        poseStack.translate(0.0f, -0.72f + crouchShift, 0.0f);
+        McCompat.rotateAxis(poseStack, Axis.YP, 180.0f - state.bodyRot);
+        if (mc.gameRenderer != null && mc.gameRenderer.mainCamera() != null) {
+            McCompat.rotateAxis(poseStack, Axis.YP, -mc.gameRenderer.mainCamera().yRot());
+            McCompat.rotateAxis(poseStack, Axis.XP, mc.gameRenderer.mainCamera().xRot());
+        }
+        McCompat.rotateAxis(poseStack, Axis.ZP, 180.0f);
+        collector.submitCustomGeometry(
+                poseStack,
+                McCompat.entityVideoRenderType(iconTex),
+                (pose, vc) -> {
+                    vc.addVertex(pose, -hs, -hs, 0.0f).setColor(tint).setUv(0.0f, 1.0f).setOverlay(OverlayTexture.NO_OVERLAY).setLight(FULL_BRIGHT).setNormal(pose, 0.0f, 0.0f, 1.0f);
+                    vc.addVertex(pose,  hs, -hs, 0.0f).setColor(tint).setUv(1.0f, 1.0f).setOverlay(OverlayTexture.NO_OVERLAY).setLight(FULL_BRIGHT).setNormal(pose, 0.0f, 0.0f, 1.0f);
+                    vc.addVertex(pose,  hs,  hs, 0.0f).setColor(tint).setUv(1.0f, 0.0f).setOverlay(OverlayTexture.NO_OVERLAY).setLight(FULL_BRIGHT).setNormal(pose, 0.0f, 0.0f, 1.0f);
+                    vc.addVertex(pose, -hs,  hs, 0.0f).setColor(tint).setUv(0.0f, 0.0f).setOverlay(OverlayTexture.NO_OVERLAY).setLight(FULL_BRIGHT).setNormal(pose, 0.0f, 0.0f, 1.0f);
+                }
+        );
+        poseStack.popPose();
     }
 }

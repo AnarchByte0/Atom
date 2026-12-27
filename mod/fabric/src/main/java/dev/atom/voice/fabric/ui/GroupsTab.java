@@ -122,6 +122,28 @@ public final class GroupsTab implements AtomTab {
         int maxVisible = maxVisibleRows(y, h, listY);
 
         if (active != null) {
+            ctx.addWidget().accept(AtomButton.textPill(x + w - 144, y + 5, 74, 20,
+                    () -> I18n.tr("Запросити"), false, () -> {
+                        Minecraft mc = Minecraft.getInstance();
+                        List<AtomDropdown.Option> opts = new java.util.ArrayList<>();
+                        if (mc.level != null && mc.player != null) {
+                            for (var p : mc.level.players()) {
+                                if (p.getUUID().equals(mc.player.getUUID())) continue;
+                                String pName = p.getName().getString();
+                                opts.add(new AtomDropdown.Option(pName, false, () -> {
+                                    ctx.mod().invitePlayerToGroup(pName);
+                                    feedback = I18n.tr("Запрошення надіслано!");
+                                    ctx.rebuild().run();
+                                }));
+                            }
+                        }
+                        if (opts.isEmpty()) {
+                            feedback = I18n.tr("Немає гравців поруч");
+                            ctx.rebuild().run();
+                        } else {
+                            ctx.dropdown().toggle("group_invite", x + w - 144, y + 27, 130, ctx.screenW(), ctx.screenH(), opts);
+                        }
+                    }));
             ctx.addWidget().accept(AtomButton.danger(x + w - 66, y + 5, 62, 20,
                     () -> I18n.tr("Вийти"), () -> true, () -> {
                         ctx.mod().leaveGroup();
@@ -266,7 +288,9 @@ public final class GroupsTab implements AtomTab {
         String statusText = !gs.lastError().isEmpty() ? I18n.tr(gs.lastError()) : feedback;
         int hintColor = AtomUiDraw.TEXT_MUTED;
         if (!statusText.isEmpty()) {
-            hintColor = statusText.equals(I18n.tr("Групу створено!")) ? AtomUiDraw.ACCENT_GREEN : AtomUiDraw.ACCENT_AMBER;
+            hintColor = (statusText.equals(I18n.tr("Групу створено!")) || statusText.equals(I18n.tr("Запрошення надіслано!")))
+                    ? AtomUiDraw.ACCENT_GREEN
+                    : AtomUiDraw.ACCENT_AMBER;
         } else {
             statusText = typeHint(newGroupType);
         }

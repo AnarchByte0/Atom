@@ -103,6 +103,21 @@ public final class AtomPaperServerPlugin extends JavaPlugin implements PluginMes
     @Override
     public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
         if (!"atom".equalsIgnoreCase(command.getName())) return false;
+        if (args.length >= 2 && "invite".equalsIgnoreCase(args[0]) && sender instanceof Player p) {
+            Player target = Bukkit.getPlayerExact(args[1]);
+            if (target == null) {
+                sender.sendMessage("[Atom] Player not found: " + args[1]);
+                return true;
+            }
+            String groupName = sessions.activeGroupNameFor(p.getUniqueId());
+            if (groupName == null) {
+                sender.sendMessage("[Atom] You are not in a voice group.");
+                return true;
+            }
+            target.sendMessage("[Atom] " + p.getName() + " invited you to voice group '" + groupName + "'!");
+            sender.sendMessage("[Atom] Invited " + target.getName() + " to '" + groupName + "'.");
+            return true;
+        }
         if (!sender.isOp() && !sender.hasPermission(AtomPermissionProvider.PERM_ADMIN)) {
             sender.sendMessage("[Atom] No permission.");
             return true;

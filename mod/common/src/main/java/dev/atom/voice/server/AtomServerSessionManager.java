@@ -59,6 +59,7 @@ public final class AtomServerSessionManager {
     private final Map<UUID, String> playerGroup = new ConcurrentHashMap<>();
     private final java.util.Set<UUID> mutedPlayers = ConcurrentHashMap.newKeySet();
     private final Map<String, BroadcastZone> broadcastZones = new ConcurrentHashMap<>();
+    private final Map<UUID, Long> pendingVoiceCheck = new ConcurrentHashMap<>();
     private final AtomicInteger nextSenderId = new AtomicInteger(1);
     private final AtomicInteger nextGroupNumericId = new AtomicInteger(1);
 
@@ -94,9 +95,9 @@ public final class AtomServerSessionManager {
                 return false;
             }
             api.verifyAbiVersion();
-            MemorySegment h = api.sfuStart(config.udpPort);
+            MemorySegment h = api.sfuStartAddr(config.bindAddress, config.udpPort);
             if (h.equals(MemorySegment.NULL)) {
-                h = api.sfuStart(0);
+                h = api.sfuStartAddr(config.bindAddress, 0);
             }
             if (h.equals(MemorySegment.NULL)) {
                 System.out.println("[Atom Server] Failed to bind Rust SFU UDP socket.");
@@ -244,8 +245,41 @@ public final class AtomServerSessionManager {
         }
     }
 
+    public void onPlayerJoin(UUID uuid) {
+        if (uuid != null && config.requireVoiceMod) {
+            pendingVoiceCheck.put(uuid, System.currentTimeMillis());
+        }
+    }
+
+    public List<UUID> drainUnverifiedPlayers(long graceMs) {
+        if (!config.requireVoiceMod || pendingVoiceCheck.isEmpty()) {
+            return List.of();
+        }
+        long now = System.currentTimeMillis();
+        List<UUID> kick = new ArrayList<>();
+        for (Map.Entry<UUID, Long> e : pendingVoiceCheck.entrySet()) {
+            UUID id = e.getKey();
+            if (sessions.containsKey(id)) {
+                pendingVoiceCheck.remove(id);
+            } else if (now - e.getValue() >= graceMs) {
+                pendingVoiceCheck.remove(id);
+                kick.add(id);
+            }
+        }
+        return kick;
+    }
+
+    public String activeGroupNameFor(UUID uuid) {
+        if (uuid == null) return null;
+        String gid = playerGroup.get(uuid);
+        if (gid == null) return null;
+        ServerGroup g = groups.get(gid);
+        return g == null ? null : g.name;
+    }
+
     /** Handles a player handshake (`ClientHello`). Returns `null` if SFU is not running. */
     public HelloResult onClientHello(UUID uuid, String name, int protocolVersion, int codecCaps) {
+        pendingVoiceCheck.remove(uuid);
         if (isRunning()) {
             // Register peer inside native Rust SFU when active
         }
@@ -274,8 +308,15 @@ public final class AtomServerSessionManager {
                 return null;
             }
         }
+        if (config.logConnections) {
+            System.out.println("[Atom Server] Player connected: " + name + " (senderId=" + senderId + ")");
+        }
 
-        SessionInit init = new SessionInit(config.udpHost, sfuPort, senderId, mediaKey, controlKey, (byte) 0);
+        SessionInit init = new SessionInit(
+                config.udpHost, sfuPort, senderId, mediaKey, controlKey, (byte) 0,
+                config.maxVoiceDistance, config.whisperDistance, config.allowWhisper,
+                config.allowVideo, config.maxVideoDistance, config.maxVideoFps
+        );
         List<PeerKey> existing = new ArrayList<>();
         for (PeerSession other : sessions.values()) {
             if (other.uuid().equals(uuid)) continue;
@@ -287,9 +328,13 @@ public final class AtomServerSessionManager {
 
     /** Removes a player from SFU and groups. Returns `PeerKey(removed=true)` if they had an active session. */
     public PeerKey onPlayerDisconnect(UUID uuid, String name) {
+        pendingVoiceCheck.remove(uuid);
         removePlayerFromGroup(uuid);
         PeerSession removed = sessions.remove(uuid);
         if (removed == null) return null;
+        if (config.logConnections) {
+            System.out.println("[Atom Server] Player disconnected: " + name + " (senderId=" + removed.senderId() + ")");
+        }
         AtomNative api = this.nativeApi;
         MemorySegment sfu = this.sfuHandle;
         if (api != null && !sfu.equals(MemorySegment.NULL)) {

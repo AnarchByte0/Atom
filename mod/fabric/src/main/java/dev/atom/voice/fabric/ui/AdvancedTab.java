@@ -18,6 +18,8 @@ import java.util.Locale;
  */
 public final class AdvancedTab implements AtomTab {
 
+    private String migrationFeedback = "";
+
     @Override
     public String title() {
         return I18n.tr("Додатково");
@@ -29,7 +31,7 @@ public final class AdvancedTab implements AtomTab {
         AtomConfig cfg = mod.config();
 
         // Row 1: toggles
-        int btnY = y + 6;
+        int btnY = y + 4;
         int btnW = (w - 6) / 2;
         ctx.addWidget().accept(AtomButton.toggleDot(x, btnY, btnW, 20,
                 () -> I18n.tr("Фільтр дистанції (SFU)"),
@@ -41,34 +43,58 @@ public final class AdvancedTab implements AtomTab {
                 () -> cfg.showDebugTelemetry,
                 () -> { cfg.showDebugTelemetry = !cfg.showDebugTelemetry; mod.saveConfig(); }));
 
-        // Row 2: live read-only protocol & engine diagnostics pill
-        int infoY = y + 34;
-        ctx.addWidget().accept(AtomButton.textPill(x, infoY, w, 18,
-                () -> {
-                    var hud = mod.client().hud;
-                    String proto = "NONE".equals(hud.activeProtocol) ? I18n.tr("Офлайн") : hud.activeProtocol;
-                    String engine = mod.isNativeReady() ? I18n.tr("готовий") : I18n.tr("не завантажено");
-                    return I18n.tr("Протокол: ") + proto
-                            + "  |  ABI v" + mod.abiVersion()
-                            + "  |  " + I18n.tr("Рушій: ") + engine;
-                },
-                true, () -> {}));
+        // Row 2: 3D overhead icons & group HUD toggles
+        int row2Y = y + 27;
+        ctx.addWidget().accept(AtomButton.toggleDot(x, row2Y, btnW, 20,
+                () -> I18n.tr("Іконки над головами"),
+                () -> cfg.showOverheadVoiceIcons,
+                () -> { cfg.showOverheadVoiceIcons = !cfg.showOverheadVoiceIcons; mod.saveConfig(); }));
+
+        ctx.addWidget().accept(AtomButton.toggleDot(x + btnW + 6, row2Y, w - btnW - 6, 20,
+                () -> I18n.tr("Список групи HUD"),
+                () -> cfg.hudShowGroupMembers,
+                () -> { cfg.hudShowGroupMembers = !cfg.hudShowGroupMembers; mod.saveConfig(); }));
+
+        // Row 3: 1-click migration from SVC / Plasmo Voice
+        int row3Y = y + 50;
+        ctx.addWidget().accept(AtomButton.textPill(x, row3Y, btnW, 20,
+                () -> I18n.tr("Імпорт із SVC"), false, () -> {
+                    var res = mod.importFromSvc();
+                    migrationFeedback = res.success()
+                            ? (I18n.tr("Імпортовано!") + " (SVC" + (res.importedVolumes() > 0 ? ", " + res.importedVolumes() : "") + ")")
+                            : I18n.tr("Конфіг не знайдено");
+                }));
+        ctx.addWidget().accept(AtomButton.textPill(x + btnW + 6, row3Y, w - btnW - 6, 20,
+                () -> I18n.tr("Імпорт із Plasmo"), false, () -> {
+                    var res = mod.importFromPlasmo();
+                    migrationFeedback = res.success()
+                            ? (I18n.tr("Імпортовано!") + " (Plasmo)")
+                            : I18n.tr("Конфіг не знайдено");
+                }));
     }
 
     @Override
     public void render(GuiGraphicsExtractor g, Font font, AtomFabricMod mod, int x, int y, int w, int h, int mouseX, int mouseY) {
         var hud = mod.client().hud;
-        int boxY = y + 60;
-        int boxH = 130;
+        int boxY = y + 74;
+        int boxH = 116;
         AtomUiDraw.drawMcSlot(g, x, boxY, w, boxH);
 
         int tx = x + 8;
-        int ty = boxY + 8;
-        int line = 14;
+        int ty = boxY + 7;
+        int line = 12;
 
         // Diagnostics header
-        g.text(font, I18n.tr("Діагностика мережі та аудіо"), tx, ty, AtomUiDraw.TEXT_PRIMARY, true);
-        ty += line + 2;
+        String proto = "NONE".equals(hud.activeProtocol) ? I18n.tr("Офлайн") : hud.activeProtocol;
+        String engine = mod.isNativeReady() ? I18n.tr("готовий") : I18n.tr("не завантажено");
+        String header = !migrationFeedback.isEmpty()
+                ? migrationFeedback
+                : (I18n.tr("Протокол: ") + proto + " | ABI v" + mod.abiVersion() + " | " + I18n.tr("Рушій: ") + engine);
+        int headerCol = !migrationFeedback.isEmpty()
+                ? (migrationFeedback.startsWith(I18n.tr("Імпортовано!")) ? AtomUiDraw.ACCENT_GREEN : AtomUiDraw.ACCENT_AMBER)
+                : AtomUiDraw.TEXT_PRIMARY;
+        g.text(font, AtomUiDraw.truncate(font, header, w - 16), tx, ty, headerCol, true);
+        ty += line + 3;
 
         // Microphone level
         float vu = mod.pollLiveVuLevel();

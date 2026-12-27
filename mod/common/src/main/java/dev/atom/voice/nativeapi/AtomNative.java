@@ -54,6 +54,7 @@ public final class AtomNative {
     private final MethodHandle cameraStop;
 
     private final MethodHandle sfuStart;
+    private final MethodHandle sfuStartAddr;
     private final MethodHandle sfuSetLimits;
     private final MethodHandle sfuSetPeerMuted;
     private final MethodHandle sfuSetPeerGroup;
@@ -189,6 +190,8 @@ public final class AtomNative {
 
         this.sfuStart = downcall("atom_sfu_start",
                 FunctionDescriptor.of(ValueLayout.ADDRESS, ValueLayout.JAVA_SHORT));
+        this.sfuStartAddr = optionalDowncall("atom_sfu_start_addr",
+                FunctionDescriptor.of(ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG, ValueLayout.JAVA_SHORT));
         this.sfuSetLimits = optionalDowncall("atom_sfu_set_limits",
                 FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT));
         this.sfuSetPeerMuted = optionalDowncall("atom_sfu_set_peer_muted",
@@ -476,6 +479,17 @@ public final class AtomNative {
 
     public MemorySegment sfuStart(int bindPort) throws Throwable {
         return (MemorySegment) sfuStart.invokeExact((short) bindPort);
+    }
+
+    public MemorySegment sfuStartAddr(String bindAddress, int bindPort) throws Throwable {
+        if (sfuStartAddr == null || bindAddress == null || bindAddress.isBlank()) {
+            return sfuStart(bindPort);
+        }
+        byte[] bytes = bindAddress.trim().getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment seg = arena.allocateFrom(ValueLayout.JAVA_BYTE, bytes);
+            return (MemorySegment) sfuStartAddr.invokeExact(seg, (long) bytes.length, (short) bindPort);
+        }
     }
 
     public int sfuSetLimits(MemorySegment handle, int maxSpeakers, int maxPlayerKbps, int maxServerMbps) {
