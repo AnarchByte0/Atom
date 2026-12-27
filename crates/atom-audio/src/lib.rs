@@ -8,7 +8,10 @@ pub mod loopback;
 pub use codec::{AudioCodec, ImaAdpcmVoiceCodec, Pcm16Codec};
 pub use denoiser::{AudioDenoiser, DenoiserMode, ProDenoiser, RNNOISE_FRAME_SIZE, RnNoiseDenoiser};
 pub use device::AudioDeviceManager;
-pub use dsp::{BinauralHrtf, CaveReverb, CubicResampler, OcclusionLowPass, SpatialPanner, Vad};
+pub use dsp::{
+    AutomaticGainControl, BinauralHrtf, CaveReverb, CubicResampler, OcclusionLowPass,
+    SpatialPanner, UiAnimState, Vad,
+};
 pub use jitter::{AdaptiveJitterBuffer, JitterPop, wsola_time_stretch};
 pub use loopback::AudioLoopback;
 

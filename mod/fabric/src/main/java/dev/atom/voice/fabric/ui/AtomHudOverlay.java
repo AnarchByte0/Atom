@@ -27,6 +27,7 @@ public final class AtomHudOverlay {
     private static final int HOTBAR_H = 22;
     private static final int ABOVE_HOTBAR_CLEARANCE = 44;
 
+    private static final float[] UI_STATE_BUF = new float[4];
     private static float speakAnim = 0.0f;
     private static float muteAnim = 0.0f;
     private static float deafenAnim = 0.0f;
@@ -64,10 +65,16 @@ public final class AtomHudOverlay {
         float voiceStrength = mod.liveVoiceStrength();
         boolean speaking = voiceStrength > 0.0f;
 
-        float speakRate = speaking ? 14.0f : 5.0f;
-        speakAnim += ((speaking ? voiceStrength : 0.0f) - speakAnim) * Math.min(1.0f, dt * speakRate);
-        muteAnim += ((micMutedOnly ? 1.0f : 0.0f) - muteAnim) * Math.min(1.0f, dt * 8.0f);
-        deafenAnim += ((deafened ? 1.0f : 0.0f) - deafenAnim) * Math.min(1.0f, dt * 8.0f);
+        if (mod.pollUiAnimState(dt, voiceStrength, micMutedOnly, deafened, UI_STATE_BUF)) {
+            speakAnim = UI_STATE_BUF[0];
+            muteAnim = UI_STATE_BUF[1];
+            deafenAnim = UI_STATE_BUF[2];
+        } else {
+            float speakRate = speaking ? 14.0f : 5.0f;
+            speakAnim += ((speaking ? voiceStrength : 0.0f) - speakAnim) * Math.min(1.0f, dt * speakRate);
+            muteAnim += ((micMutedOnly ? 1.0f : 0.0f) - muteAnim) * Math.min(1.0f, dt * 8.0f);
+            deafenAnim += ((deafened ? 1.0f : 0.0f) - deafenAnim) * Math.min(1.0f, dt * 8.0f);
+        }
 
         int hotbarLeft = (g.guiWidth() - HOTBAR_W) / 2;
         int hotbarTop = g.guiHeight() - HOTBAR_H;

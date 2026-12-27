@@ -514,7 +514,13 @@ public final class AtomFabricMod implements ClientModInitializer {
             // the test silenced every remote player in the native mixer.
             client.nativeApi().loopbackSetParams(loopbackHandle, config.microphoneGain, config.masterVolume, rnnoise, muted);
             client.nativeApi().loopbackSetMonitor(loopbackHandle, micTesting);
+            client.nativeApi().loopbackSetAgc(loopbackHandle, config.agcEnabled);
         } catch (Throwable ignored) {}
+    }
+
+    public boolean pollUiAnimState(float dtSec, float voiceStrength, boolean micMutedOnly, boolean deafened, float[] out4) {
+        if (client == null || client.nativeApi() == null) return false;
+        return client.nativeApi().uiPollState(loopbackHandle, dtSec, voiceStrength, micMutedOnly, deafened, out4);
     }
 
     public float pollLiveVuLevel() {

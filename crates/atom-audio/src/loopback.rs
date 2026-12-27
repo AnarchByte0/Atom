@@ -1,7 +1,7 @@
 use crate::codec::{AudioCodec, ImaAdpcmVoiceCodec, OpusVoiceCodec};
 use crate::denoiser::{AudioDenoiser, RNNOISE_FRAME_SIZE, RnNoiseDenoiser};
 use crate::device::AudioDeviceManager;
-use crate::dsp::{BinauralHrtf, CaveReverb, CubicResampler, OcclusionLowPass};
+use crate::dsp::{AutomaticGainControl, BinauralHrtf, CaveReverb, CubicResampler, OcclusionLowPass};
 use cpal::SampleFormat;
 use cpal::traits::{DeviceTrait, StreamTrait};
 use parking_lot::Mutex;
@@ -85,6 +85,7 @@ struct SharedParams {
     /// Peer Opus frames are decoded at 48 kHz and resampled to this rate.
     out_rate_hz: AtomicU32,
     rnnoise_enabled: AtomicBool,
+    agc_enabled: AtomicBool,
     opus_mode: AtomicBool,
     muted: AtomicBool,
     monitor_enabled: AtomicBool,
@@ -100,6 +101,7 @@ impl SharedParams {
             master_vol_bits: AtomicU32::new(1.0f32.to_bits()),
             out_rate_hz: AtomicU32::new(48_000),
             rnnoise_enabled: AtomicBool::new(true),
+            agc_enabled: AtomicBool::new(false),
             opus_mode: AtomicBool::new(true),
             muted: AtomicBool::new(false),
             monitor_enabled: AtomicBool::new(false),
@@ -237,6 +239,11 @@ impl AudioLoopback {
         self.params
             .monitor_enabled
             .store(enabled, Ordering::Relaxed);
+    }
+
+    /// Enables/disables Automatic Microphone Gain Control (AGC).
+    pub fn set_agc(&self, enabled: bool) {
+        self.params.agc_enabled.store(enabled, Ordering::Relaxed);
     }
 
     /// Switches the TX/RX voice codec between IMA-ADPCM (`false`, Atom SFU) and real RFC 6716 Opus (`true`, SVC/Plasmo).
@@ -429,6 +436,7 @@ fn run_loopback_thread(
     let (mut prod, mut cons) = RingBuffer::<f32>::new(16_384);
     let mut denoiser = RnNoiseDenoiser::new();
     let mut vad_analyzer = RnNoiseDenoiser::new();
+    let mut agc = AutomaticGainControl::new();
     let mut vad_copy: Vec<i16> = Vec::with_capacity(RNNOISE_FRAME_SIZE);
     let mut hp_meter = HighPass100Hz::default();
     let mut speech_gate = SpeechGate::default();
@@ -446,6 +454,7 @@ fn run_loopback_thread(
                 .store(0.0f32.to_bits(), Ordering::Relaxed);
             speech_gate.reset();
             hp_meter.reset();
+            agc.reset();
             frame_acc.clear();
             tx_acc.clear();
             silent_frames = 0;
@@ -457,26 +466,24 @@ fn run_loopback_thread(
         let pcm_s = (boosted * 32_767.0) as i16;
         frame_acc.push(pcm_s);
 
-        if !rnnoise_on {
-            // Pass raw audio directly when denoiser is disabled; VAD still runs on frame_acc copy
-            let _ = prod.push(boosted);
-            tx_acc.push(pcm_s);
-        }
-
         if frame_acc.len() >= RNNOISE_FRAME_SIZE {
             let vad_prob = if rnnoise_on {
-                let v = denoiser.process_pcm16(&mut frame_acc);
-                for &s in &frame_acc {
-                    let f = s as f32 / 32_768.0;
-                    let _ = prod.push(f);
-                    tx_acc.push(s);
-                }
-                v
+                denoiser.process_pcm16(&mut frame_acc)
             } else {
                 vad_copy.clear();
                 vad_copy.extend_from_slice(&frame_acc);
                 vad_analyzer.process_pcm16(&mut vad_copy)
             };
+
+            if p_in.agc_enabled.load(Ordering::Relaxed) {
+                agc.process_pcm16(&mut frame_acc);
+            }
+
+            for &s in &frame_acc {
+                let f = s as f32 / 32_768.0;
+                let _ = prod.push(f);
+                tx_acc.push(s);
+            }
 
             let mut sq = 0.0f32;
             for &s in &frame_acc {

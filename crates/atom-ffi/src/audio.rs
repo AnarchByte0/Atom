@@ -1,7 +1,18 @@
 use crate::status::{AtomStatus, ffi_guard, ffi_guard_ptr, ffi_guard_void};
-use atom_audio::{AudioDeviceManager, AudioLoopback};
+use atom_audio::{AudioDeviceManager, AudioLoopback, UiAnimState};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::ptr;
+use std::sync::Mutex;
+
+static UI_ANIM_STATE: Mutex<UiAnimState> = Mutex::new(UiAnimState::new());
+
+#[repr(C)]
+pub struct AtomUiAnimState {
+    pub speak: f32,
+    pub mute: f32,
+    pub deafen: f32,
+    pub speech_prob: f32,
+}
 
 pub struct LoopbackHandle(AudioLoopback);
 
@@ -100,6 +111,72 @@ pub unsafe extern "C" fn atom_loopback_set_params(
             (*handle)
                 .0
                 .set_params(mic_gain, master_vol, rnnoise != 0, muted != 0);
+        }
+        AtomStatus::Ok as i32
+    })
+}
+
+/// Enables/disables Automatic Microphone Gain Control (AGC).
+///
+/// # Safety
+/// `handle` must be valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn atom_loopback_set_agc(
+    handle: *mut LoopbackHandle,
+    enabled: u8,
+) -> i32 {
+    ffi_guard(|| {
+        if handle.is_null() {
+            return AtomStatus::NullPtr as i32;
+        }
+        unsafe {
+            (*handle).0.set_agc(enabled != 0);
+        }
+        AtomStatus::Ok as i32
+    })
+}
+
+/// Steps the shared HUD/3D-frame smoothing state in Rust and returns smoothed values.
+///
+/// # Safety
+/// `handle` may be null; `out_state` must be valid for writing `AtomUiAnimState`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn atom_ui_poll_state(
+    handle: *const LoopbackHandle,
+    dt_sec: f32,
+    voice_strength: f32,
+    mic_muted_only: u8,
+    deafened: u8,
+    out_state: *mut AtomUiAnimState,
+) -> i32 {
+    ffi_guard(|| {
+        if out_state.is_null() {
+            return AtomStatus::NullPtr as i32;
+        }
+        let (speak, mute, deafen) = UI_ANIM_STATE
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .step(
+                dt_sec,
+                voice_strength,
+                mic_muted_only != 0,
+                deafened != 0,
+            );
+        let speech_prob = if handle.is_null() {
+            0.0
+        } else {
+            unsafe { (*handle).0.speech_prob() }
+        };
+        unsafe {
+            ptr::write(
+                out_state,
+                AtomUiAnimState {
+                    speak,
+                    mute,
+                    deafen,
+                    speech_prob,
+                },
+            );
         }
         AtomStatus::Ok as i32
     })

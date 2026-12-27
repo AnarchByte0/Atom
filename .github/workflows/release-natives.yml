@@ -244,6 +244,22 @@ jobs:
             fabric
           files: mods-dist/*-fabric.jar
 
+      - name: Publish Server JAR to Modrinth (MC ${{ matrix.mc_label }})
+        if: env.MODRINTH_TOKEN != '' && env.MODRINTH_PROJECT_ID != ''
+        uses: Kir-Antipov/mc-publish@v3.3
+        with:
+          modrinth-id: ${{ vars.MODRINTH_PROJECT_ID }}
+          modrinth-token: ${{ secrets.MODRINTH_TOKEN }}
+          version: ${{ github.ref_name }}+mc${{ matrix.mc_label }}-server
+          version-type: beta
+          game-versions: ${{ matrix.game_versions }}
+          loaders: |
+            paper
+            purpur
+            velocity
+            neoforge
+          files: mods-dist/*-server.jar
+
       - name: Skip Modrinth when secret is not configured
         if: env.MODRINTH_TOKEN == '' || env.MODRINTH_PROJECT_ID == ''
         run: echo "MODRINTH_TOKEN or MODRINTH_PROJECT_ID not set; skipping Modrinth upload."
@@ -282,7 +298,7 @@ jobs:
         run: |
           VERSION="${GITHUB_REF_NAME#v}"
           if [ -z "$VERSION" ] || [ "$VERSION" = "main" ]; then
-            VERSION="0.1.7"
+            VERSION="0.1.8"
           fi
           python3 scripts/ci_build_mods.py \
             --version "$VERSION" \

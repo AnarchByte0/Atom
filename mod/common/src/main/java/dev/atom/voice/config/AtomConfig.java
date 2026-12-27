@@ -117,6 +117,7 @@ public final class AtomConfig {
     public boolean voiceActivationAuto = true; // true = pure neural AI voice activation (no manual threshold)
     public boolean pushToTalk = false;
     public int pttHoldMs = 180;        // 0..500 ms release tail after releasing PTT key
+    public boolean agcEnabled = false;
     public AtomHudState.DenoiserMode denoiserMode = AtomHudState.DenoiserMode.RNNOISE;
 
     // Optional single-slot multi-key chords ("" = use vanilla KeyMapping, "NONE" = unbound, "k1+k2+k3" = chord)
@@ -240,6 +241,7 @@ public final class AtomConfig {
         voiceActivationAuto = true;
         pushToTalk = false;
         pttHoldMs = 180;
+        agcEnabled = false;
         denoiserMode = AtomHudState.DenoiserMode.RNNOISE;
         videoEnabled = false;
         videoTrackMode = VideoTrackMode.BILLBOARD;
@@ -290,6 +292,7 @@ public final class AtomConfig {
             voiceActivationAuto = Boolean.parseBoolean(p.getProperty("voiceActivationAuto", String.valueOf(voiceActivationAuto)));
             pushToTalk = Boolean.parseBoolean(p.getProperty("pushToTalk", String.valueOf(pushToTalk)));
             pttHoldMs = Math.max(0, Math.min(500, parseInt(p, "pttHoldMs", pttHoldMs)));
+            agcEnabled = Boolean.parseBoolean(p.getProperty("agcEnabled", String.valueOf(agcEnabled)));
             videoEnabled = Boolean.parseBoolean(p.getProperty("videoEnabled", String.valueOf(videoEnabled)));
             videoOffsetX = parseFloat(p, "videoOffsetX", videoOffsetX);
             videoScale = parseFloat(p, "videoScale", videoScale);
@@ -372,6 +375,7 @@ public final class AtomConfig {
         p.setProperty("voiceActivationAuto", String.valueOf(voiceActivationAuto));
         p.setProperty("pushToTalk", String.valueOf(pushToTalk));
         p.setProperty("pttHoldMs", String.valueOf(pttHoldMs));
+        p.setProperty("agcEnabled", String.valueOf(agcEnabled));
         p.setProperty("denoiserMode", denoiserMode.name());
         p.setProperty("videoEnabled", String.valueOf(videoEnabled));
         p.setProperty("videoTrackMode", videoTrackMode.name());

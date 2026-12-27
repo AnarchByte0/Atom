@@ -237,9 +237,106 @@ impl CubicResampler {
     }
 }
 
+/// Automatic Microphone Gain Control (AGC) with soft-limiting to prevent clipping.
+#[derive(Debug, Clone)]
+pub struct AutomaticGainControl {
+    gain: f32,
+    target_rms: f32,
+    noise_floor: f32,
+    min_gain: f32,
+    max_gain: f32,
+}
+
+impl Default for AutomaticGainControl {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl AutomaticGainControl {
+    pub fn new() -> Self {
+        Self {
+            gain: 1.0,
+            target_rms: 0.16,
+            noise_floor: 0.008,
+            min_gain: 0.25,
+            max_gain: 3.5,
+        }
+    }
+
+    pub fn reset(&mut self) {
+        self.gain = 1.0;
+    }
+
+    pub fn process_pcm16(&mut self, frame: &mut [i16]) {
+        if frame.is_empty() {
+            return;
+        }
+        let sum_sq: f64 = frame
+            .iter()
+            .map(|&s| {
+                let x = s as f64 / 32_768.0;
+                x * x
+            })
+            .sum();
+        let rms = (sum_sq / frame.len() as f64).sqrt() as f32;
+        if rms >= self.noise_floor {
+            let desired = (self.target_rms / rms).clamp(self.min_gain, self.max_gain);
+            let coeff = if desired < self.gain { 0.35 } else { 0.08 };
+            self.gain += (desired - self.gain) * coeff;
+        }
+        for s in frame.iter_mut() {
+            let x = *s as f32 / 32_768.0;
+            *s = ((x * self.gain).tanh() * 32_767.0) as i16;
+        }
+    }
+}
+
+/// Shared HUD & 3D-frame smoothing state so Fabric and NeoForge animate identically.
+#[derive(Debug, Clone, Copy)]
+pub struct UiAnimState {
+    speak: f32,
+    mute: f32,
+    deafen: f32,
+}
+
+impl Default for UiAnimState {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl UiAnimState {
+    pub const fn new() -> Self {
+        Self {
+            speak: 0.0,
+            mute: 0.0,
+            deafen: 0.0,
+        }
+    }
+
+    pub fn step(
+        &mut self,
+        dt_sec: f32,
+        voice_strength: f32,
+        mic_muted_only: bool,
+        deafened: bool,
+    ) -> (f32, f32, f32) {
+        let dt = dt_sec.clamp(0.0, 0.1);
+        let vs = voice_strength.clamp(0.0, 1.0);
+        let speak_rate = if vs > 0.0 { 14.0 } else { 5.0 };
+        self.speak += (vs - self.speak) * (dt * speak_rate).min(1.0);
+        let mute_target = if mic_muted_only { 1.0 } else { 0.0 };
+        let deafen_target = if deafened { 1.0 } else { 0.0 };
+        self.mute += (mute_target - self.mute) * (dt * 8.0).min(1.0);
+        self.deafen += (deafen_target - self.deafen) * (dt * 8.0).min(1.0);
+        (self.speak, self.mute, self.deafen)
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{BinauralHrtf, CubicResampler};
+    use super::{AutomaticGainControl, BinauralHrtf, CubicResampler, UiAnimState};
 
     #[test]
     fn hrtf_and_cubic_resampler_produce_expected_output() {
@@ -252,5 +349,54 @@ mod tests {
             .collect();
         let dst = CubicResampler::resample_mono(&src, 44_100, 48_000);
         assert_eq!(dst.len(), 480);
+    }
+
+    #[test]
+    fn agc_boosts_quiet_attenuates_loud_and_ignores_silence() {
+        // Quiet speech (~0.03 amplitude) should be boosted.
+        let mut agc = AutomaticGainControl::new();
+        let mut quiet = vec![1000i16; 480];
+        let quiet_in = quiet[0];
+        for _ in 0..10 {
+            quiet.fill(quiet_in);
+            agc.process_pcm16(&mut quiet);
+        }
+        assert!(quiet[0] > quiet_in, "AGC should boost quiet speech");
+
+        // Loud speech (~0.95 amplitude) should be attenuated without clipping.
+        let mut agc_loud = AutomaticGainControl::new();
+        let mut loud = vec![31_000i16; 480];
+        for _ in 0..10 {
+            loud.fill(31_000);
+            agc_loud.process_pcm16(&mut loud);
+        }
+        assert!(loud[0] < 31_000, "AGC should attenuate loud speech");
+        assert!(loud[0] >= 0 && loud[0] < i16::MAX, "AGC must not clip");
+
+        // Silence below noise floor should leave gain unchanged at 1.0.
+        let mut agc_sil = AutomaticGainControl::new();
+        let mut silence = vec![10i16; 480];
+        agc_sil.process_pcm16(&mut silence);
+        assert!((agc_sil.gain - 1.0).abs() < 1e-6, "AGC must hold gain during silence");
+    }
+
+    #[test]
+    fn ui_anim_state_attacks_faster_than_decay() {
+        let mut st = UiAnimState::new();
+        let (attack_s, mute_s, deafen_s) = st.step(0.05, 1.0, true, false);
+        assert!(attack_s > 0.6, "attack should be fast");
+        assert!(mute_s > 0.0 && mute_s < 1.0, "mute should smooth in");
+        assert_eq!(deafen_s, 0.0);
+
+        let mut st_decay = UiAnimState::new();
+        st_decay.step(0.1, 1.0, false, false);
+        let before_decay = st_decay.speak;
+        let (after_decay, _, _) = st_decay.step(0.05, 0.0, false, false);
+        let attack_delta = before_decay; // from 0 -> 1.0 over 0.1s
+        let decay_delta = before_decay - after_decay;
+        assert!(
+            attack_delta > decay_delta,
+            "attack should rise faster than decay falls"
+        );
     }
 }

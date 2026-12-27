@@ -21,6 +21,9 @@ public final class AtomNative {
     private final MethodHandle loopbackSetParams;
     private final MethodHandle loopbackSetOpusMode;
     private final MethodHandle loopbackSetMonitor;
+    private final MethodHandle loopbackSetAgc;
+    private final MethodHandle uiPollState;
+    private final MemorySegment uiStateBuf = Arena.ofAuto().allocate(16);
     private final MethodHandle loopbackLevel;
     private final MethodHandle loopbackSpeechProb;
     private final MethodHandle loopbackPollTxAudio;
@@ -104,6 +107,10 @@ public final class AtomNative {
                 FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_BYTE));
         this.loopbackSetMonitor = optionalDowncall("atom_loopback_set_monitor",
                 FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_BYTE));
+        this.loopbackSetAgc = optionalDowncall("atom_loopback_set_agc",
+                FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_BYTE));
+        this.uiPollState = optionalDowncall("atom_ui_poll_state",
+                FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_FLOAT, ValueLayout.JAVA_FLOAT, ValueLayout.JAVA_BYTE, ValueLayout.JAVA_BYTE, ValueLayout.ADDRESS));
         this.loopbackLevel = downcall("atom_loopback_level",
                 FunctionDescriptor.of(ValueLayout.JAVA_FLOAT, ValueLayout.ADDRESS));
         this.loopbackSpeechProb = optionalDowncall("atom_loopback_speech_prob",
@@ -280,6 +287,40 @@ public final class AtomNative {
     public int loopbackSetMonitor(MemorySegment handle, boolean enabled) throws Throwable {
         if (loopbackSetMonitor == null) return 0;
         return (int) loopbackSetMonitor.invokeExact(handle, (byte) (enabled ? 1 : 0));
+    }
+
+    /** Enables Automatic Microphone Gain Control (AGC). No-op on older native DLLs. */
+    public int loopbackSetAgc(MemorySegment handle, boolean enabled) throws Throwable {
+        if (loopbackSetAgc == null) return 0;
+        return (int) loopbackSetAgc.invokeExact(handle, (byte) (enabled ? 1 : 0));
+    }
+
+    /**
+     * Steps the shared HUD/3D-frame smoothing state in Rust (`out4` = [speak, mute, deafen, speechProb]).
+     * Returns false if running with an older native DLL without `atom_ui_poll_state`.
+     */
+    public boolean uiPollState(MemorySegment handle, float dtSec, float voiceStrength, boolean micMutedOnly, boolean deafened, float[] out4) {
+        if (uiPollState == null || out4 == null || out4.length < 4) return false;
+        try {
+            synchronized (uiStateBuf) {
+                int rc = (int) uiPollState.invokeExact(
+                        handle == null ? MemorySegment.NULL : handle,
+                        dtSec,
+                        voiceStrength,
+                        (byte) (micMutedOnly ? 1 : 0),
+                        (byte) (deafened ? 1 : 0),
+                        uiStateBuf
+                );
+                if (rc != STATUS_OK) return false;
+                out4[0] = uiStateBuf.get(ValueLayout.JAVA_FLOAT, 0);
+                out4[1] = uiStateBuf.get(ValueLayout.JAVA_FLOAT, 4);
+                out4[2] = uiStateBuf.get(ValueLayout.JAVA_FLOAT, 8);
+                out4[3] = uiStateBuf.get(ValueLayout.JAVA_FLOAT, 12);
+                return true;
+            }
+        } catch (Throwable t) {
+            return false;
+        }
     }
 
     public float loopbackLevel(MemorySegment handle) throws Throwable {

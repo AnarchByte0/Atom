@@ -130,10 +130,11 @@ public final class AudioTab implements AtomTab {
                     mod::saveConfig));
         }
 
-        // Row 6: Denoiser (Вимк / RNNoise) + Activation (Авто / Поріг / Клавіша) at y+162, h=20
+        // Row 6: Denoiser (Вимк / RNNoise / АРУ) + Activation (Авто / Поріг / Клавіша) at y+162, h=20
         int denY = y + 162;
         int denTotalW = (w - 6) / 2;
-        int segW = (denTotalW - 4) / 2;
+        int denGap = 3;
+        int segW = (denTotalW - denGap * 2) / 3;
         ctx.addWidget().accept(AtomButton.tab(x, denY, segW, 20, I18n.tr("Вимк"),
                 () -> cfg.denoiserMode == AtomHudState.DenoiserMode.OFF,
                 () -> {
@@ -142,11 +143,18 @@ public final class AudioTab implements AtomTab {
                     mod.syncLoopbackParams();
                     mod.saveConfig();
                 }));
-        ctx.addWidget().accept(AtomButton.tab(x + segW + 4, denY, denTotalW - segW - 4, 20, "RNNoise",
+        ctx.addWidget().accept(AtomButton.tab(x + segW + denGap, denY, segW, 20, "RNNoise",
                 () -> cfg.denoiserMode != AtomHudState.DenoiserMode.OFF,
                 () -> {
                     cfg.denoiserMode = AtomHudState.DenoiserMode.RNNOISE;
                     hud.denoiserMode = AtomHudState.DenoiserMode.RNNOISE;
+                    mod.syncLoopbackParams();
+                    mod.saveConfig();
+                }));
+        ctx.addWidget().accept(AtomButton.tab(x + (segW + denGap) * 2, denY, denTotalW - (segW + denGap) * 2, 20, I18n.tr("АРУ"),
+                () -> cfg.agcEnabled,
+                () -> {
+                    cfg.agcEnabled = !cfg.agcEnabled;
                     mod.syncLoopbackParams();
                     mod.saveConfig();
                 }));
