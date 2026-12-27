@@ -235,14 +235,12 @@ jobs:
         shell: bash
         run: |
           VER="${GITHUB_REF_NAME#v}"
-          CH="R"
           VTYPE="release"
           case "$VER" in
-            *-beta*)  CH="B"; VTYPE="beta" ;;
-            *-alpha*) CH="A"; VTYPE="alpha" ;;
+            *-beta*)  VTYPE="beta" ;;
+            *-alpha*) VTYPE="alpha" ;;
           esac
           echo "VER=$VER" >> "$GITHUB_ENV"
-          echo "CH=$CH" >> "$GITHUB_ENV"
           echo "VTYPE=$VTYPE" >> "$GITHUB_ENV"
 
       - name: Publish to Modrinth (MC ${{ matrix.mc_label }})
@@ -251,8 +249,8 @@ jobs:
         with:
           modrinth-id: ${{ vars.MODRINTH_PROJECT_ID }}
           modrinth-token: ${{ secrets.MODRINTH_TOKEN }}
-          name: Atom ${{ matrix.mc_label }}-${{ env.CH }}.${{ env.VER }}
-          version: ${{ matrix.mc_label }}-${{ env.CH }}.${{ env.VER }}
+          name: Atom ${{ matrix.mc_label }}-${{ env.VER }}
+          version: ${{ matrix.mc_label }}-${{ env.VER }}
           version-type: ${{ env.VTYPE }}
           game-versions: ${{ matrix.game_versions }}
           loaders: |
@@ -265,8 +263,8 @@ jobs:
         with:
           modrinth-id: ${{ vars.MODRINTH_PROJECT_ID }}
           modrinth-token: ${{ secrets.MODRINTH_TOKEN }}
-          name: Atom ${{ matrix.mc_label }}-${{ env.CH }}.${{ env.VER }} (NeoForge)
-          version: ${{ matrix.mc_label }}-${{ env.CH }}.${{ env.VER }}-neoforge
+          name: Atom ${{ matrix.mc_label }}-${{ env.VER }} (NeoForge)
+          version: ${{ matrix.mc_label }}-${{ env.VER }}-neoforge
           version-type: ${{ env.VTYPE }}
           game-versions: ${{ matrix.game_versions }}
           loaders: |
@@ -295,14 +293,12 @@ jobs:
         shell: bash
         run: |
           VER="${GITHUB_REF_NAME#v}"
-          CH="R"
           VTYPE="release"
           case "$VER" in
-            *-beta*)  CH="B"; VTYPE="beta" ;;
-            *-alpha*) CH="A"; VTYPE="alpha" ;;
+            *-beta*)  VTYPE="beta" ;;
+            *-alpha*) VTYPE="alpha" ;;
           esac
           echo "VER=$VER" >> "$GITHUB_ENV"
-          echo "CH=$CH" >> "$GITHUB_ENV"
           echo "VTYPE=$VTYPE" >> "$GITHUB_ENV"
 
       - name: Prepare universal server JAR
@@ -317,8 +313,8 @@ jobs:
         with:
           modrinth-id: ${{ vars.MODRINTH_PROJECT_ID }}
           modrinth-token: ${{ secrets.MODRINTH_TOKEN }}
-          name: Atom Server 26.x-${{ env.CH }}.${{ env.VER }}
-          version: 26.x-${{ env.CH }}.${{ env.VER }}-server
+          name: Atom Server 26.x-${{ env.VER }}
+          version: 26.x-${{ env.VER }}-server
           version-type: ${{ env.VTYPE }}
           game-versions: |
             26.2
