@@ -221,7 +221,7 @@ public final class AtomNeoForgeClient {
         if (keyOpenUi != null) {
             while (keyOpenUi.consumeClick()) {
                 Minecraft mc = Minecraft.getInstance();
-                mc.setScreen(new AtomNeoForgeScreen(this, mc.screen));
+                mc.setScreenAndShow(new AtomNeoForgeScreen(this, mc.gui.screen()));
             }
         }
         if (keyMute != null) {

@@ -217,7 +217,7 @@ public final class AtomNeoForgeScreen extends Screen {
         y += gap;
 
         addRenderableWidget(Button.builder(
-                Component.literal("Available Groups: " + client.groupState().groups().size()),
+                Component.literal("Available Groups: " + client.groupState().listGroups().size()),
                 btn -> {}
         ).bounds(cx - bw / 2, y, bw, bh).build());
     }
@@ -248,6 +248,6 @@ public final class AtomNeoForgeScreen extends Screen {
 
     @Override
     public void onClose() {
-        Minecraft.getInstance().setScreen(parent);
+        Minecraft.getInstance().setScreenAndShow(parent);
     }
 }
