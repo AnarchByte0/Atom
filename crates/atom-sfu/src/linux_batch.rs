@@ -53,7 +53,7 @@ pub fn send_batch(sock: &UdpSocket, packets: &[(SocketAddr, Vec<u8>)]) -> usize 
             });
         }
 
-        let rc = unsafe { libc::sendmmsg(fd, msgs.as_mut_ptr(), count as libc::c_uint, libc::MSG_DONTWAIT) };
+        let rc = unsafe { libc::sendmmsg(fd, msgs.as_mut_ptr(), count as _, libc::MSG_DONTWAIT as _) };
         if rc > 0 {
             total_sent += rc as usize;
         }
@@ -128,8 +128,8 @@ pub fn recv_batch(sock: &UdpSocket, max_packets: usize, max_payload: usize) -> V
         libc::recvmmsg(
             fd,
             msgs.as_mut_ptr(),
-            count as libc::c_uint,
-            libc::MSG_DONTWAIT,
+            count as _,
+            libc::MSG_DONTWAIT as _,
             std::ptr::null_mut(),
         )
     };
