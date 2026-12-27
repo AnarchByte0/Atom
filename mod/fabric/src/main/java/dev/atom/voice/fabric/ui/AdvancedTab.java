@@ -5,15 +5,14 @@ import dev.atom.voice.fabric.I18n;
 import dev.atom.voice.config.AtomConfig;
 import dev.atom.voice.fabric.AtomFabricMod;
 import dev.atom.voice.fabric.ui.AtomWidgets.AtomButton;
-import dev.atom.voice.fabric.ui.AtomUiDraw;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 
 import java.util.Locale;
 
 /**
- * Advanced / experimental settings tab (`Додатково`): opts into server-side audio
- * fan-out distance filtering, debug telemetry, and protocol diagnostics.
+ * Advanced / diagnostics tab (`Додатково`): SFU distance filtering toggle,
+ * HUD telemetry toggle, and live protocol/audio/network diagnostics.
  * <p>
  * All changes are persisted to {@code config/atom.properties} via {@link AtomFabricMod#saveConfig()}.
  */
@@ -29,75 +28,76 @@ public final class AdvancedTab implements AtomTab {
         AtomFabricMod mod = ctx.mod();
         AtomConfig cfg = mod.config();
 
-        // Row 1: distance reporting opt-in (controls server-side audio fan-out filtering)
+        // Row 1: toggles
         int btnY = y + 6;
         int btnW = (w - 6) / 2;
         ctx.addWidget().accept(AtomButton.toggleDot(x, btnY, btnW, 20,
-                () -> I18n.tr("Надсилати відстань серверу"),
+                () -> I18n.tr("Фільтр дистанції (SFU)"),
                 () -> cfg.sendDistanceData,
                 () -> { cfg.sendDistanceData = !cfg.sendDistanceData; mod.saveConfig(); }));
 
         ctx.addWidget().accept(AtomButton.toggleDot(x + btnW + 6, btnY, w - btnW - 6, 20,
-                () -> I18n.tr("Дебаг-телеметрія"),
+                () -> I18n.tr("Телеметрія HUD"),
                 () -> cfg.showDebugTelemetry,
                 () -> { cfg.showDebugTelemetry = !cfg.showDebugTelemetry; mod.saveConfig(); }));
 
-        // Row 2: read-only protocol diagnostics
+        // Row 2: live read-only protocol & engine diagnostics pill
         int infoY = y + 34;
-        ctx.addWidget().accept(AtomButton.textPill(x, infoY, w, 16,
-                () -> I18n.tr("Протокол: ") + I18n.tr("Atom SVC/Plasmo") + "  |  " +
-                        I18n.tr("ABI: ") + mod.abiVersion() +
-                        "  |  " + I18n.tr("Нативна бібліотека: ") + (mod.isNativeReady() ? I18n.tr("готова") : I18n.tr("не готова")),
-                true, () -> {}));
-
-        // Row 3: reset to defaults
-        ctx.addWidget().accept(AtomButton.danger(x, y + 60, 120, 20,
-                () -> I18n.tr("Скинути до типових"),
-                () -> true,
+        ctx.addWidget().accept(AtomButton.textPill(x, infoY, w, 18,
                 () -> {
-                    mod.resetConfig();
-                    mod.saveConfig();
-                    ctx.rebuild().run();
-                }));
+                    var hud = mod.client().hud;
+                    String proto = "NONE".equals(hud.activeProtocol) ? I18n.tr("Офлайн") : hud.activeProtocol;
+                    String engine = mod.isNativeReady() ? I18n.tr("готовий") : I18n.tr("не завантажено");
+                    return I18n.tr("Протокол: ") + proto
+                            + "  |  ABI v" + mod.abiVersion()
+                            + "  |  " + I18n.tr("Рушій: ") + engine;
+                },
+                true, () -> {}));
     }
 
     @Override
     public void render(GuiGraphicsExtractor g, Font font, AtomFabricMod mod, int x, int y, int w, int h, int mouseX, int mouseY) {
-        AtomConfig cfg = mod.config();
-
-        int ty = y + 84;
-        int line = 13;
-
-        // Telemetry header
-        g.text(font, I18n.tr("Жива телеметрія"), x, ty, AtomUiDraw.TEXT_PRIMARY, true);
-        ty += line;
-
-        // Microphone VU level
-        float vu = mod.pollLiveVuLevel();
-        g.text(font, I18n.tr("Мікрофон VU: ") + String.format(Locale.ROOT, "%.2f", vu), x, ty, AtomUiDraw.TEXT_MUTED, true);
-        ty += line;
-
-        // Speech probability
-        float speech = mod.pollSpeechProbability();
-        g.text(font, I18n.tr("Ймовірність мовлення: ") + String.format(Locale.ROOT, "%.2f", speech), x, ty, AtomUiDraw.TEXT_MUTED, true);
-        ty += line;
-
-        // Network stats from client.hud (polled via atom_client_stats each tick)
         var hud = mod.client().hud;
-        g.text(font, I18n.tr("Пінг: ") + hud.udpPingMs + I18n.tr(" мс"), x, ty, AtomUiDraw.TEXT_MUTED, true);
-        ty += line;
-        g.text(font, I18n.tr("Втрати пакетів: ") + String.format(Locale.ROOT, "%.1f%%", hud.packetLossPercent), x, ty, AtomUiDraw.TEXT_MUTED, true);
-        ty += line;
-        g.text(font, I18n.tr("Вх./Вих.: ") + hud.rxBitrateKbps + "/" + hud.txBitrateKbps + I18n.tr(" кб/с"), x, ty, AtomUiDraw.TEXT_MUTED, true);
+        int boxY = y + 60;
+        int boxH = 130;
+        AtomUiDraw.drawMcSlot(g, x, boxY, w, boxH);
+
+        int tx = x + 8;
+        int ty = boxY + 8;
+        int line = 14;
+
+        // Diagnostics header
+        g.text(font, I18n.tr("Діагностика мережі та аудіо"), tx, ty, AtomUiDraw.TEXT_PRIMARY, true);
+        ty += line + 2;
+
+        // Microphone level
+        float vu = mod.pollLiveVuLevel();
+        g.text(font, I18n.tr("Рівень мікрофона: ") + Math.round(vu * 100) + "%", tx, ty, AtomUiDraw.TEXT_MUTED, true);
         ty += line;
 
-        // Distance reporting status
-        g.text(font, I18n.tr("Відстань на сервер: ") + (cfg.sendDistanceData ? I18n.tr("УВІМКНЕНО") : I18n.tr("ВИМКНЕНО")),
-                x, ty, cfg.sendDistanceData ? 0xFF00FF00 : 0xFFFF5555, true);
+        // AI speech detection probability
+        float speech = mod.pollSpeechProbability();
+        g.text(font, I18n.tr("Розпізнавання голосу (AI): ") + Math.round(speech * 100) + "%", tx, ty, AtomUiDraw.TEXT_MUTED, true);
         ty += line;
 
-        // Debug telemetry overlay status
-        g.text(font, I18n.tr("Телеметрія на екрані: ") + (cfg.showDebugTelemetry ? I18n.tr("УВІМКНЕНО") : I18n.tr("ВИМКНЕНО")),
-                x, ty, cfg.showDebugTelemetry ? 0xFF00FF00 : 0xFFFF5555, true);
+        // UDP stats from client.hud
+        g.text(font, I18n.tr("Затримка (UDP): ") + hud.udpPingMs + I18n.tr(" мс"), tx, ty, AtomUiDraw.TEXT_MUTED, true);
+        ty += line;
+        g.text(font, I18n.tr("Втрати пакетів: ") + String.format(Locale.ROOT, "%.1f%%", hud.packetLossPercent), tx, ty, AtomUiDraw.TEXT_MUTED, true);
+        ty += line;
+        g.text(font, I18n.tr("Трафік (RX / TX): ") + hud.rxBitrateKbps + " / " + hud.txBitrateKbps + I18n.tr(" кб/с"), tx, ty, AtomUiDraw.TEXT_MUTED, true);
+        ty += line;
+        g.text(font, I18n.tr("Кодек відео: ") + hud.activeVideoCodec, tx, ty, AtomUiDraw.TEXT_MUTED, true);
+        ty += line;
+
+        // Live UDP connection status
+        boolean offline = "NONE".equals(hud.activeProtocol);
+        String udpLabel = offline
+                ? I18n.tr("Локально")
+                : (hud.udpConnected ? I18n.tr("Підключено") : I18n.tr("Очікування..."));
+        int udpColor = offline
+                ? AtomUiDraw.TEXT_MUTED
+                : (hud.udpConnected ? AtomUiDraw.ACCENT_GREEN : AtomUiDraw.ACCENT_AMBER);
+        g.text(font, I18n.tr("UDP-з'єднання: ") + udpLabel, tx, ty, udpColor, true);
     }
 }
