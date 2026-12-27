@@ -235,7 +235,7 @@ jobs:
         shell: bash
         run: |
           VER="${GITHUB_REF_NAME#v}"
-          VTYPE="release"
+          VTYPE="beta"
           case "$VER" in
             *-beta*)  VTYPE="beta" ;;
             *-alpha*) VTYPE="alpha" ;;
@@ -293,7 +293,7 @@ jobs:
         shell: bash
         run: |
           VER="${GITHUB_REF_NAME#v}"
-          VTYPE="release"
+          VTYPE="beta"
           case "$VER" in
             *-beta*)  VTYPE="beta" ;;
             *-alpha*) VTYPE="alpha" ;;
