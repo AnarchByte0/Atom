@@ -160,12 +160,17 @@ jobs:
           fi
           tar -xf /tmp/freebsd-base.txz -C /tmp/freebsd-sysroot ./usr/include ./usr/lib ./lib
           rm -f /tmp/freebsd-base.txz
-          echo "CFLAGS_x86_64_unknown_freebsd=--sysroot=/tmp/freebsd-sysroot -isystem /tmp/freebsd-sysroot/usr/include" >> "$GITHUB_ENV"
-          echo "CXXFLAGS_x86_64_unknown_freebsd=--sysroot=/tmp/freebsd-sysroot -isystem /tmp/freebsd-sysroot/usr/include" >> "$GITHUB_ENV"
-          echo "CFLAGS=--sysroot=/tmp/freebsd-sysroot -isystem /tmp/freebsd-sysroot/usr/include" >> "$GITHUB_ENV"
-          echo "CXXFLAGS=--sysroot=/tmp/freebsd-sysroot -isystem /tmp/freebsd-sysroot/usr/include" >> "$GITHUB_ENV"
-          echo "TARGET_CFLAGS=--sysroot=/tmp/freebsd-sysroot -isystem /tmp/freebsd-sysroot/usr/include" >> "$GITHUB_ENV"
-          echo "EXTRA_RUSTFLAGS=-C link-arg=--sysroot=/tmp/freebsd-sysroot" >> "$GITHUB_ENV"
+          for f in /tmp/freebsd-sysroot/usr/lib/*.so; do
+            if [ -f "$f" ] && [ ! -L "$f" ] && head -c 64 "$f" | grep -q "GROUP"; then
+              sed -i 's|/lib/|/tmp/freebsd-sysroot/lib/|g; s|/usr/lib/|/tmp/freebsd-sysroot/usr/lib/|g' "$f"
+            fi
+          done
+          echo "CFLAGS_x86_64_unknown_freebsd=-isystem /tmp/freebsd-sysroot/usr/include" >> "$GITHUB_ENV"
+          echo "CXXFLAGS_x86_64_unknown_freebsd=-isystem /tmp/freebsd-sysroot/usr/include" >> "$GITHUB_ENV"
+          echo "CFLAGS=-isystem /tmp/freebsd-sysroot/usr/include" >> "$GITHUB_ENV"
+          echo "CXXFLAGS=-isystem /tmp/freebsd-sysroot/usr/include" >> "$GITHUB_ENV"
+          echo "TARGET_CFLAGS=-isystem /tmp/freebsd-sysroot/usr/include" >> "$GITHUB_ENV"
+          echo "EXTRA_RUSTFLAGS=-L native=/tmp/freebsd-sysroot/usr/lib -L native=/tmp/freebsd-sysroot/lib -C link-arg=-Wl,-rpath-link,/tmp/freebsd-sysroot/lib -C link-arg=-Wl,-rpath-link,/tmp/freebsd-sysroot/usr/lib" >> "$GITHUB_ENV"
 
       - name: Build atom-core cdylib
         shell: bash
