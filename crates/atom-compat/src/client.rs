@@ -15,7 +15,7 @@ use std::time::Duration;
 pub struct CompatUdpClient {
     socket: UdpSocket,
     backend: Box<dyn TransportBackend>,
-    svc_auth_pkt: Option<Vec<u8>>,
+    svc_auth_backend: Option<SvcCompatBackend>,
     seq: u64,
     rx_consumer: Consumer<IncomingVoice>,
     authenticated: Arc<AtomicBool>,
@@ -36,9 +36,12 @@ impl CompatUdpClient {
         } else {
             host.trim()
         };
-        let addr = (host, port)
-            .to_socket_addrs()?
-            .next()
+        let addrs: Vec<std::net::SocketAddr> = (host, port).to_socket_addrs()?.collect();
+        let addr = addrs
+            .iter()
+            .copied()
+            .find(|a| a.is_ipv4())
+            .or_else(|| addrs.first().copied())
             .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "no resolved address"))?;
 
         let bind_addr = if addr.is_ipv6() {
@@ -52,20 +55,18 @@ impl CompatUdpClient {
         let _ = rx_sock.set_read_timeout(Some(Duration::from_millis(50)));
 
         let tx_backend = make_backend(kind, player_uuid, secret_uuid);
-        let svc_auth_pkt = if kind == BackendKind::SvcCompat {
+        let svc_auth_backend = (kind == BackendKind::SvcCompat).then(|| {
             SvcCompatBackend::new(SvcSessionConfig {
                 player_uuid,
                 secret_uuid,
             })
-            .encode_authenticate()
-            .ok()
-        } else {
-            None
-        };
+        });
 
-        // Immediately send SVC Authenticate packet upon UDP connect
-        if let Some(ref auth) = svc_auth_pkt {
-            let _ = socket.send(auth);
+        // Immediately send SVC Authenticate packet upon UDP connect (fresh AES-GCM nonce)
+        if let Some(ref ab) = svc_auth_backend
+            && let Ok(auth) = ab.encode_authenticate()
+        {
+            let _ = socket.send(&auth);
         }
 
         let (mut rx_prod, rx_consumer) = RingBuffer::<IncomingVoice>::new(128);
@@ -161,7 +162,7 @@ impl CompatUdpClient {
         Ok(Self {
             socket,
             backend: tx_backend,
-            svc_auth_pkt,
+            svc_auth_backend,
             seq: 1,
             rx_consumer,
             authenticated,
@@ -180,9 +181,10 @@ impl CompatUdpClient {
 
     pub fn send_keepalive(&mut self) -> Result<(), CompatError> {
         if !self.is_authenticated()
-            && let Some(ref auth) = self.svc_auth_pkt
+            && let Some(ref ab) = self.svc_auth_backend
+            && let Ok(auth) = ab.encode_authenticate()
         {
-            let _ = self.socket.send(auth);
+            let _ = self.socket.send(&auth);
         }
         let pkt = self.backend.encode_keepalive()?;
         let _ = self.socket.send(&pkt);

@@ -52,6 +52,8 @@ import net.minecraft.world.phys.Vec3;
 import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
+import java.net.InetSocketAddress;
+import java.net.SocketAddress;
 import java.nio.ByteBuffer;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -926,19 +928,39 @@ public final class AtomFabricMod implements ClientModInitializer {
         groups.leaveGroup();
     }
 
+    private static String resolveServerHost(Minecraft mc) {
+        try {
+            if (mc != null && mc.getConnection() != null && mc.getConnection().getConnection() != null) {
+                SocketAddress sa = mc.getConnection().getConnection().getRemoteAddress();
+                if (sa instanceof InetSocketAddress isa && isa.getAddress() != null) {
+                    String ip = isa.getAddress().getHostAddress();
+                    if (ip != null && !ip.isBlank()) {
+                        return ip;
+                    }
+                }
+            }
+        } catch (Throwable ignored) {}
+        if (mc != null) {
+            ServerData data = mc.getCurrentServer();
+            if (data != null && data.ip != null && !data.ip.isBlank()) {
+                String raw = data.ip.trim();
+                if (raw.startsWith("[")) {
+                    int end = raw.indexOf(']');
+                    if (end > 1) return raw.substring(1, end);
+                }
+                int colon = raw.lastIndexOf(':');
+                return (colon > 0 && raw.indexOf(':') == colon) ? raw.substring(0, colon) : raw;
+            }
+        }
+        return "127.0.0.1";
+    }
+
     private void onSessionInit(Minecraft mc, SessionInitPayload init) {
         disconnectMultiplayer();
         if (!nativeReady || client == null || client.nativeApi() == null) return;
         String host = init.udpHost();
         if (host == null || host.isBlank()) {
-            ServerData data = mc.getCurrentServer();
-            if (data != null && data.ip != null && !data.ip.isBlank()) {
-                String raw = data.ip.trim();
-                int colon = raw.lastIndexOf(':');
-                host = (colon > 0 && !raw.contains("]")) ? raw.substring(0, colon) : raw;
-            } else {
-                host = "127.0.0.1";
-            }
+            host = resolveServerHost(mc);
         }
         try {
             MemorySegment h = client.nativeApi().clientCreateAddr(
@@ -946,6 +968,7 @@ public final class AtomFabricMod implements ClientModInitializer {
             if (!h.equals(MemorySegment.NULL)) {
                 this.udpClientHandle = h;
                 this.client.hud.activeProtocol = "ATOM";
+                this.client.hud.udpEndpoint = host + ":" + init.udpPort();
                 this.client.hud.udpConnected = true;
                 if (!loopbackHandle.equals(MemorySegment.NULL)) {
                     client.nativeApi().loopbackSetOpusMode(loopbackHandle, true);
@@ -1015,16 +1038,36 @@ public final class AtomFabricMod implements ClientModInitializer {
     private void onSvcSecret(Minecraft mc, SvcSecretPayload secret) {
         if (!nativeReady || client == null || client.nativeApi() == null) return;
         disconnectMultiplayer();
-        String host = secret.voiceHost();
-        if (host == null || host.isBlank()) {
-            ServerData data = mc.getCurrentServer();
-            if (data != null && data.ip != null && !data.ip.isBlank()) {
-                String raw = data.ip.trim();
-                int colon = raw.lastIndexOf(':');
-                host = (colon > 0 && !raw.contains("]")) ? raw.substring(0, colon) : raw;
+        String host = secret.voiceHost() == null ? "" : secret.voiceHost().trim();
+        int port = secret.serverPort();
+        if (!host.isEmpty()) {
+            if (host.startsWith("[")) {
+                int end = host.indexOf(']');
+                if (end > 1) {
+                    String hostPart = host.substring(1, end);
+                    if (end + 2 <= host.length() && host.charAt(end + 1) == ':') {
+                        try {
+                            int parsed = Integer.parseInt(host.substring(end + 2).trim());
+                            if (parsed > 0 && parsed <= 65535) port = parsed;
+                        } catch (NumberFormatException ignored) {}
+                    }
+                    host = hostPart;
+                }
             } else {
-                host = "127.0.0.1";
+                int colon = host.lastIndexOf(':');
+                if (colon > 0 && host.indexOf(':') == colon) {
+                    try {
+                        int parsed = Integer.parseInt(host.substring(colon + 1).trim());
+                        if (parsed > 0 && parsed <= 65535) {
+                            port = parsed;
+                            host = host.substring(0, colon).trim();
+                        }
+                    } catch (NumberFormatException ignored) {}
+                }
             }
+        }
+        if (host.isEmpty() || "0.0.0.0".equals(host) || "::".equals(host) || "*".equals(host)) {
+            host = resolveServerHost(mc);
         }
         try {
             if (secret.voiceChatDistance() > 0) {
@@ -1032,10 +1075,11 @@ public final class AtomFabricMod implements ClientModInitializer {
             }
             groups.setGroupsEnabled(secret.groupsEnabled());
             MemorySegment h = client.nativeApi().compatCreate(
-                    0, host, secret.serverPort(), uuidToBytes(secret.playerUuid()), secret.secret());
+                    0, host, port, uuidToBytes(secret.playerUuid()), secret.secret());
             if (!h.equals(MemorySegment.NULL)) {
                 this.compatClientHandle = h;
                 this.client.hud.activeProtocol = "SVC";
+                this.client.hud.udpEndpoint = host + ":" + port;
                 this.client.hud.udpConnected = false;
                 if (webcam.isRunning()) {
                     webcam.stop(client.nativeApi());
@@ -1045,7 +1089,7 @@ public final class AtomFabricMod implements ClientModInitializer {
                 }
                 client.nativeApi().compatSendKeepalive(h);
                 System.out.println("[Atom] Connected standalone SVC 2.6.x (AES-128-GCM + Opus) to "
-                        + host + ":" + secret.serverPort());
+                        + host + ":" + port);
             }
         } catch (Throwable t) {
             System.out.println("[Atom] SVC compat connect failed: " + t.getMessage());
@@ -1163,6 +1207,7 @@ public final class AtomFabricMod implements ClientModInitializer {
         compatClientHandle = MemorySegment.NULL;
         if (client != null) {
             client.hud.activeProtocol = "NONE";
+            client.hud.udpEndpoint = "";
             client.hud.udpConnected = false;
             client.hud.udpPingMs = 0;
             client.hud.packetLossPercent = 0f;

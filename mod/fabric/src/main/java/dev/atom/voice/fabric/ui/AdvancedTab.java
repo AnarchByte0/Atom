@@ -98,6 +98,9 @@ public final class AdvancedTab implements AtomTab {
         int udpColor = offline
                 ? AtomUiDraw.TEXT_MUTED
                 : (hud.udpConnected ? AtomUiDraw.ACCENT_GREEN : AtomUiDraw.ACCENT_AMBER);
-        g.text(font, I18n.tr("UDP-з'єднання: ") + udpLabel, tx, ty, udpColor, true);
+        String epSuffix = (!offline && hud.udpEndpoint != null && !hud.udpEndpoint.isEmpty())
+                ? " (" + hud.udpEndpoint + ")"
+                : "";
+        g.text(font, AtomUiDraw.truncate(font, I18n.tr("UDP-з'єднання: ") + udpLabel + epSuffix, w - 16), tx, ty, udpColor, true);
     }
 }
