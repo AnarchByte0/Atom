@@ -164,7 +164,7 @@ public final class AtomFabricServerMod implements ModInitializer {
                                                             .reduce((a, b) -> a + ", " + b).orElse("");
                                             ctx.getSource().sendSuccess(() -> Component.literal(msg), false);
                                             return zones.size();
-                                        })))));
+                                        }))));
         });
 
         ServerPlayNetworking.registerGlobalReceiver(ClientHelloPayload.TYPE, (payload, context) -> {
