@@ -1,4 +1,4 @@
-use crate::rate_limit::PeerRateLimiter;
+use crate::rate_limit::{PeerRateLimiter, TokenBucket};
 use atom_protocol::{
     CodecCaps, CoalescedBatch, Direction, Feedback, HEADER_LEN, MAX_UDP_PAYLOAD, MediaMeta,
     PROTOCOL_VERSION, PacketEnvelope, PacketHeader, PacketType, ReplayWindow, RotatingCipher,
@@ -21,6 +21,10 @@ pub struct SfuConfig {
     pub max_speakers_per_viewer: usize,
     pub high_px_threshold: u16,
     pub mid_px_threshold: u16,
+    /// Per-player sustained video bitrate cap in kbps (`0` = unlimited).
+    pub max_player_bitrate_kbps: u32,
+    /// Total server-wide video egress cap in Mbps (`0` = unlimited).
+    pub max_server_bitrate_mbps: u32,
 }
 
 impl Default for SfuConfig {
@@ -31,6 +35,8 @@ impl Default for SfuConfig {
             max_speakers_per_viewer: 12,
             high_px_threshold: 120,
             mid_px_threshold: 56,
+            max_player_bitrate_kbps: 400,
+            max_server_bitrate_mbps: 50,
         }
     }
 }
@@ -147,9 +153,22 @@ impl PacketPool {
 struct SfuInner {
     socket: UdpSocket,
     config: SfuConfig,
+    max_speakers_per_viewer: std::sync::atomic::AtomicUsize,
+    max_player_bitrate_kbps: std::sync::atomic::AtomicU32,
+    server_video_limiter: parking_lot::Mutex<Option<TokenBucket>>,
     peers: RwLock<FxHashMap<u16, PeerState>>,
     pool: parking_lot::Mutex<PacketPool>,
     shutdown: Notify,
+}
+
+fn make_server_video_limiter(mbps: u32) -> Option<TokenBucket> {
+    if mbps == 0 {
+        None
+    } else {
+        let sustained = mbps as f64 * 125_000.0; // Mbps -> bytes/sec
+        let burst = (sustained * 1.5).max(32_768.0);
+        Some(TokenBucket::new(burst, sustained))
+    }
 }
 
 #[derive(Clone)]
@@ -173,10 +192,16 @@ impl SfuServer {
         }
         std_sock.set_nonblocking(true)?;
         let socket = UdpSocket::from_std(std_sock)?;
+        let max_speakers = config.max_speakers_per_viewer;
+        let max_player_kbps = config.max_player_bitrate_kbps;
+        let server_limiter = make_server_video_limiter(config.max_server_bitrate_mbps);
         Ok(Self {
             inner: Arc::new(SfuInner {
                 socket,
                 config,
+                max_speakers_per_viewer: std::sync::atomic::AtomicUsize::new(max_speakers),
+                max_player_bitrate_kbps: std::sync::atomic::AtomicU32::new(max_player_kbps),
+                server_video_limiter: parking_lot::Mutex::new(server_limiter),
                 peers: RwLock::new(FxHashMap::default()),
                 pool: parking_lot::Mutex::new(PacketPool::new(128)),
                 shutdown: Notify::new(),
@@ -184,11 +209,37 @@ impl SfuServer {
         })
     }
 
+    /// Dynamically updates speaker limit, per-player video cap (kbps), and server-wide video cap (Mbps).
+    pub fn update_limits(
+        &self,
+        max_speakers_per_viewer: usize,
+        max_player_bitrate_kbps: u32,
+        max_server_bitrate_mbps: u32,
+    ) {
+        use std::sync::atomic::Ordering;
+        self.inner
+            .max_speakers_per_viewer
+            .store(max_speakers_per_viewer.max(1), Ordering::Relaxed);
+        self.inner
+            .max_player_bitrate_kbps
+            .store(max_player_bitrate_kbps, Ordering::Relaxed);
+        *self.inner.server_video_limiter.lock() =
+            make_server_video_limiter(max_server_bitrate_mbps);
+        let mut peers = self.inner.peers.write();
+        for peer in peers.values_mut() {
+            peer.limiter.set_video_kbps(max_player_bitrate_kbps);
+        }
+    }
+
     pub fn local_addr(&self) -> std::io::Result<SocketAddr> {
         self.inner.socket.local_addr()
     }
 
     pub fn register_peer(&self, sender_id: u16, control_key: [u8; 32], key_epoch: u8, codec_caps: CodecCaps) {
+        let player_kbps = self
+            .inner
+            .max_player_bitrate_kbps
+            .load(std::sync::atomic::Ordering::Relaxed);
         let mut peers = self.inner.peers.write();
         peers.insert(
             sender_id,
@@ -200,7 +251,7 @@ impl SfuServer {
                 ctrl_seq: 1,
                 ctrl_nonce: 1,
                 codec_caps,
-                limiter: PeerRateLimiter::default(),
+                limiter: PeerRateLimiter::with_video_kbps(player_kbps),
                 visibility: FxHashMap::default(),
                 congestion_level: 0,
                 video_paused: true,
@@ -341,7 +392,10 @@ impl SfuServer {
             return;
         }
 
-        let max_speakers = self.inner.config.max_speakers_per_viewer;
+        let max_speakers = self
+            .inner
+            .max_speakers_per_viewer
+            .load(std::sync::atomic::Ordering::Relaxed);
         let mut pool = self.inner.pool.lock();
         for (id, viewer) in peers.iter_mut() {
             if *id == header.sender_id || viewer.addr.is_none() {
@@ -421,8 +475,17 @@ impl SfuServer {
             out
         };
 
-        for addr in targets {
-            let _ = self.inner.socket.send_to(raw, addr).await;
+        if !targets.is_empty() {
+            // Check server-wide egress video cap; audio is never throttled by this limiter.
+            let mut srv_lim = self.inner.server_video_limiter.lock();
+            for addr in targets {
+                if let Some(bucket) = srv_lim.as_mut()
+                    && !bucket.allow(raw.len() as f64)
+                {
+                    break;
+                }
+                let _ = self.inner.socket.try_send_to(raw, addr);
+            }
         }
     }
 
@@ -707,5 +770,31 @@ mod tests {
             PacketEnvelope::open_rotating(&peer.control_cipher, Direction::ClientToServer, &p_new).unwrap().2,
             b"new"
         );
+    }
+
+    #[tokio::test]
+    async fn update_limits_shapes_player_and_server_video() {
+        let sfu = SfuServer::bind(SfuConfig {
+            bind_addr: "127.0.0.1:0".parse().unwrap(),
+            max_player_bitrate_kbps: 100,
+            max_server_bitrate_mbps: 1,
+            ..SfuConfig::default()
+        })
+        .await
+        .unwrap();
+        sfu.register_peer(1, [3u8; 32], 0, CodecCaps(CodecCaps::UNIVERSAL_BASELINE));
+        sfu.update_limits(8, 250, 10);
+        assert_eq!(
+            sfu.inner.max_speakers_per_viewer.load(std::sync::atomic::Ordering::Relaxed),
+            8
+        );
+        assert_eq!(
+            sfu.inner.max_player_bitrate_kbps.load(std::sync::atomic::Ordering::Relaxed),
+            250
+        );
+        assert!(sfu.inner.server_video_limiter.lock().is_some());
+
+        sfu.update_limits(8, 0, 0);
+        assert!(sfu.inner.server_video_limiter.lock().is_none());
     }
 }

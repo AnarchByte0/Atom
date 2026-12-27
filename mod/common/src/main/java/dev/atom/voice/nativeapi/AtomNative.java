@@ -54,6 +54,7 @@ public final class AtomNative {
     private final MethodHandle cameraStop;
 
     private final MethodHandle sfuStart;
+    private final MethodHandle sfuSetLimits;
     private final MethodHandle sfuLocalPort;
     private final MethodHandle sfuRegisterPeer;
     private final MethodHandle sfuRemovePeer;
@@ -186,6 +187,8 @@ public final class AtomNative {
 
         this.sfuStart = downcall("atom_sfu_start",
                 FunctionDescriptor.of(ValueLayout.ADDRESS, ValueLayout.JAVA_SHORT));
+        this.sfuSetLimits = optionalDowncall("atom_sfu_set_limits",
+                FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT));
         this.sfuLocalPort = downcall("atom_sfu_local_port",
                 FunctionDescriptor.of(ValueLayout.JAVA_SHORT, ValueLayout.ADDRESS));
         this.sfuRegisterPeer = downcall("atom_sfu_register_peer",
@@ -467,6 +470,15 @@ public final class AtomNative {
 
     public MemorySegment sfuStart(int bindPort) throws Throwable {
         return (MemorySegment) sfuStart.invokeExact((short) bindPort);
+    }
+
+    public int sfuSetLimits(MemorySegment handle, int maxSpeakers, int maxPlayerKbps, int maxServerMbps) {
+        if (sfuSetLimits == null || handle == null || handle.equals(MemorySegment.NULL)) return -1;
+        try {
+            return (int) sfuSetLimits.invokeExact(handle, maxSpeakers, maxPlayerKbps, maxServerMbps);
+        } catch (Throwable t) {
+            return -1;
+        }
     }
 
     public int sfuLocalPort(MemorySegment sfu) throws Throwable {

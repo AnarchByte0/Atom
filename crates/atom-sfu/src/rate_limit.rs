@@ -46,17 +46,40 @@ pub struct PeerRateLimiter {
 
 impl Default for PeerRateLimiter {
     fn default() -> Self {
+        Self::with_video_kbps(400)
+    }
+}
+
+impl PeerRateLimiter {
+    /// Creates a rate limiter whose video bucket enforces `kbps` sustained bitrate
+    /// (`0` = effectively unlimited).
+    pub fn with_video_kbps(kbps: u32) -> Self {
+        let video_bps = if kbps == 0 {
+            TokenBucket::new(100_000_000.0, 100_000_000.0)
+        } else {
+            let sustained = kbps as f64 * 125.0; // kbps -> bytes/sec
+            let burst = (sustained * 1.5).max(8_192.0);
+            TokenBucket::new(burst, sustained)
+        };
         Self {
-            audio_pps: TokenBucket::new(120.0, 80.0),      // up to 80 audio pkts/sec
-            video_bps: TokenBucket::new(250_000.0, 200_000.0), // ~1.6 Mbps burst/sustained
+            audio_pps: TokenBucket::new(120.0, 80.0), // up to 80 audio pkts/sec
+            video_bps,
             control_pps: TokenBucket::new(60.0, 30.0),
             last_pli: None,
             pli_cooldown: Duration::from_millis(500),
         }
     }
-}
 
-impl PeerRateLimiter {
+    pub fn set_video_kbps(&mut self, kbps: u32) {
+        self.video_bps = if kbps == 0 {
+            TokenBucket::new(100_000_000.0, 100_000_000.0)
+        } else {
+            let sustained = kbps as f64 * 125.0;
+            let burst = (sustained * 1.5).max(8_192.0);
+            TokenBucket::new(burst, sustained)
+        };
+    }
+
     pub fn allow_pli(&mut self) -> bool {
         let now = Instant::now();
         match self.last_pli {

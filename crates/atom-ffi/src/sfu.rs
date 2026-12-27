@@ -46,6 +46,28 @@ pub extern "C" fn atom_sfu_start(bind_port: u16) -> *mut SfuHandle {
 /// # Safety
 /// `handle` must be null or a valid pointer returned by `atom_sfu_start`.
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn atom_sfu_set_limits(
+    handle: *mut SfuHandle,
+    max_speakers: u32,
+    max_player_kbps: u32,
+    max_server_mbps: u32,
+) -> i32 {
+    ffi_guard(|| {
+        if handle.is_null() {
+            return AtomStatus::NullPtr as i32;
+        }
+        unsafe {
+            (*handle)
+                .server
+                .update_limits(max_speakers as usize, max_player_kbps, max_server_mbps);
+        }
+        AtomStatus::Ok as i32
+    })
+}
+
+/// # Safety
+/// `handle` must be null or a valid pointer returned by `atom_sfu_start`.
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn atom_sfu_local_port(handle: *const SfuHandle) -> u16 {
     catch_unwind(AssertUnwindSafe(|| {
         if handle.is_null() {
