@@ -310,8 +310,8 @@ public final class AtomHudOverlay {
         if (peakAlpha <= 0 || h <= 0) return;
         for (int i = 0; i < h; i++) {
             float norm = ((i + 0.5f) / h) * 2.0f - 1.0f;
-            float edge = Math.abs(norm);
-            float weight = 0.22f + 0.78f * edge * edge;
+            float center = Math.max(0.0f, 1.0f - norm * norm);
+            float weight = 0.12f + 0.88f * center;
             int a = Math.max(0, Math.min(255, Math.round(peakAlpha * weight)));
             if (a > 0) {
                 g.fill(x, y + i, x + 1, y + i + 1, (a << 24) | rgb);
