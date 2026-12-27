@@ -177,6 +177,8 @@ public final class AtomScreen extends McCompat.AtomBaseScreen {
         g.fill(x + 12, footY - 5, x + CARD_W - 12, footY - 4, AtomUiDraw.BORDER_HI);
 
         String proto = mod.client().hud.activeProtocol;
+        boolean inServer = Minecraft.getInstance().getCurrentServer() != null;
+        boolean udpConn = mod.client().hud.udpConnected;
         String footLeft = !mod.lastError().isEmpty()
                 ? mod.lastError()
                 : (mod.isMicTesting()
@@ -184,13 +186,15 @@ public final class AtomScreen extends McCompat.AtomBaseScreen {
                 : (mod.webcam().isBusy()
                 ? I18n.tr("● Камера зайнята")
                 : (!"NONE".equals(proto)
-                ? I18n.tr("● Підключено (") + proto + ")"
-                : (mod.isNativeReady() ? I18n.tr("● Готово") : I18n.tr("○ Рушій не завантажено")))));
+                ? (udpConn ? I18n.tr("● Підключено (") + proto + ")" : I18n.tr("● Підключення (") + proto + ")...")
+                : (inServer ? I18n.tr("○ Не підключено") : (mod.isNativeReady() ? I18n.tr("● Готово") : I18n.tr("○ Рушій не завантажено"))))));
         int footColor = !mod.lastError().isEmpty()
                 ? AtomUiDraw.ACCENT_RED
-                : (mod.webcam().isBusy()
+                : (mod.webcam().isBusy() || (!"NONE".equals(proto) && !udpConn)
                 ? AtomUiDraw.ACCENT_AMBER
-                : ((mod.isMicTesting() || !"NONE".equals(proto) || mod.isNativeReady()) ? AtomUiDraw.ACCENT_GREEN : AtomUiDraw.TEXT_MUTED));
+                : (("NONE".equals(proto) && inServer)
+                ? AtomUiDraw.ACCENT_RED
+                : ((mod.isMicTesting() || udpConn || mod.isNativeReady()) ? AtomUiDraw.ACCENT_GREEN : AtomUiDraw.TEXT_MUTED)));
         g.text(font, AtomUiDraw.truncate(font, footLeft, 248), x + 14, footY + 6, footColor, true);
 
         renderAtomSuper(g, mouseX, mouseY, partialTick);

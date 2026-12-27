@@ -324,6 +324,12 @@ impl AudioLoopback {
         // out-of-order packets, release in sequence order, conceal gaps.
         const REORDER_MAX: usize = 4;
         let seq = sequence as u64;
+        if let Some(last) = entry.last_seq
+            && last.saturating_sub(seq) > 50
+        {
+            entry.last_seq = None;
+            entry.pending.clear();
+        }
         if entry.last_seq.is_some_and(|last| seq <= last) {
             return; // duplicate or late packet, already played past it
         }
@@ -445,48 +451,54 @@ fn run_loopback_thread(
     mut tx_producer: rtrb::Producer<Vec<u8>>,
     ready_tx: std::sync::mpsc::Sender<Result<(), String>>,
 ) -> Result<(), String> {
-    let in_dev = AudioDeviceManager::input_device_by_index(input_idx)
-        .ok_or_else(|| "No input audio device available".to_string())?;
     let out_dev = AudioDeviceManager::output_device_by_index(output_idx)
         .ok_or_else(|| "No output audio device available".to_string())?;
-
-    let in_cfg = in_dev
-        .default_input_config()
-        .map_err(|e| format!("Input config error: {e}"))?;
     let out_cfg = out_dev
         .default_output_config()
         .map_err(|e| format!("Output config error: {e}"))?;
-
-    let in_ch = in_cfg.channels() as usize;
     let out_ch = out_cfg.channels() as usize;
-    let in_rate = in_cfg.sample_rate().0 as f32;
     let out_rate = out_cfg.sample_rate().0 as f32;
-    let rate_ratio = (in_rate / out_rate).max(0.1);
     params.out_rate_hz.store(out_cfg.sample_rate().0, Ordering::Relaxed);
-    eprintln!(
-        "[Atom][AUDIO] loopback rates: in={}Hz/{}ch out={}Hz/{}ch (peer frames resampled 48000->{})",
-        in_cfg.sample_rate().0,
-        in_ch,
-        out_cfg.sample_rate().0,
-        out_ch,
-        out_cfg.sample_rate().0
-    );
 
     let (mut prod, mut cons) = RingBuffer::<f32>::new(16_384);
-    let mut denoiser = RnNoiseDenoiser::new();
-    let mut vad_analyzer = RnNoiseDenoiser::new();
-    let mut agc = AutomaticGainControl::new();
-    let mut vad_copy: Vec<i16> = Vec::with_capacity(RNNOISE_FRAME_SIZE);
-    let mut hp_meter = HighPass100Hz::default();
-    let mut speech_gate = SpeechGate::default();
-    let mut frame_acc: Vec<i16> = Vec::with_capacity(RNNOISE_FRAME_SIZE);
-    let mut tx_acc: Vec<i16> = Vec::with_capacity(960);
-    let mut tx_codec = ImaAdpcmVoiceCodec::new();
-    let mut tx_opus = OpusVoiceCodec::new();
-    let mut silent_frames: u32 = 0;
-    let p_in = params.clone();
+    let err_fn = |_err| {};
+    let mut rate_ratio = 1.0f32;
+    let mut in_stream: Option<cpal::Stream> = None;
 
-    let mut push_mono = move |sample: f32| {
+    match AudioDeviceManager::input_device_by_index(input_idx)
+        .ok_or_else(|| "No input audio device available".to_string())
+        .and_then(|dev| {
+            let cfg = dev
+                .default_input_config()
+                .map_err(|e| format!("Input config error: {e}"))?;
+            Ok((dev, cfg))
+        }) {
+        Ok((in_dev, in_cfg)) => {
+            let in_ch = in_cfg.channels() as usize;
+            let in_rate = in_cfg.sample_rate().0 as f32;
+            rate_ratio = (in_rate / out_rate).max(0.1);
+            eprintln!(
+                "[Atom][AUDIO] loopback rates: in={}Hz/{}ch out={}Hz/{}ch (peer frames resampled 48000->{})",
+                in_cfg.sample_rate().0,
+                in_ch,
+                out_cfg.sample_rate().0,
+                out_ch,
+                out_cfg.sample_rate().0
+            );
+            let mut denoiser = RnNoiseDenoiser::new();
+            let mut vad_analyzer = RnNoiseDenoiser::new();
+            let mut agc = AutomaticGainControl::new();
+            let mut vad_copy: Vec<i16> = Vec::with_capacity(RNNOISE_FRAME_SIZE);
+            let mut hp_meter = HighPass100Hz::default();
+            let mut speech_gate = SpeechGate::default();
+            let mut frame_acc: Vec<i16> = Vec::with_capacity(RNNOISE_FRAME_SIZE);
+            let mut tx_acc: Vec<i16> = Vec::with_capacity(960);
+            let mut tx_codec = ImaAdpcmVoiceCodec::new();
+            let mut tx_opus = OpusVoiceCodec::new();
+            let mut silent_frames: u32 = 0;
+            let p_in = params.clone();
+
+            let mut push_mono = move |sample: f32| {
         if p_in.muted.load(Ordering::Relaxed) {
             p_in.vu_level_bits.store(0.0f32.to_bits(), Ordering::Relaxed);
             p_in.speech_prob_bits
@@ -578,49 +590,67 @@ fn run_loopback_thread(
         }
     };
 
-    let err_fn = |_err| {};
-    let in_stream = match in_cfg.sample_format() {
-        SampleFormat::F32 => in_dev.build_input_stream(
-            &in_cfg.into(),
-            move |data: &[f32], _| {
-                for frame in data.chunks(in_ch.max(1)) {
-                    let mono = frame.iter().copied().sum::<f32>() / frame.len().max(1) as f32;
-                    push_mono(mono);
+            let built = match in_cfg.sample_format() {
+                SampleFormat::F32 => in_dev.build_input_stream(
+                    &in_cfg.into(),
+                    move |data: &[f32], _| {
+                        for frame in data.chunks(in_ch.max(1)) {
+                            let mono = frame.iter().copied().sum::<f32>() / frame.len().max(1) as f32;
+                            push_mono(mono);
+                        }
+                    },
+                    err_fn,
+                    None,
+                ),
+                SampleFormat::I16 => in_dev.build_input_stream(
+                    &in_cfg.into(),
+                    move |data: &[i16], _| {
+                        for frame in data.chunks(in_ch.max(1)) {
+                            let mono = frame.iter().map(|&s| s as f32 / 32_768.0).sum::<f32>()
+                                / frame.len().max(1) as f32;
+                            push_mono(mono);
+                        }
+                    },
+                    err_fn,
+                    None,
+                ),
+                SampleFormat::U16 => in_dev.build_input_stream(
+                    &in_cfg.into(),
+                    move |data: &[u16], _| {
+                        for frame in data.chunks(in_ch.max(1)) {
+                            let mono = frame
+                                .iter()
+                                .map(|&s| (s as f32 - 32_768.0) / 32_768.0)
+                                .sum::<f32>()
+                                / frame.len().max(1) as f32;
+                            push_mono(mono);
+                        }
+                    },
+                    err_fn,
+                    None,
+                ),
+                other => {
+                    eprintln!("[Atom][AUDIO] input mic unsupported format ({other:?}), continuing in listen-only mode");
+                    Err(cpal::BuildStreamError::StreamConfigNotSupported)
                 }
-            },
-            err_fn,
-            None,
-        ),
-        SampleFormat::I16 => in_dev.build_input_stream(
-            &in_cfg.into(),
-            move |data: &[i16], _| {
-                for frame in data.chunks(in_ch.max(1)) {
-                    let mono = frame.iter().map(|&s| s as f32 / 32_768.0).sum::<f32>()
-                        / frame.len().max(1) as f32;
-                    push_mono(mono);
+            };
+            match built {
+                Ok(s) => {
+                    if let Err(e) = s.play() {
+                        eprintln!("[Atom][AUDIO] input mic unavailable (play error: {e}), continuing in listen-only mode");
+                    } else {
+                        in_stream = Some(s);
+                    }
                 }
-            },
-            err_fn,
-            None,
-        ),
-        SampleFormat::U16 => in_dev.build_input_stream(
-            &in_cfg.into(),
-            move |data: &[u16], _| {
-                for frame in data.chunks(in_ch.max(1)) {
-                    let mono = frame
-                        .iter()
-                        .map(|&s| (s as f32 - 32_768.0) / 32_768.0)
-                        .sum::<f32>()
-                        / frame.len().max(1) as f32;
-                    push_mono(mono);
+                Err(e) => {
+                    eprintln!("[Atom][AUDIO] input mic unavailable ({e}), continuing in listen-only mode");
                 }
-            },
-            err_fn,
-            None,
-        ),
-        other => return Err(format!("Unsupported input sample format: {other:?}")),
+            }
+        }
+        Err(e) => {
+            eprintln!("[Atom][AUDIO] input mic unavailable ({e}), continuing in listen-only mode");
+        }
     }
-    .map_err(|e| format!("Failed to open input stream: {e}"))?;
 
     let p_out = params.clone();
     let out_peers = peers;
@@ -754,9 +784,6 @@ fn run_loopback_thread(
     }
     .map_err(|e| format!("Failed to open output stream: {e}"))?;
 
-    in_stream
-        .play()
-        .map_err(|e| format!("Failed to play input stream: {e}"))?;
     out_stream
         .play()
         .map_err(|e| format!("Failed to play output stream: {e}"))?;

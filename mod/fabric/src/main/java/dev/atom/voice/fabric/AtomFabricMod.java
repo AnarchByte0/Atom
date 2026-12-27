@@ -87,7 +87,10 @@ public final class AtomFabricMod implements ClientModInitializer {
     private MemorySegment udpClientHandle = MemorySegment.NULL;
     private MemorySegment compatClientHandle = MemorySegment.NULL;
     private final Map<UUID, Integer> compatPeerIds = new HashMap<>();
+    private final Map<UUID, Boolean> remoteVoiceConnected = new HashMap<>();
     private final Map<UUID, Long> remoteSpeakingUntilMs = new HashMap<>();
+    private int handshakeRetryTicks = 0;
+    private int handshakeAttempts = 0;
     private final Map<Integer, UUID> compatUuidByPeer = new HashMap<>();
     private final Map<UUID, AtomGroupState.GroupInfo> svcGroups = new LinkedHashMap<>();
     private UUID svcActiveGroupId = null;
@@ -199,6 +202,7 @@ public final class AtomFabricMod implements ClientModInitializer {
                 this::onSvcAddGroup,
                 this::onSvcRemoveGroup,
                 this::onSvcJoinedGroup,
+                this::onSvcPlayerStates,
                 this::onPlasmoPacket
         );
 
@@ -211,6 +215,8 @@ public final class AtomFabricMod implements ClientModInitializer {
 
         ClientPlayConnectionEvents.JOIN.register((handler, sender, mc) -> {
             serverSyncedGroups = false;
+            handshakeRetryTicks = 0;
+            handshakeAttempts = 0;
             try {
                 if (ClientPlayNetworking.canSend(ClientHelloPayload.TYPE)) {
                     ClientPlayNetworking.send(new ClientHelloPayload(1, AtomHandshake.UNIVERSAL_BASELINE));
@@ -521,6 +527,8 @@ public final class AtomFabricMod implements ClientModInitializer {
             client.nativeApi().loopbackSetParams(loopbackHandle, config.microphoneGain, config.masterVolume, rnnoise, muted);
             client.nativeApi().loopbackSetMonitor(loopbackHandle, micTesting);
             client.nativeApi().loopbackSetAgc(loopbackHandle, config.agcEnabled);
+            boolean opus = !compatClientHandle.equals(MemorySegment.NULL) || !udpClientHandle.equals(MemorySegment.NULL);
+            client.nativeApi().loopbackSetOpusMode(loopbackHandle, opus);
         } catch (Throwable ignored) {}
     }
 
@@ -955,6 +963,7 @@ public final class AtomFabricMod implements ClientModInitializer {
         AtomNative api = client.nativeApi();
         if (pk.removed()) {
             remoteVideo.removePeer(pk.peerId());
+            remoteVoiceConnected.remove(pk.playerUuid());
             if (!udpClientHandle.equals(MemorySegment.NULL)) {
                 try { api.clientRemovePeerKey(udpClientHandle, pk.peerId()); } catch (Throwable ignored) {}
             }
@@ -963,6 +972,7 @@ public final class AtomFabricMod implements ClientModInitializer {
             }
         } else {
             remoteVideo.registerPeer(pk.peerId(), pk.playerUuid(), pk.playerName());
+            remoteVoiceConnected.put(pk.playerUuid(), true);
             if (!udpClientHandle.equals(MemorySegment.NULL)) {
                 try { api.clientAddPeerKey(udpClientHandle, pk.peerId(), pk.mediaKey()); } catch (Throwable ignored) {}
             }
@@ -1079,6 +1089,23 @@ public final class AtomFabricMod implements ClientModInitializer {
                 svcActiveGroupId == null ? "" : svcActiveGroupId.toString());
     }
 
+    private void onSvcPlayerStates(List<CompatPayloads.SvcPlayerState> states) {
+        if (states == null) return;
+        for (CompatPayloads.SvcPlayerState st : states) {
+            if (st.uuid() != null) {
+                remoteVoiceConnected.put(st.uuid(), !st.disconnected() && !st.disabled());
+            }
+        }
+    }
+
+    public boolean isVoiceConnected() {
+        return client != null && client.hud.udpConnected;
+    }
+
+    public boolean isPlayerVoiceConnected(UUID id) {
+        return id != null && Boolean.TRUE.equals(remoteVoiceConnected.get(id));
+    }
+
     private void onPlasmoPacket(PlasmoV2Payload packet) {
         if (client != null && "NONE".equals(client.hud.activeProtocol)) {
             client.hud.activeProtocol = "PLASMO";
@@ -1113,7 +1140,10 @@ public final class AtomFabricMod implements ClientModInitializer {
         serverSyncedGroups = false;
         remoteVideo.clear();
         compatPeerIds.clear();
+        remoteVoiceConnected.clear();
         remoteSpeakingUntilMs.clear();
+        handshakeRetryTicks = 0;
+        handshakeAttempts = 0;
         compatUuidByPeer.clear();
         compatRadiusByPeer.clear();
         compatGroupPeers.clear();
@@ -1170,6 +1200,7 @@ public final class AtomFabricMod implements ClientModInitializer {
                     if (client.hud.deafened || loopbackHandle.equals(MemorySegment.NULL)) continue;
                     UUID senderUuid = bytesToUuid(a.senderUuid());
                     if (config.mutedPlayers.contains(senderUuid)) continue;
+                    remoteVoiceConnected.put(senderUuid, true);
                     remoteSpeakingUntilMs.put(senderUuid, tickNowMs + 300L);
                     int peerId = compatPeerIdFor(senderUuid);
                     compatRxPackets++;
@@ -1204,7 +1235,26 @@ public final class AtomFabricMod implements ClientModInitializer {
             return;
         }
 
-        if (udpClientHandle.equals(MemorySegment.NULL)) return;
+        if (udpClientHandle.equals(MemorySegment.NULL)) {
+            if (mc.getCurrentServer() != null && handshakeAttempts < 10) {
+                handshakeRetryTicks++;
+                if (handshakeRetryTicks >= 40) {
+                    handshakeRetryTicks = 0;
+                    handshakeAttempts++;
+                    try {
+                        if (ClientPlayNetworking.canSend(ClientHelloPayload.TYPE)) {
+                            ClientPlayNetworking.send(new ClientHelloPayload(1, AtomHandshake.UNIVERSAL_BASELINE));
+                        } else {
+                            detectCompatProtocol();
+                            if (CompatPayloads.canSendSvcRequest()) {
+                                CompatPayloads.sendSvcRequestSecret();
+                            }
+                        }
+                    } catch (Throwable ignored) {}
+                }
+            }
+            return;
+        }
         tickCounter++;
 
         // 1) Drain outgoing mic audio frames when speaking

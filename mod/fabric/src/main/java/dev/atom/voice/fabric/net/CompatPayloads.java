@@ -8,6 +8,8 @@ import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.resources.Identifier;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.UUID;
 import java.util.function.Consumer;
 
@@ -91,6 +93,7 @@ public final class CompatPayloads {
             Consumer<SvcAddGroupPayload> onSvcAddGroup,
             Consumer<SvcRemoveGroupPayload> onSvcRemoveGroup,
             Consumer<SvcJoinedGroupPayload> onSvcJoinedGroup,
+            Consumer<List<SvcPlayerState>> onSvcPlayerStates,
             Consumer<PlasmoV2Payload> onPlasmoPacket
     ) {
         FabricLoader loader = FabricLoader.getInstance();
@@ -108,6 +111,8 @@ public final class CompatPayloads {
                 PayloadTypeRegistry.clientboundPlay().register(SvcAddGroupPayload.TYPE, SvcAddGroupPayload.CODEC);
                 PayloadTypeRegistry.clientboundPlay().register(SvcRemoveGroupPayload.TYPE, SvcRemoveGroupPayload.CODEC);
                 PayloadTypeRegistry.clientboundPlay().register(SvcJoinedGroupPayload.TYPE, SvcJoinedGroupPayload.CODEC);
+                PayloadTypeRegistry.clientboundPlay().register(SvcPlayerStatePayload.TYPE, SvcPlayerStatePayload.CODEC);
+                PayloadTypeRegistry.clientboundPlay().register(SvcPlayerStatesPayload.TYPE, SvcPlayerStatesPayload.CODEC);
 
                 ClientPlayNetworking.registerGlobalReceiver(SvcSecretPayload.TYPE, (payload, ctx) ->
                         ctx.client().execute(() -> onSvcSecret.accept(payload)));
@@ -117,6 +122,10 @@ public final class CompatPayloads {
                         ctx.client().execute(() -> onSvcRemoveGroup.accept(payload)));
                 ClientPlayNetworking.registerGlobalReceiver(SvcJoinedGroupPayload.TYPE, (payload, ctx) ->
                         ctx.client().execute(() -> onSvcJoinedGroup.accept(payload)));
+                ClientPlayNetworking.registerGlobalReceiver(SvcPlayerStatePayload.TYPE, (payload, ctx) ->
+                        ctx.client().execute(() -> onSvcPlayerStates.accept(List.of(payload.state()))));
+                ClientPlayNetworking.registerGlobalReceiver(SvcPlayerStatesPayload.TYPE, (payload, ctx) ->
+                        ctx.client().execute(() -> onSvcPlayerStates.accept(payload.states())));
 
                 svcRegistered = true;
                 System.out.println("[Atom] Registered built-in SVC 2.6.x handshake + group sync (standalone mode)");
@@ -327,6 +336,68 @@ public final class CompatPayloads {
         public static final StreamCodec<RegistryFriendlyByteBuf, SvcLeaveGroupPayload> CODEC = StreamCodec.of(
                 (buf, p) -> {},
                 buf -> new SvcLeaveGroupPayload()
+        );
+
+        @Override
+        public Type<? extends CustomPacketPayload> type() {
+            return TYPE;
+        }
+    }
+
+    public record SvcPlayerState(boolean disabled, boolean disconnected, UUID uuid, String name, UUID group) {
+        public static SvcPlayerState read(RegistryFriendlyByteBuf buf) {
+            boolean disabled = buf.readBoolean();
+            boolean disconnected = buf.readBoolean();
+            UUID uuid = buf.readUUID();
+            String name = buf.readUtf(32767);
+            UUID group = buf.readBoolean() ? buf.readUUID() : null;
+            return new SvcPlayerState(disabled, disconnected, uuid, name, group);
+        }
+
+        public static void write(RegistryFriendlyByteBuf buf, SvcPlayerState st) {
+            buf.writeBoolean(st.disabled);
+            buf.writeBoolean(st.disconnected);
+            buf.writeUUID(st.uuid);
+            buf.writeUtf(st.name == null ? "" : st.name, 32767);
+            buf.writeBoolean(st.group != null);
+            if (st.group != null) {
+                buf.writeUUID(st.group);
+            }
+        }
+    }
+
+    public record SvcPlayerStatePayload(SvcPlayerState state) implements CustomPacketPayload {
+        public static final Type<SvcPlayerStatePayload> TYPE =
+                new Type<>(Identifier.fromNamespaceAndPath("voicechat", "player_state"));
+        public static final StreamCodec<RegistryFriendlyByteBuf, SvcPlayerStatePayload> CODEC = StreamCodec.of(
+                (buf, p) -> SvcPlayerState.write(buf, p.state),
+                buf -> new SvcPlayerStatePayload(SvcPlayerState.read(buf))
+        );
+
+        @Override
+        public Type<? extends CustomPacketPayload> type() {
+            return TYPE;
+        }
+    }
+
+    public record SvcPlayerStatesPayload(List<SvcPlayerState> states) implements CustomPacketPayload {
+        public static final Type<SvcPlayerStatesPayload> TYPE =
+                new Type<>(Identifier.fromNamespaceAndPath("voicechat", "player_states"));
+        public static final StreamCodec<RegistryFriendlyByteBuf, SvcPlayerStatesPayload> CODEC = StreamCodec.of(
+                (buf, p) -> {
+                    buf.writeInt(p.states.size());
+                    for (SvcPlayerState st : p.states) {
+                        SvcPlayerState.write(buf, st);
+                    }
+                },
+                buf -> {
+                    int count = Math.max(0, Math.min(4096, buf.readInt()));
+                    List<SvcPlayerState> list = new ArrayList<>(count);
+                    for (int i = 0; i < count; i++) {
+                        list.add(SvcPlayerState.read(buf));
+                    }
+                    return new SvcPlayerStatesPayload(list);
+                }
         );
 
         @Override
