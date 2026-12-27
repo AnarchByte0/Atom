@@ -4,6 +4,7 @@ pub mod device;
 pub mod dsp;
 pub mod jitter;
 pub mod loopback;
+pub mod recorder;
 
 pub use codec::{AudioCodec, ImaAdpcmVoiceCodec, Pcm16Codec};
 pub use denoiser::{AudioDenoiser, DenoiserMode, ProDenoiser, RNNOISE_FRAME_SIZE, RnNoiseDenoiser};
@@ -14,6 +15,7 @@ pub use dsp::{
 };
 pub use jitter::{AdaptiveJitterBuffer, JitterPop, wsola_time_stretch};
 pub use loopback::AudioLoopback;
+pub use recorder::MultiTrackRecorder;
 
 use thiserror::Error;
 

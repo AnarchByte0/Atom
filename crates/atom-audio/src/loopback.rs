@@ -2,6 +2,7 @@ use crate::codec::{AudioCodec, ImaAdpcmVoiceCodec, OpusVoiceCodec};
 use crate::denoiser::{AudioDenoiser, RNNOISE_FRAME_SIZE, RnNoiseDenoiser};
 use crate::device::AudioDeviceManager;
 use crate::dsp::{AutomaticGainControl, BinauralHrtf, CaveReverb, CubicResampler, OcclusionLowPass};
+use crate::recorder::MultiTrackRecorder;
 use cpal::SampleFormat;
 use cpal::traits::{DeviceTrait, StreamTrait};
 use parking_lot::Mutex;
@@ -172,6 +173,7 @@ impl SpeechGate {
 pub struct AudioLoopback {
     params: Arc<SharedParams>,
     peers: Arc<Mutex<FxHashMap<u16, PeerPlayback>>>,
+    recorder: Arc<Mutex<Option<MultiTrackRecorder>>>,
     tx_consumer: Consumer<Vec<u8>>,
     worker: Option<thread::JoinHandle<()>>,
 }
@@ -180,9 +182,11 @@ impl AudioLoopback {
     pub fn start(input_idx: Option<usize>, output_idx: Option<usize>) -> Result<Self, String> {
         let params = Arc::new(SharedParams::new());
         let peers = Arc::new(Mutex::new(FxHashMap::default()));
+        let recorder = Arc::new(Mutex::new(None));
         let (tx_producer, tx_consumer) = RingBuffer::<Vec<u8>>::new(64);
         let worker_params = params.clone();
         let worker_peers = peers.clone();
+        let worker_rec = recorder.clone();
         let (ready_tx, ready_rx) = std::sync::mpsc::channel::<Result<(), String>>();
 
         let worker = thread::spawn(move || {
@@ -191,6 +195,7 @@ impl AudioLoopback {
                 output_idx,
                 worker_params,
                 worker_peers,
+                worker_rec,
                 tx_producer,
                 ready_tx.clone(),
             ) {
@@ -202,6 +207,7 @@ impl AudioLoopback {
             Ok(Ok(())) => Ok(Self {
                 params,
                 peers,
+                recorder,
                 tx_consumer,
                 worker: Some(worker),
             }),
@@ -239,6 +245,24 @@ impl AudioLoopback {
         self.params
             .monitor_enabled
             .store(enabled, Ordering::Relaxed);
+    }
+
+    /// Starts multi-track per-player WAV recording in `dir`.
+    pub fn start_recording(&self, dir: &std::path::Path) -> Result<(), String> {
+        let rec = MultiTrackRecorder::start(dir, 48_000)?;
+        *self.recorder.lock() = Some(rec);
+        Ok(())
+    }
+
+    /// Stops and finalizes all open multi-track WAV files.
+    pub fn stop_recording(&self) {
+        if let Some(rec) = self.recorder.lock().take() {
+            rec.finish();
+        }
+    }
+
+    pub fn is_recording(&self) -> bool {
+        self.recorder.lock().is_some()
     }
 
     /// Enables/disables Automatic Microphone Gain Control (AGC).
@@ -361,6 +385,9 @@ impl AudioLoopback {
                 return;
             }
         }
+        if let Some(rec) = self.recorder.lock().as_mut() {
+            rec.record_peer(peer_id, &pcm_i16);
+        }
         self.queue_pcm(entry, &pcm_i16);
     }
 
@@ -403,6 +430,7 @@ fn run_loopback_thread(
     output_idx: Option<usize>,
     params: Arc<SharedParams>,
     peers: Arc<Mutex<FxHashMap<u16, PeerPlayback>>>,
+    recorder: Arc<Mutex<Option<MultiTrackRecorder>>>,
     mut tx_producer: rtrb::Producer<Vec<u8>>,
     ready_tx: std::sync::mpsc::Sender<Result<(), String>>,
 ) -> Result<(), String> {
@@ -477,6 +505,10 @@ fn run_loopback_thread(
 
             if p_in.agc_enabled.load(Ordering::Relaxed) {
                 agc.process_pcm16(&mut frame_acc);
+            }
+
+            if let Some(rec) = recorder.lock().as_mut() {
+                rec.record_local(&frame_acc);
             }
 
             for &s in &frame_acc {
@@ -742,6 +774,7 @@ mod tests {
         let lb = AudioLoopback {
             params,
             peers: peers.clone(),
+            recorder: Arc::new(Mutex::new(None)),
             tx_consumer,
             worker: None,
         };
@@ -768,6 +801,7 @@ mod tests {
         let lb = AudioLoopback {
             params,
             peers: peers.clone(),
+            recorder: Arc::new(Mutex::new(None)),
             tx_consumer,
             worker: None,
         };

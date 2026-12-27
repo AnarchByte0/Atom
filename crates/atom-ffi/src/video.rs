@@ -1,6 +1,7 @@
 use crate::status::{AtomStatus, ffi_guard, ffi_guard_ptr, ffi_guard_void};
 use atom_video::{
-    CameraCapture, CompactYuvCodec, DynamicFpsController, OpenH264Codec, list_camera_devices,
+    AvLipSync, CameraCapture, CompactYuvCodec, DynamicFpsController, LipSyncAction,
+    OpenH264Codec, list_camera_devices,
 };
 use std::collections::HashMap;
 use std::ptr;
@@ -16,6 +17,11 @@ pub struct CameraHandle {
 fn peer_h264_decoders() -> &'static Mutex<HashMap<u16, OpenH264Codec>> {
     static DEC: OnceLock<Mutex<HashMap<u16, OpenH264Codec>>> = OnceLock::new();
     DEC.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn peer_lipsync_map() -> &'static Mutex<HashMap<u16, AvLipSync>> {
+    static LS: OnceLock<Mutex<HashMap<u16, AvLipSync>>> = OnceLock::new();
+    LS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
 #[unsafe(no_mangle)]
@@ -355,12 +361,37 @@ pub unsafe extern "C" fn atom_video_decode_rgba(
     }
 }
 
+/// Evaluates A/V lip-sync for `peer_id`.
+/// Returns `0` (`Display`), `1` (`Hold`), or `-1` (`Drop`).
+#[unsafe(no_mangle)]
+pub extern "C" fn atom_video_lipsync_check(
+    peer_id: u16,
+    video_ts_us: u64,
+    audio_ts_us: u64,
+) -> i32 {
+    ffi_guard(|| {
+        let Ok(mut map) = peer_lipsync_map().lock() else {
+            return 0;
+        };
+        let sync = map.entry(peer_id).or_default();
+        sync.update_audio_ts(audio_ts_us as u32);
+        match sync.classify_video_frame(video_ts_us as u32) {
+            LipSyncAction::Display => 0,
+            LipSyncAction::Hold => 1,
+            LipSyncAction::Drop => -1,
+        }
+    })
+}
+
 /// Removes and frees the cached H.264 decoder for `sender_id`.
 #[unsafe(no_mangle)]
 pub extern "C" fn atom_video_remove_decoder(sender_id: u16) -> i32 {
     ffi_guard(|| {
         if let Ok(mut map) = peer_h264_decoders().lock() {
             map.remove(&sender_id);
+        }
+        if let Ok(mut ls) = peer_lipsync_map().lock() {
+            ls.remove(&sender_id);
         }
         AtomStatus::Ok as i32
     })
@@ -465,5 +496,13 @@ mod tests {
         let map = peer_h264_decoders().lock().unwrap();
         assert!(!map.contains_key(&101));
         assert!(!map.contains_key(&102));
+    }
+
+    #[test]
+    fn lipsync_ffi_returns_display_hold_drop() {
+        assert_eq!(atom_video_lipsync_check(42, 1_020_000, 1_000_000), 0);
+        assert_eq!(atom_video_lipsync_check(42, 1_090_000, 1_000_000), 1);
+        assert_eq!(atom_video_lipsync_check(42, 900_000, 1_000_000), -1);
+        assert_eq!(atom_video_remove_decoder(42), AtomStatus::Ok as i32);
     }
 }

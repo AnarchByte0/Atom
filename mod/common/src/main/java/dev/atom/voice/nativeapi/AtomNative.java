@@ -22,6 +22,10 @@ public final class AtomNative {
     private final MethodHandle loopbackSetOpusMode;
     private final MethodHandle loopbackSetMonitor;
     private final MethodHandle loopbackSetAgc;
+    private final MethodHandle loopbackStartRecording;
+    private final MethodHandle loopbackStopRecording;
+    private final MethodHandle loopbackIsRecording;
+    private final MethodHandle videoLipsyncCheck;
     private final MethodHandle uiPollState;
     private final MemorySegment uiStateBuf = Arena.ofAuto().allocate(16);
     private final MethodHandle loopbackLevel;
@@ -109,6 +113,14 @@ public final class AtomNative {
                 FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_BYTE));
         this.loopbackSetAgc = optionalDowncall("atom_loopback_set_agc",
                 FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_BYTE));
+        this.loopbackStartRecording = optionalDowncall("atom_loopback_start_recording",
+                FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG));
+        this.loopbackStopRecording = optionalDowncall("atom_loopback_stop_recording",
+                FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS));
+        this.loopbackIsRecording = optionalDowncall("atom_loopback_is_recording",
+                FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS));
+        this.videoLipsyncCheck = optionalDowncall("atom_video_lipsync_check",
+                FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.JAVA_SHORT, ValueLayout.JAVA_LONG, ValueLayout.JAVA_LONG));
         this.uiPollState = optionalDowncall("atom_ui_poll_state",
                 FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_FLOAT, ValueLayout.JAVA_FLOAT, ValueLayout.JAVA_BYTE, ValueLayout.JAVA_BYTE, ValueLayout.ADDRESS));
         this.loopbackLevel = downcall("atom_loopback_level",
@@ -293,6 +305,47 @@ public final class AtomNative {
     public int loopbackSetAgc(MemorySegment handle, boolean enabled) throws Throwable {
         if (loopbackSetAgc == null) return 0;
         return (int) loopbackSetAgc.invokeExact(handle, (byte) (enabled ? 1 : 0));
+    }
+
+    /** Starts multi-track per-player WAV recording in `dir`. Returns true if started. */
+    public boolean loopbackStartRecording(MemorySegment handle, Path dir) {
+        if (loopbackStartRecording == null || handle == null || dir == null) return false;
+        byte[] bytes = dir.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment seg = arena.allocate(bytes.length);
+            MemorySegment.copy(bytes, 0, seg, ValueLayout.JAVA_BYTE, 0, bytes.length);
+            return (int) loopbackStartRecording.invokeExact(handle, seg, (long) bytes.length) == STATUS_OK;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /** Stops and finalizes multi-track WAV recording. */
+    public void loopbackStopRecording(MemorySegment handle) {
+        if (loopbackStopRecording == null || handle == null) return;
+        try {
+            int ignored = (int) loopbackStopRecording.invokeExact(handle);
+        } catch (Throwable ignored) {}
+    }
+
+    /** Returns true if multi-track WAV recording is active. */
+    public boolean loopbackIsRecording(MemorySegment handle) {
+        if (loopbackIsRecording == null || handle == null) return false;
+        try {
+            return (int) loopbackIsRecording.invokeExact(handle) == 1;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /** Checks A/V lip-sync for `peerId`: returns 0 (Display), 1 (Hold), or -1 (Drop). */
+    public int videoLipsyncCheck(int peerId, long videoTsUs, long audioTsUs) {
+        if (videoLipsyncCheck == null) return 0;
+        try {
+            return (int) videoLipsyncCheck.invokeExact((short) peerId, videoTsUs, audioTsUs);
+        } catch (Throwable t) {
+            return 0;
+        }
     }
 
     /**

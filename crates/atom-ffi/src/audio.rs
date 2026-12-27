@@ -116,6 +116,61 @@ pub unsafe extern "C" fn atom_loopback_set_params(
     })
 }
 
+/// Starts multi-track per-player WAV recording in the UTF-8 directory `dir_ptr[..dir_len]`.
+///
+/// # Safety
+/// `handle` and `dir_ptr` must be valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn atom_loopback_start_recording(
+    handle: *mut LoopbackHandle,
+    dir_ptr: *const u8,
+    dir_len: usize,
+) -> i32 {
+    ffi_guard(|| {
+        if handle.is_null() || dir_ptr.is_null() {
+            return AtomStatus::NullPtr as i32;
+        }
+        let bytes = unsafe { std::slice::from_raw_parts(dir_ptr, dir_len) };
+        let Ok(dir_str) = std::str::from_utf8(bytes) else {
+            return AtomStatus::InvalidArg as i32;
+        };
+        match unsafe { (*handle).0.start_recording(std::path::Path::new(dir_str)) } {
+            Ok(()) => AtomStatus::Ok as i32,
+            Err(_) => AtomStatus::InvalidArg as i32,
+        }
+    })
+}
+
+/// Stops and finalizes multi-track per-player WAV recording.
+///
+/// # Safety
+/// `handle` must be valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn atom_loopback_stop_recording(handle: *mut LoopbackHandle) -> i32 {
+    ffi_guard(|| {
+        if handle.is_null() {
+            return AtomStatus::NullPtr as i32;
+        }
+        unsafe { (*handle).0.stop_recording() };
+        AtomStatus::Ok as i32
+    })
+}
+
+/// Returns `1` if multi-track recording is active, else `0`.
+///
+/// # Safety
+/// `handle` may be null.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn atom_loopback_is_recording(handle: *const LoopbackHandle) -> i32 {
+    if handle.is_null() {
+        return 0;
+    }
+    catch_unwind(AssertUnwindSafe(|| {
+        if unsafe { (*handle).0.is_recording() } { 1 } else { 0 }
+    }))
+    .unwrap_or(0)
+}
+
 /// Enables/disables Automatic Microphone Gain Control (AGC).
 ///
 /// # Safety
