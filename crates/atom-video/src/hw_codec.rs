@@ -1,3 +1,4 @@
+use crate::av1::Av1Decoder;
 use crate::codec::{CompactYuvCodec, OpenH264Codec, detect_platform_codec_caps};
 use atom_protocol::CodecCaps;
 
@@ -35,9 +36,10 @@ pub fn detect_hw_backend() -> HwVideoBackend {
 }
 
 /// Unified video codec pipeline with automatic fallback:
-/// Hardware/H.264 (`OpenH264Codec`) -> pure-Rust `CompactYuvCodec`.
+/// Hardware / AV1 (`Av1Decoder`) -> H.264 (`OpenH264Codec`) -> pure-Rust `CompactYuvCodec`.
 pub struct VideoCodecPipeline {
     backend: HwVideoBackend,
+    av1: Av1Decoder,
     h264: OpenH264Codec,
     compact: CompactYuvCodec,
 }
@@ -50,6 +52,7 @@ impl Default for VideoCodecPipeline {
 
 impl VideoCodecPipeline {
     pub fn new() -> Self {
+        let av1 = Av1Decoder::new();
         let h264 = OpenH264Codec::new();
         let backend = if h264.is_encoder_available() {
             HwVideoBackend::OpenH264Cpu
@@ -58,6 +61,7 @@ impl VideoCodecPipeline {
         };
         Self {
             backend,
+            av1,
             h264,
             compact: CompactYuvCodec::new(),
         }
@@ -65,6 +69,10 @@ impl VideoCodecPipeline {
 
     pub fn active_backend(&self) -> HwVideoBackend {
         self.backend
+    }
+
+    pub fn is_av1_decode_available(&self) -> bool {
+        self.av1.is_available()
     }
 
     pub fn encode_rgba(&mut self, w: u32, h: u32, rgba: &[u8]) -> Option<Vec<u8>> {
@@ -78,10 +86,14 @@ impl VideoCodecPipeline {
 
     pub fn decode_to_rgba(&mut self, packet: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
         if packet.first() == Some(&CompactYuvCodec::MAGIC) {
-            CompactYuvCodec::decode_to_rgba(packet)
-        } else {
-            self.h264.decode_to_rgba(packet)
+            return CompactYuvCodec::decode_to_rgba(packet);
         }
+        if self.av1.is_available()
+            && let Some(frame) = self.av1.decode_to_rgba(packet)
+        {
+            return Some(frame);
+        }
+        self.h264.decode_to_rgba(packet)
     }
 }
 

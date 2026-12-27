@@ -20,10 +20,14 @@ import java.util.concurrent.ConcurrentHashMap;
 public final class RemoteVideoManager {
     private static final long STALE_TIMEOUT_MS = 2500L;
     private static final int MAX_DECODE_PIXELS = 256 * 256 * 4;
+    // Packed planar YUV420p (I420) is 1.5 bytes/pixel (2.67x smaller than RGBA8888).
+    private static final int MAX_DECODE_YUV = 256 * 256 * 3 / 2;
 
     private final Arena decodeArena = Arena.ofShared();
     private final MemorySegment outW = decodeArena.allocate(ValueLayout.JAVA_INT);
     private final MemorySegment outH = decodeArena.allocate(ValueLayout.JAVA_INT);
+    private final MemorySegment yuvBuf = decodeArena.allocate(MAX_DECODE_YUV);
+    private final byte[] yuvScratch = new byte[MAX_DECODE_YUV];
     private final MemorySegment rgbaBuf = decodeArena.allocate(MAX_DECODE_PIXELS);
     private final byte[] heapScratch = new byte[MAX_DECODE_PIXELS];
 
@@ -94,6 +98,21 @@ public final class RemoteVideoManager {
         if (pv == null || api == null || encoded == null || encoded.length == 0) return;
         this.lastApi = api;
         try {
+            int yuvBytes = api.videoDecodeYuv420ForPeer(senderId, encoded, outW, outH, yuvBuf, MAX_DECODE_YUV);
+            if (yuvBytes > 0) {
+                int w = outW.get(ValueLayout.JAVA_INT, 0);
+                int h = outH.get(ValueLayout.JAVA_INT, 0);
+                int cw = (w + 1) / 2;
+                int ch = (h + 1) / 2;
+                int expectedYuv = w * h + cw * ch * 2;
+                if (w > 0 && h > 0 && yuvBytes >= expectedYuv) {
+                    MemorySegment.copy(yuvBuf, ValueLayout.JAVA_BYTE, 0, yuvScratch, 0, expectedYuv);
+                    uploadYuv420(pv, senderId, w, h, cw, ch, yuvScratch);
+                    return;
+                }
+            }
+
+            // Fallback to RGBA decoder if YUV420 is unavailable or frame format requires it.
             int bytes = api.videoDecodeRgbaForPeer(senderId, encoded, outW, outH, rgbaBuf, MAX_DECODE_PIXELS);
             if (bytes <= 0) return;
             int w = outW.get(ValueLayout.JAVA_INT, 0);
@@ -101,15 +120,7 @@ public final class RemoteVideoManager {
             if (w <= 0 || h <= 0 || w * h * 4 > bytes) return;
             MemorySegment.copy(rgbaBuf, ValueLayout.JAVA_BYTE, 0, heapScratch, 0, bytes);
 
-            Minecraft mc = Minecraft.getInstance();
-            if (pv.texture == null || pv.texW != w || pv.texH != h) {
-                if (pv.texture != null) {
-                    pv.texture.close();
-                }
-                pv.texture = McCompat.createDynamicTexture("atom_remote_" + senderId, pv.textureId, w, h);
-                pv.texW = w;
-                pv.texH = h;
-            }
+            ensureTexture(pv, senderId, w, h);
             NativeImage img = pv.texture.pixels();
             if (img == null) return;
             int i = 0;
@@ -125,6 +136,47 @@ public final class RemoteVideoManager {
             pv.texture.upload();
             pv.lastFrameMs = System.currentTimeMillis();
         } catch (Throwable ignored) {}
+    }
+
+    private void ensureTexture(PeerVideo pv, int senderId, int w, int h) {
+        if (pv.texture == null || pv.texW != w || pv.texH != h) {
+            if (pv.texture != null) {
+                pv.texture.close();
+            }
+            pv.texture = McCompat.createDynamicTexture("atom_remote_" + senderId, pv.textureId, w, h);
+            pv.texW = w;
+            pv.texH = h;
+        }
+    }
+
+    /** Integer BT.601 YUV420p (I420) -> ABGR upload matching `atom_video_yuv.fsh`. */
+    private void uploadYuv420(PeerVideo pv, int senderId, int w, int h, int cw, int ch, byte[] yuv) {
+        ensureTexture(pv, senderId, w, h);
+        NativeImage img = pv.texture.pixels();
+        if (img == null) return;
+        int uOff = w * h;
+        int vOff = uOff + cw * ch;
+        for (int py = 0; py < h; py++) {
+            int yRow = py * w;
+            int cRow = (py >> 1) * cw;
+            for (int px = 0; px < w; px++) {
+                int y = (yuv[yRow + px] & 0xFF) - 16;
+                if (y < 0) y = 0;
+                int cIdx = cRow + (px >> 1);
+                int u = (yuv[uOff + cIdx] & 0xFF) - 128;
+                int v = (yuv[vOff + cIdx] & 0xFF) - 128;
+                int c = y * 298;
+                int r = (c + 409 * v + 128) >> 8;
+                int g = (c - 100 * u - 208 * v + 128) >> 8;
+                int b = (c + 516 * u + 128) >> 8;
+                if (r < 0) r = 0; else if (r > 255) r = 255;
+                if (g < 0) g = 0; else if (g > 255) g = 255;
+                if (b < 0) b = 0; else if (b > 255) b = 255;
+                img.setPixelABGR(px, py, 0xFF000000 | (b << 16) | (g << 8) | r);
+            }
+        }
+        pv.texture.upload();
+        pv.lastFrameMs = System.currentTimeMillis();
     }
 
     /** Returns the active remote video texture for a player entity ID, or null if none / stale. */

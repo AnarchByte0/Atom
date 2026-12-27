@@ -213,13 +213,24 @@ fn rle_decompress(input: &[u8], max_out: usize) -> Option<Vec<u8>> {
     }
 }
 
-/// Detects baseline platform codec capabilities (`H.264` SW always available; HW probes extensible).
+/// Detects baseline platform codec capabilities (`H.264` SW always available; HW & `dav1d` probed at runtime).
 pub fn detect_platform_codec_caps() -> CodecCaps {
-    #[allow(unused_mut)]
     let mut caps = CodecCaps(CodecCaps::H264_SW_ENC | CodecCaps::H264_SW_DEC);
-    #[cfg(target_os = "macos")]
-    {
+    let hw = crate::vulkan_video::probe_hw_video();
+    if hw.h264_hw_enc {
+        caps.0 |= CodecCaps::H264_HW_ENC;
+    }
+    if hw.h264_hw_dec {
         caps.0 |= CodecCaps::H264_HW_DEC;
+    }
+    if hw.av1_hw_enc {
+        caps.0 |= CodecCaps::AV1_HW_ENC;
+    }
+    if hw.av1_hw_dec {
+        caps.0 |= CodecCaps::AV1_HW_DEC;
+    }
+    if crate::av1::is_dav1d_available() {
+        caps.0 |= CodecCaps::AV1_DAV1D_DEC;
     }
     caps
 }

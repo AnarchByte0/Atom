@@ -1,5 +1,6 @@
 package dev.atom.voice.neoforge;
 
+import com.mojang.blaze3d.platform.InputConstants;
 import dev.atom.voice.AtomClientCore;
 import dev.atom.voice.config.AtomConfig;
 import dev.atom.voice.nativeapi.AtomNative;
@@ -10,9 +11,11 @@ import dev.atom.voice.neoforge.net.AtomNeoForgePayloads.SessionInitPayload;
 import dev.atom.voice.net.AtomHandshake;
 import dev.atom.voice.ui.AtomGroupState;
 import dev.atom.voice.ui.AtomHudState;
+import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ServerData;
 import net.minecraft.network.protocol.common.ServerboundCustomPayloadPacket;
+import net.minecraft.resources.Identifier;
 import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
 import net.neoforged.neoforge.common.NeoForge;
@@ -23,25 +26,46 @@ import java.lang.foreign.ValueLayout;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Consumer;
 
 /**
- * Client-side NeoForge 26.2–26.4.x runtime adapter for Atom.
- * Mirrors Fabric Client's live UDP audio TX/RX, RNNoise + neural speech gate, and telemetry.
+ * Client-side NeoForge 26.2-26.4.x runtime adapter for Atom.
+ * Mirrors Fabric Client's live UDP audio TX/RX, RNNoise + AGC + neural speech gate,
+ * keybinds (Mute/Deafen/Camera/PTT/Whisper), YUV420 decoder state, lip-sync hook, and telemetry.
  */
 public final class AtomNeoForgeClient {
+    private static final int MAX_DECODE_YUV = 256 * 256 * 3 / 2;
+
+    private final Path configFile;
     private final AtomConfig config = new AtomConfig();
     private final AtomGroupState groups = new AtomGroupState();
     private final AtomClientCore core;
     private final Arena netArena = Arena.ofShared();
     private final MemorySegment txAudioScratch = netArena.allocate(4096);
+    private final MemorySegment outW = netArena.allocate(ValueLayout.JAVA_INT);
+    private final MemorySegment outH = netArena.allocate(ValueLayout.JAVA_INT);
+    private final MemorySegment yuvScratch = netArena.allocate(MAX_DECODE_YUV);
+    private final float[] uiAnimState = new float[4];
+
+    private KeyMapping keyMute;
+    private KeyMapping keyDeafen;
+    private KeyMapping keyCamera;
+    private KeyMapping keyPtt;
+    private KeyMapping keyWhisper;
+
     private volatile boolean nativeReady = false;
+    private volatile boolean speaking = false;
+    private volatile boolean whispering = false;
     private volatile MemorySegment udpClient = MemorySegment.NULL;
     private volatile MemorySegment loopback = MemorySegment.NULL;
     private int tickCounter = 0;
 
     public AtomNeoForgeClient(Path gameDir) {
-        this.config.load(gameDir.resolve("config").resolve("atom.properties"));
+        this.configFile = gameDir.resolve("config").resolve("atom.properties");
+        this.config.load(this.configFile);
         this.core = new AtomClientCore(gameDir);
+        this.core.hud.denoiserMode = this.config.denoiserMode;
+        this.core.hud.cameraEnabled = this.config.videoEnabled;
         try {
             core.initLocalOrDownload();
             core.nativeApi().verifyAbiVersion();
@@ -53,6 +77,21 @@ public final class AtomNeoForgeClient {
         NeoForge.EVENT_BUS.addListener(this::onJoinServer);
         NeoForge.EVENT_BUS.addListener(this::onLeaveServer);
         NeoForge.EVENT_BUS.addListener(this::onClientTick);
+    }
+
+    public void registerKeys(Consumer<KeyMapping> registrar) {
+        KeyMapping.Category category = KeyMapping.Category.register(
+                Identifier.fromNamespaceAndPath(AtomNeoForgeMod.MOD_ID, "category"));
+        this.keyMute = new KeyMapping("key.atom.toggle_mute", InputConstants.KEY_M, category);
+        this.keyDeafen = new KeyMapping("key.atom.toggle_deafen", InputConstants.KEY_H, category);
+        this.keyCamera = new KeyMapping("key.atom.toggle_camera", InputConstants.KEY_N, category);
+        this.keyPtt = new KeyMapping("key.atom.push_to_talk", InputConstants.KEY_CAPSLOCK, category);
+        this.keyWhisper = new KeyMapping("key.atom.whisper", InputConstants.KEY_LALT, category);
+        registrar.accept(keyMute);
+        registrar.accept(keyDeafen);
+        registrar.accept(keyCamera);
+        registrar.accept(keyPtt);
+        registrar.accept(keyWhisper);
     }
 
     private void onJoinServer(ClientPlayerNetworkEvent.LoggingIn event) {
@@ -142,26 +181,75 @@ public final class AtomNeoForgeClient {
         groups.replaceFromServer(list, sync.activeGroupId());
     }
 
+    private void handleKeybinds() {
+        if (keyMute != null) {
+            while (keyMute.consumeClick()) {
+                core.hud.micMuted = !core.hud.micMuted;
+                syncLoopbackParams();
+            }
+        }
+        if (keyDeafen != null) {
+            while (keyDeafen.consumeClick()) {
+                core.hud.deafened = !core.hud.deafened;
+                syncLoopbackParams();
+            }
+        }
+        if (keyCamera != null) {
+            while (keyCamera.consumeClick()) {
+                config.videoEnabled = !config.videoEnabled;
+                core.hud.cameraEnabled = config.videoEnabled;
+                config.save(configFile);
+            }
+        }
+        whispering = keyWhisper != null && keyWhisper.isDown();
+    }
+
+    private void syncLoopbackParams() {
+        if (!nativeReady || core.nativeApi() == null || loopback.equals(MemorySegment.NULL)) return;
+        try {
+            boolean rnnoise = config.denoiserMode != AtomHudState.DenoiserMode.OFF;
+            core.nativeApi().loopbackSetParams(loopback, config.microphoneGain, config.masterVolume, rnnoise, core.hud.micMuted || core.hud.deafened);
+            core.nativeApi().loopbackSetAgc(loopback, config.agcEnabled);
+        } catch (Throwable ignored) {}
+    }
+
     private void onClientTick(ClientTickEvent.Post event) {
+        handleKeybinds();
         if (!nativeReady || udpClient.equals(MemorySegment.NULL) || core.nativeApi() == null) return;
         AtomNative api = core.nativeApi();
         tickCounter++;
 
-        // 1) Drain outgoing mic audio frames when speaking (neural speech gate + VAD threshold)
-        if (!loopback.equals(MemorySegment.NULL) && !core.hud.micMuted && !core.hud.deafened) {
+        boolean pttDown = keyPtt != null && keyPtt.isDown();
+        boolean voiceAllowed = !core.hud.micMuted && !core.hud.deafened;
+        float voiceLevel = 0.0f;
+
+        // 1) Drain outgoing mic audio frames when speaking (PTT or neural speech gate + VAD threshold)
+        if (!loopback.equals(MemorySegment.NULL) && voiceAllowed) {
             try {
-                boolean speaking = api.loopbackLevel(loopback) >= config.vadThreshold
-                        && api.loopbackSpeechProb(loopback) >= 0.45f;
-                byte mode = groups.activeGroup() != null ? AtomHandshake.AUDIO_MODE_GROUP : 1;
+                float lvl = api.loopbackLevel(loopback);
+                float prob = api.loopbackSpeechProb(loopback);
+                boolean isTalking = pttDown || (lvl >= config.vadThreshold && prob >= 0.45f);
+                this.speaking = isTalking;
+                voiceLevel = isTalking ? Math.max(0.25f, Math.min(1.0f, lvl)) : 0.0f;
+                byte mode = whispering
+                        ? AtomHandshake.AUDIO_MODE_WHISPER
+                        : (groups.activeGroup() != null ? AtomHandshake.AUDIO_MODE_GROUP : AtomHandshake.AUDIO_MODE_NORMAL);
                 for (int i = 0; i < 4; i++) {
                     int n = api.loopbackPollTxAudio(loopback, txAudioScratch, 4096);
                     if (n <= 0) break;
-                    if (speaking) {
+                    if (isTalking) {
                         byte[] pkt = txAudioScratch.asSlice(0, n).toArray(ValueLayout.JAVA_BYTE);
                         api.clientSendAudio(udpClient, mode, pkt);
                     }
                 }
             } catch (Throwable ignored) {}
+        } else {
+            this.speaking = false;
+        }
+
+        // Update Rust-smoothed UI animation state (synced with Fabric).
+        if (!loopback.equals(MemorySegment.NULL)) {
+            api.uiPollState(loopback, 0.05f, voiceLevel, core.hud.micMuted, core.hud.deafened, uiAnimState);
         }
 
         // 2) Poll incoming peer audio frames -> 3D spatial mixer
@@ -197,6 +285,25 @@ public final class AtomNeoForgeClient {
         core.hud.activeProtocol = "NONE";
     }
 
+    /** Decodes a remote peer video frame into the reusable YUV420p off-heap buffer. */
+    public int decodePeerYuv420(int senderId, byte[] encoded) {
+        if (!nativeReady || core.nativeApi() == null || encoded == null || encoded.length == 0) return -1;
+        try {
+            return core.nativeApi().videoDecodeYuv420ForPeer(senderId, encoded, outW, outH, yuvScratch, MAX_DECODE_YUV);
+        } catch (Throwable t) {
+            return -1;
+        }
+    }
+
+    /** Evaluates A/V lip-sync offset for a remote peer via Rust AvLipSync. */
+    public int checkPeerLipSync(int peerId, long videoTsUs, long audioTsUs) {
+        if (!nativeReady || core.nativeApi() == null) return 0;
+        return core.nativeApi().videoLipsyncCheck(peerId, videoTsUs, audioTsUs);
+    }
+
+    public boolean isSpeaking() { return speaking; }
+    public boolean isWhispering() { return whispering; }
+    public float[] uiAnimState() { return uiAnimState; }
     public AtomClientCore core() { return core; }
     public AtomConfig config() { return config; }
     public AtomGroupState groupState() { return groups; }

@@ -167,6 +167,10 @@ impl SfuServer {
             atom_protocol::DEFAULT_RECV_BUF,
             atom_protocol::DEFAULT_SEND_BUF,
         )?;
+        #[cfg(unix)]
+        {
+            let _ = crate::linux_batch::configure_reuse_port(&socket2::Socket::from(std_sock.try_clone()?));
+        }
         std_sock.set_nonblocking(true)?;
         let socket = UdpSocket::from_std(std_sock)?;
         Ok(Self {
@@ -272,9 +276,12 @@ impl SfuServer {
             out
         };
 
-        for (addr, pkt) in outgoing {
-            let _ = self.inner.socket.send_to(&pkt, addr).await;
-            self.inner.pool.lock().recycle(pkt);
+        if !outgoing.is_empty() {
+            let _ = crate::linux_batch::send_batch_async(&self.inner.socket, &outgoing).await;
+            let mut pool = self.inner.pool.lock();
+            for (_, pkt) in outgoing {
+                pool.recycle(pkt);
+            }
         }
     }
 

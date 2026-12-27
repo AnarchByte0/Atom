@@ -1,3 +1,4 @@
+pub mod av1;
 pub mod camera;
 pub mod codec;
 pub mod fragment;
@@ -7,9 +8,11 @@ pub mod motion;
 pub mod pipeline;
 pub mod screen;
 pub mod simulcast;
+pub mod vulkan_video;
 #[cfg(target_os = "windows")]
 mod win_shared_camera;
 
+pub use av1::{Av1Decoder, is_dav1d_available};
 pub use camera::{CameraCapture, apply_rgba_face_mask, list_camera_devices, resize_rgba_cover};
 pub use codec::{
     CompactYuvCodec, EncodedFrame, OpenH264Codec, VideoCodec, detect_platform_codec_caps,
@@ -22,6 +25,7 @@ pub use motion::DynamicFpsController;
 pub use pipeline::{Yuv420Frame, apply_circular_face_mask_and_blur};
 pub use screen::InWorldScreenManager;
 pub use simulcast::{SimulcastEncoder, apply_background_blur_rgba};
+pub use vulkan_video::{HwProbeResult, probe_hw_video};
 
 use thiserror::Error;
 
