@@ -1,9 +1,9 @@
 {
   "schemaVersion": 1,
   "id": "atom",
-  "version": "0.1.4+mc26.2-26.4.x",
+  "version": "0.1.5",
   "name": "Atom",
-  "description": "Next-gen Rust + Vulkan Voice and Video mod for Minecraft (modular GitHub native downloads).",
+  "description": "Crystal-clear 3D proximity voice chat and live overhead webcams for Minecraft, with built-in Simple Voice Chat & Plasmo Voice compatibility.",
   "contact": {
     "homepage": "https://modrinth.com/project/atom-pro",
     "sources": "https://github.com/AnarchByte0/Atom",

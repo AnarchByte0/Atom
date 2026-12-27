@@ -25,7 +25,6 @@ dependencies {
 }
 
 tasks.jar {
-    val mcLabel = property("minecraft_version_label")
-    archiveBaseName.set("${property("archives_base_name")}-${property("mod_version")}+mc${mcLabel}-fabric")
+    archiveBaseName.set("${property("archives_base_name")}-${property("mod_version")}-fabric")
     from(project(":common").sourceSets.main.get().output)
 }

@@ -13,7 +13,7 @@ import urllib.parse
 import urllib.request
 import zipfile
 
-USER_AGENT = "AnarchByte0/Atom-CI/0.1.4 (https://github.com/AnarchByte0/Atom)"
+USER_AGENT = "AnarchByte0/Atom-CI/0.1.5 (https://github.com/AnarchByte0/Atom)"
 MC_VERSION = "26.3"
 MC_LABEL = "26.2-26.4.x"
 FABRIC_LOADER_VERSION = "0.20.1"
@@ -203,7 +203,7 @@ def main() -> None:
     copy_tree(common_classes, fabric_stage)
     copy_tree(fabric_classes, fabric_stage)
     copy_tree(repo / "mod" / "fabric" / "src" / "main" / "resources", fabric_stage)
-    fabric_jar = out_dir / f"atom-{args.version}+mc{MC_LABEL}-fabric.jar"
+    fabric_jar = out_dir / f"atom-{args.version}-fabric.jar"
     package_jar(fabric_stage, fabric_jar)
 
     with zipfile.ZipFile(fabric_jar, "r") as zf:
@@ -223,7 +223,7 @@ def main() -> None:
     copy_tree(common_classes, server_stage)
     copy_tree(server_classes, server_stage)
     copy_tree(repo / "mod" / "server" / "src" / "main" / "resources", server_stage)
-    server_jar = out_dir / f"atom-{args.version}+mc{MC_LABEL}-server.jar"
+    server_jar = out_dir / f"atom-{args.version}-server.jar"
     package_jar(server_stage, server_jar)
     print(f"[ok] {server_jar.name} ({server_jar.stat().st_size:,} bytes)")
 

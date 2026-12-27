@@ -229,6 +229,7 @@ jobs:
             26.2
             26.3
             26.4
+            26.4.1
           loaders: |
             fabric
           files: mods-dist/*-fabric.jar
@@ -258,7 +259,7 @@ jobs:
         run: |
           VERSION="${GITHUB_REF_NAME#v}"
           if [ -z "$VERSION" ] || [ "$VERSION" = "main" ]; then
-            VERSION="0.1.4"
+            VERSION="0.1.5"
           fi
           python3 scripts/ci_build_mods.py --version "$VERSION" --out-dir mods-dist
 
