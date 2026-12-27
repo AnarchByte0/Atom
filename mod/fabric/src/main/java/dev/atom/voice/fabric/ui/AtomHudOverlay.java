@@ -102,7 +102,7 @@ public final class AtomHudOverlay {
             // With camera: above the held-item name text; mic only: closer to the hotbar.
             case ABOVE_HOTBAR, HOTBAR_ONLY -> showCamIcon
                     ? g.guiHeight() - 66 - h
-                    : g.guiHeight() - 28 - h;
+                    : g.guiHeight() - 38 - h;
             case TOP_LEFT, TOP_RIGHT -> MARGIN;
             default -> g.guiHeight() - h - MARGIN;
         };
