@@ -4,7 +4,7 @@ license = "MIT OR Apache-2.0"
 
 [[mods]]
 modId = "atom_server"
-version = "1.0.0"
+version = "1.0.1"
 displayName = "Atom Server"
 description = '''Unified Atom Voice and Video server mod/plugin (Fabric, NeoForge, Paper/Purpur, Velocity).'''
 

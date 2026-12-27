@@ -291,7 +291,7 @@ def main() -> None:
     print(f"[javac] mod/common ({len(common_src)} files)...")
     run_javac("common", common_src, common_classes, [], work_dir)
 
-    # 2. Compile mod/fabric (main + MC-version compatibility shim)
+    # 2. Compile mod/fabric (main + MC-version compatibility shim) + mod/neoforge -> unified JAR
     if args.mc_version.startswith("26.2"):
         compat_name = "mc26_2"
     elif args.mc_version.startswith("26.3"):
@@ -304,18 +304,34 @@ def main() -> None:
     print(f"[javac] mod/fabric ({len(fabric_src)} files, shim={compat_name})...")
     run_javac("fabric", fabric_src, fabric_classes, fabric_cp, work_dir)
 
-    fabric_stage = work_dir / "stage-fabric"
-    copy_tree(common_classes, fabric_stage)
-    copy_tree(fabric_classes, fabric_stage)
-    copy_tree(repo / "mod" / "fabric" / "src" / "main" / "resources", fabric_stage)
-    stamp_fabric_mod_json(fabric_stage, f"{args.version}+mc{args.mc_label}")
-    fabric_jar = out_dir / f"atom-{args.version}+mc{args.mc_label}-fabric.jar"
-    package_jar(fabric_stage, fabric_jar)
+    neoforge_classes = work_dir / "neoforge-classes"
+    neoforge_src = list((repo / "mod" / "neoforge" / "src" / "main" / "java").rglob("*.java"))
+    neoforge_cp = [common_classes, mc_jar, *srv_apis["neoforge"], *lib_jars]
+    print(f"[javac] mod/neoforge ({len(neoforge_src)} files)...")
+    run_javac("neoforge", neoforge_src, neoforge_classes, neoforge_cp, work_dir)
 
-    with zipfile.ZipFile(fabric_jar, "r") as zf:
-        if "fabric.mod.json" not in zf.namelist():
-            raise RuntimeError(f"fabric.mod.json missing from {fabric_jar}")
-    print(f"[ok] {fabric_jar.name} ({fabric_jar.stat().st_size:,} bytes)")
+    client_stage = work_dir / "stage-client"
+    copy_tree(common_classes, client_stage)
+    copy_tree(fabric_classes, client_stage)
+    copy_tree(neoforge_classes, client_stage)
+    copy_tree(repo / "mod" / "fabric" / "src" / "main" / "resources", client_stage)
+    copy_tree(repo / "mod" / "neoforge" / "src" / "main" / "resources", client_stage)
+    stamp_fabric_mod_json(client_stage, f"{args.version}+mc{args.mc_label}")
+    stamp_neoforge_toml(client_stage, f"{args.version}+mc{args.mc_label}")
+    client_jar = out_dir / f"atom-{args.version}+mc{args.mc_label}.jar"
+    package_jar(client_stage, client_jar)
+
+    with zipfile.ZipFile(client_jar, "r") as zf:
+        names = set(zf.namelist())
+        for req in (
+            "fabric.mod.json",
+            "META-INF/neoforge.mods.toml",
+            "dev/atom/voice/fabric/AtomFabricMod.class",
+            "dev/atom/voice/neoforge/AtomNeoForgeMod.class",
+        ):
+            if req not in names:
+                raise RuntimeError(f"Unified client JAR missing entry: {req}")
+    print(f"[ok] {client_jar.name} ({client_jar.stat().st_size:,} bytes) — unified Fabric + NeoForge!")
 
     # 3. Compile ALL 4 server adapters into one universal server JAR
     srv_root = repo / "mod" / "server" / "src" / "main" / "java" / "dev" / "atom" / "voice" / "server"
@@ -361,29 +377,6 @@ def main() -> None:
         if missing:
             raise RuntimeError(f"Universal server JAR missing entries: {missing}")
     print(f"[ok] {server_jar.name} ({server_jar.stat().st_size:,} bytes) — verified all 4 adapters!")
-
-    # 4. Compile mod/neoforge (NeoForge client JAR)
-    neoforge_classes = work_dir / "neoforge-classes"
-    neoforge_src = list((repo / "mod" / "neoforge" / "src" / "main" / "java").rglob("*.java"))
-    neoforge_cp = [common_classes, mc_jar, *srv_apis["neoforge"], *lib_jars]
-    print(f"[javac] mod/neoforge ({len(neoforge_src)} files)...")
-    run_javac("neoforge", neoforge_src, neoforge_classes, neoforge_cp, work_dir)
-
-    neoforge_stage = work_dir / "stage-neoforge"
-    copy_tree(common_classes, neoforge_stage)
-    copy_tree(neoforge_classes, neoforge_stage)
-    copy_tree(repo / "mod" / "neoforge" / "src" / "main" / "resources", neoforge_stage)
-    copy_tree(repo / "mod" / "fabric" / "src" / "main" / "resources" / "assets" / "atom" / "lang", neoforge_stage / "assets" / "atom" / "lang")
-    stamp_neoforge_toml(neoforge_stage, f"{args.version}+mc{args.mc_label}")
-    neoforge_jar = out_dir / f"atom-{args.version}+mc{args.mc_label}-neoforge.jar"
-    package_jar(neoforge_stage, neoforge_jar)
-
-    with zipfile.ZipFile(neoforge_jar, "r") as zf:
-        names = set(zf.namelist())
-        for req in ("META-INF/neoforge.mods.toml", "dev/atom/voice/neoforge/AtomNeoForgeMod.class"):
-            if req not in names:
-                raise RuntimeError(f"NeoForge JAR missing entry: {req}")
-    print(f"[ok] {neoforge_jar.name} ({neoforge_jar.stat().st_size:,} bytes)")
 
     shutil.rmtree(work_dir, ignore_errors=True)
 

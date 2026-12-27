@@ -255,21 +255,8 @@ jobs:
           game-versions: ${{ matrix.game_versions }}
           loaders: |
             fabric
-          files: mods-dist/*-fabric.jar
-
-      - name: Publish NeoForge to Modrinth (MC ${{ matrix.mc_label }})
-        if: env.MODRINTH_TOKEN != '' && env.MODRINTH_PROJECT_ID != ''
-        uses: Kir-Antipov/mc-publish@v3.3
-        with:
-          modrinth-id: ${{ vars.MODRINTH_PROJECT_ID }}
-          modrinth-token: ${{ secrets.MODRINTH_TOKEN }}
-          name: Atom ${{ matrix.mc_label }}-${{ env.VER }} (NeoForge)
-          version: ${{ matrix.mc_label }}-${{ env.VER }}-neoforge
-          version-type: ${{ env.VTYPE }}
-          game-versions: ${{ matrix.game_versions }}
-          loaders: |
             neoforge
-          files: mods-dist/*-neoforge.jar
+          files: mods-dist/atom-*+mc${{ matrix.mc_label }}.jar
 
       - name: Skip Modrinth when secret is not configured
         if: env.MODRINTH_TOKEN == '' || env.MODRINTH_PROJECT_ID == ''
@@ -369,7 +356,7 @@ jobs:
         run: |
           VERSION="${GITHUB_REF_NAME#v}"
           if [ -z "$VERSION" ] || [ "$VERSION" = "main" ]; then
-            VERSION="1.0.0"
+            VERSION="1.0.1"
           fi
           python3 scripts/ci_build_mods.py \
             --version "$VERSION" \
