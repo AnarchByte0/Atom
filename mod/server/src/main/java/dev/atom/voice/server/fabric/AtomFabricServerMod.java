@@ -1,5 +1,7 @@
 package dev.atom.voice.server.fabric;
 
+import com.mojang.brigadier.arguments.DoubleArgumentType;
+import com.mojang.brigadier.arguments.StringArgumentType;
 import dev.atom.voice.server.AtomServerSessionManager;
 import dev.atom.voice.server.AtomWireCodec;
 import dev.atom.voice.server.fabric.AtomFabricServerPayloads.ClientHelloPayload;
@@ -14,6 +16,7 @@ import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.commands.Commands;
+import net.minecraft.commands.arguments.EntityArgument;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
@@ -47,7 +50,74 @@ public final class AtomFabricServerMod implements ModInitializer {
                                             true
                                     );
                                     return ok ? 1 : 0;
-                                }))));
+                                }))
+                        .then(Commands.literal("status")
+                                .executes(ctx -> {
+                                    String msg = sessions.statusSummary();
+                                    ctx.getSource().sendSuccess(() -> Component.literal(msg), false);
+                                    return 1;
+                                }))
+                        .then(Commands.literal("mute")
+                                .then(Commands.argument("player", EntityArgument.player())
+                                        .executes(ctx -> {
+                                            ServerPlayer target = EntityArgument.getPlayer(ctx, "player");
+                                            sessions.mutePlayer(target.getUUID());
+                                            ctx.getSource().sendSuccess(
+                                                    () -> Component.literal("[Atom] Muted " + target.getName().getString()),
+                                                    true
+                                            );
+                                            return 1;
+                                        })))
+                        .then(Commands.literal("unmute")
+                                .then(Commands.argument("player", EntityArgument.player())
+                                        .executes(ctx -> {
+                                            ServerPlayer target = EntityArgument.getPlayer(ctx, "player");
+                                            sessions.unmutePlayer(target.getUUID());
+                                            ctx.getSource().sendSuccess(
+                                                    () -> Component.literal("[Atom] Unmuted " + target.getName().getString()),
+                                                    true
+                                            );
+                                            return 1;
+                                        })))
+                        .then(Commands.literal("zone")
+                                .then(Commands.literal("add")
+                                        .then(Commands.argument("name", StringArgumentType.word())
+                                                .then(Commands.argument("radius", DoubleArgumentType.doubleArg(4.0, 512.0))
+                                                        .executes(ctx -> {
+                                                            String name = StringArgumentType.getString(ctx, "name");
+                                                            double radius = DoubleArgumentType.getDouble(ctx, "radius");
+                                                            var pos = ctx.getSource().getPosition();
+                                                            sessions.addZone(name, pos.x, pos.y, pos.z, radius);
+                                                            ctx.getSource().sendSuccess(
+                                                                    () -> Component.literal("[Atom] Added broadcast zone '" + name + "' (r=" + Math.round(radius) + ")"),
+                                                                    true
+                                                            );
+                                                            return 1;
+                                                        }))))
+                                .then(Commands.literal("remove")
+                                        .then(Commands.argument("name", StringArgumentType.word())
+                                                .executes(ctx -> {
+                                                    String name = StringArgumentType.getString(ctx, "name");
+                                                    boolean removed = sessions.removeZone(name);
+                                                    ctx.getSource().sendSuccess(
+                                                            () -> Component.literal(removed
+                                                                    ? "[Atom] Removed zone '" + name + "'"
+                                                                    : "[Atom] Zone not found: '" + name + "'"),
+                                                            true
+                                                    );
+                                                    return removed ? 1 : 0;
+                                                })))
+                                .then(Commands.literal("list")
+                                        .executes(ctx -> {
+                                            var zones = sessions.listZones();
+                                            String msg = zones.isEmpty()
+                                                    ? "[Atom] No active broadcast zones."
+                                                    : "[Atom] Zones: " + zones.stream()
+                                                            .map(z -> z.name() + "(r=" + Math.round(z.radiusBlocks()) + ")")
+                                                            .reduce((a, b) -> a + ", " + b).orElse("");
+                                            ctx.getSource().sendSuccess(() -> Component.literal(msg), false);
+                                            return zones.size();
+                                        })))));
 
         ServerPlayNetworking.registerGlobalReceiver(ClientHelloPayload.TYPE, (payload, context) -> {
             ServerPlayer player = context.player();

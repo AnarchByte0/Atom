@@ -170,3 +170,59 @@ impl TransportBackend for PlasmoCompatBackend {
         self.encrypt(&plain)
     }
 }
+
+/// Plasmo Voice v2 TCP UDP-secret handshake helper (`[port(u16 BE) | secret_uuid(16B) | player_uuid(16B)]`).
+pub struct PlasmoTcpHandshake;
+
+impl PlasmoTcpHandshake {
+    pub const LEN: usize = 2 + 16 + 16;
+
+    pub fn encode_udp_secret_response(port: u16, cfg: &PlasmoSessionConfig) -> [u8; Self::LEN] {
+        let mut out = [0u8; Self::LEN];
+        out[..2].copy_from_slice(&port.to_be_bytes());
+        out[2..18].copy_from_slice(&cfg.secret_uuid);
+        out[18..34].copy_from_slice(&cfg.player_uuid);
+        out
+    }
+
+    pub fn decode_udp_secret_response(raw: &[u8]) -> Result<(u16, PlasmoSessionConfig), CompatError> {
+        if raw.len() < Self::LEN {
+            return Err(CompatError::TooShort {
+                got: raw.len(),
+                min: Self::LEN,
+            });
+        }
+        let port = u16::from_be_bytes([raw[0], raw[1]]);
+        let mut secret_uuid = [0u8; 16];
+        secret_uuid.copy_from_slice(&raw[2..18]);
+        let mut player_uuid = [0u8; 16];
+        player_uuid.copy_from_slice(&raw[18..34]);
+        Ok((
+            port,
+            PlasmoSessionConfig {
+                player_uuid,
+                secret_uuid,
+            },
+        ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn plasmo_tcp_handshake_roundtrip() {
+        let cfg = PlasmoSessionConfig {
+            player_uuid: [0x11; 16],
+            secret_uuid: [0x22; 16],
+        };
+        let encoded = PlasmoTcpHandshake::encode_udp_secret_response(24454, &cfg);
+        let (port, decoded) =
+            PlasmoTcpHandshake::decode_udp_secret_response(&encoded).expect("decode");
+        assert_eq!(port, 24454);
+        assert_eq!(decoded.player_uuid, cfg.player_uuid);
+        assert_eq!(decoded.secret_uuid, cfg.secret_uuid);
+        assert!(PlasmoTcpHandshake::decode_udp_secret_response(&encoded[..10]).is_err());
+    }
+}

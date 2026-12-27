@@ -1,6 +1,8 @@
 package dev.atom.voice.server;
 
 import dev.atom.voice.AtomClientCore;
+import dev.atom.voice.api.AtomApi;
+import dev.atom.voice.api.AtomEventListener;
 import dev.atom.voice.nativeapi.AtomNative;
 import dev.atom.voice.server.AtomWireCodec.GroupEntry;
 import dev.atom.voice.server.AtomWireCodec.GroupSync;
@@ -50,7 +52,11 @@ public final class AtomServerSessionManager {
     private final Map<UUID, PeerSession> sessions = new ConcurrentHashMap<>();
     private final Map<String, ServerGroup> groups = new ConcurrentHashMap<>();
     private final Map<UUID, String> playerGroup = new ConcurrentHashMap<>();
+    private final java.util.Set<UUID> mutedPlayers = ConcurrentHashMap.newKeySet();
+    private final Map<String, BroadcastZone> broadcastZones = new ConcurrentHashMap<>();
     private final AtomicInteger nextSenderId = new AtomicInteger(1);
+
+    public record BroadcastZone(String name, double x, double y, double z, double radiusBlocks) {}
 
     private volatile AtomNative nativeApi;
     private volatile MemorySegment sfuHandle = MemorySegment.NULL;
@@ -114,7 +120,77 @@ public final class AtomServerSessionManager {
                 + " (maxSpeakers=" + config.maxSpeakersPerViewer
                 + ", playerCap=" + config.maxPlayerBitrateKbps + "kbps"
                 + ", serverCap=" + config.maxServerBitrateMbps + "Mbps)");
+        for (AtomEventListener listener : AtomApi.get().listeners()) {
+            try { listener.onConfigReloaded(); } catch (Throwable ignored) {}
+        }
         return true;
+    }
+
+    public boolean hasPermission(UUID uuid, String node, boolean defaultValue) {
+        return AtomApi.get().hasPermission(uuid, node, defaultValue);
+    }
+
+    public void mutePlayer(UUID uuid) {
+        if (uuid == null) return;
+        mutedPlayers.add(uuid);
+        for (AtomEventListener listener : AtomApi.get().listeners()) {
+            try { listener.onPlayerMuteChanged(uuid, true); } catch (Throwable ignored) {}
+        }
+    }
+
+    public void unmutePlayer(UUID uuid) {
+        if (uuid == null) return;
+        mutedPlayers.remove(uuid);
+        for (AtomEventListener listener : AtomApi.get().listeners()) {
+            try { listener.onPlayerMuteChanged(uuid, false); } catch (Throwable ignored) {}
+        }
+    }
+
+    public boolean isMuted(UUID uuid) {
+        return uuid != null && mutedPlayers.contains(uuid);
+    }
+
+    public void addZone(String name, double x, double y, double z, double radiusBlocks) {
+        if (name == null || name.isBlank()) return;
+        double clamped = Math.max(4.0, Math.min(512.0, radiusBlocks));
+        broadcastZones.put(name.trim().toLowerCase(), new BroadcastZone(name.trim(), x, y, z, clamped));
+    }
+
+    public boolean removeZone(String name) {
+        if (name == null) return false;
+        return broadcastZones.remove(name.trim().toLowerCase()) != null;
+    }
+
+    public List<BroadcastZone> listZones() {
+        return new ArrayList<>(broadcastZones.values());
+    }
+
+    /** Returns the largest active voice radius covering `(x, y, z)`, falling back to `config.maxVoiceDistance`. */
+    public double effectiveVoiceRadius(double x, double y, double z) {
+        double best = config.maxVoiceDistance;
+        for (BroadcastZone zone : broadcastZones.values()) {
+            double dx = x - zone.x();
+            double dy = y - zone.y();
+            double dz = z - zone.z();
+            if (dx * dx + dy * dy + dz * dz <= zone.radiusBlocks() * zone.radiusBlocks()) {
+                best = Math.max(best, zone.radiusBlocks());
+            }
+        }
+        return best;
+    }
+
+    public String statusSummary() {
+        return String.format(
+                "[Atom] SFU=%s port=%d | peers=%d | groups=%d | muted=%d | zones=%d | caps=%dkbps/player, %dMbps/server",
+                isRunning() ? "UP" : "DOWN",
+                sfuPort,
+                sessions.size(),
+                groups.size(),
+                mutedPlayers.size(),
+                broadcastZones.size(),
+                config.maxPlayerBitrateKbps,
+                config.maxServerBitrateMbps
+        );
     }
 
     private void applySfuLimits() {
