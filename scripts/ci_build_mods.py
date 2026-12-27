@@ -181,7 +181,7 @@ def fetch_server_apis(cache_dir: pathlib.Path) -> dict[str, list[pathlib.Path]]:
 
     return {
         "paper": [paper_jar, adv_api_jar, adv_key_jar, exam_api_jar, jb_ann_jar],
-        "velocity": [vel_jar, guice_jar, jakarta_jar, javax_jar, jb_ann_jar],
+        "velocity": [vel_jar, guice_jar, jakarta_jar, javax_jar, adv_api_jar, adv_key_jar, exam_api_jar, jb_ann_jar],
         "neoforge": [nf_universal, nf_loader, nf_bus, jb_ann_jar],
     }
 
