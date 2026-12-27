@@ -4,6 +4,7 @@ import com.mojang.blaze3d.platform.InputConstants;
 import com.mojang.blaze3d.platform.NativeImage;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.math.Axis;
+import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElement;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.GuiPipeline;
@@ -16,7 +17,6 @@ import net.minecraft.client.renderer.texture.ExternalTextureProvider;
 import net.minecraft.client.renderer.texture.TextureResources;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
-import org.lwjgl.glfw.GLFW;
 
 /**
  * Minecraft 26.4 / 26.4.1 compatibility shim.
@@ -36,12 +36,7 @@ public final class McCompat {
     }
 
     public static boolean isMouseButtonDown(Minecraft mc, int button) {
-        try {
-            long handle = mc.getWindow().handle();
-            return handle != 0L && GLFW.glfwGetMouseButton(handle, button) == GLFW.GLFW_PRESS;
-        } catch (Throwable t) {
-            return false;
-        }
+        return false;
     }
 
     public static void blitTextured(
@@ -111,6 +106,10 @@ public final class McCompat {
                 } catch (Throwable ignored) {}
             }
         };
+    }
+
+    public static HudElement wrapHud(java.util.function.Consumer<GuiGraphicsExtractor> renderer) {
+        return renderer::accept;
     }
 
     public abstract static class AtomBaseScreen extends Screen {

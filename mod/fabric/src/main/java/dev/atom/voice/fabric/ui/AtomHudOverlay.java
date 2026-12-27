@@ -4,9 +4,9 @@ import dev.atom.voice.fabric.I18n;
 
 import dev.atom.voice.config.AtomConfig;
 import dev.atom.voice.fabric.AtomFabricMod;
+import dev.atom.voice.fabric.compat.McCompat;
 import dev.atom.voice.ui.AtomHudState;
 import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElement;
-import net.minecraft.client.DeltaTracker;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
@@ -21,7 +21,7 @@ import net.minecraft.client.gui.GuiGraphicsExtractor;
  * - All Sound OFF (Deafened): warm amber-crimson border + top-left amber L-bracket.
  * - Camera ON: pulsing crimson L-bracket on the top-right corner.
  */
-public final class AtomHudOverlay implements HudElement {
+public final class AtomHudOverlay {
     private static final int MARGIN = 8;
     private static final int HOTBAR_W = 182;
     private static final int HOTBAR_H = 22;
@@ -32,8 +32,11 @@ public final class AtomHudOverlay implements HudElement {
     private static float deafenAnim = 0.0f;
     private static long lastFrameMs = 0L;
 
-    @Override
-    public void extractRenderState(GuiGraphicsExtractor g, DeltaTracker deltaTracker) {
+    public HudElement asHudElement() {
+        return McCompat.wrapHud(this::extractRenderState);
+    }
+
+    public void extractRenderState(GuiGraphicsExtractor g) {
         AtomFabricMod mod = AtomFabricMod.get();
         if (mod == null || mod.client() == null) {
             return;

@@ -4,6 +4,7 @@ import com.mojang.blaze3d.platform.InputConstants;
 import com.mojang.blaze3d.platform.NativeImage;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.math.Axis;
+import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElement;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.AbstractWidget;
@@ -83,6 +84,10 @@ public final class McCompat {
             @Override public void upload() { tex.upload(); }
             @Override public void close() { tex.close(); }
         };
+    }
+
+    public static HudElement wrapHud(java.util.function.Consumer<GuiGraphicsExtractor> renderer) {
+        return (g, deltaTracker) -> renderer.accept(g);
     }
 
     public abstract static class AtomBaseScreen extends Screen {

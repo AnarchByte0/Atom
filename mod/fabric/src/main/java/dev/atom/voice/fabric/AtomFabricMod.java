@@ -181,7 +181,7 @@ public final class AtomFabricMod implements ClientModInitializer {
         HudElementRegistry.attachElementAfter(
                 VanillaHudElements.CHAT,
                 Identifier.fromNamespaceAndPath(MOD_ID, "hud_pill"),
-                new AtomHudOverlay()
+                new AtomHudOverlay().asHudElement()
         );
 
         // Register native 3D above-head video RenderLayer on player avatars
