@@ -108,12 +108,17 @@ pub struct AtomClient {
 
 impl AtomClient {
     pub fn connect(config: ClientConfig) -> Result<Self, ClientError> {
-        let bind_addr = if config.server_addr.is_ipv6() {
-            "[::]:0"
+        let bind_addr: std::net::SocketAddr = if config.server_addr.is_ipv6() {
+            "[::]:0".parse().unwrap()
         } else {
-            "0.0.0.0:0"
+            "0.0.0.0:0".parse().unwrap()
         };
-        let socket = UdpSocket::bind(bind_addr)?;
+        // Large kernel buffers: video keyframes + coalesced audio arrive in bursts.
+        let socket = atom_protocol::bind_udp(
+            bind_addr,
+            atom_protocol::DEFAULT_RECV_BUF,
+            atom_protocol::DEFAULT_SEND_BUF,
+        )?;
         socket.connect(config.server_addr)?;
         let rx_sock = socket.try_clone()?;
         let _ = rx_sock.set_read_timeout(Some(Duration::from_millis(50)));
@@ -255,6 +260,8 @@ impl AtomClient {
         screen_px: u16,
         occlusion: u8,
         flags: u8,
+        distance_mm: u32,
+        max_audio_dist_mm: u32,
     ) -> Result<(), ClientError> {
         let (seq, nonce) = self.next_seq_nonce();
         let hdr = PacketHeader {
@@ -271,6 +278,8 @@ impl AtomClient {
                 screen_px,
                 occlusion,
                 flags,
+                distance_mm,
+                max_audio_dist_mm,
             }],
         };
         let pkt = PacketEnvelope::seal(

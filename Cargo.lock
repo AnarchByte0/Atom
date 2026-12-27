@@ -125,6 +125,7 @@ dependencies = [
  "parking_lot",
  "rtrb",
  "rustc-hash 2.1.5",
+ "socket2",
  "thiserror 2.0.24",
 ]
 
@@ -156,6 +157,7 @@ version = "0.1.0"
 dependencies = [
  "chacha20poly1305",
  "getrandom 0.3.4",
+ "socket2",
  "thiserror 2.0.24",
 ]
 
@@ -167,6 +169,7 @@ dependencies = [
  "atom-video",
  "parking_lot",
  "rustc-hash 2.1.5",
+ "socket2",
  "thiserror 2.0.24",
  "tokio",
 ]

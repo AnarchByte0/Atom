@@ -1,6 +1,6 @@
 use crate::{
     Direction, HEADER_LEN, MAX_UDP_PAYLOAD, MediaCipher, NONCE_LEN, PROTOCOL_VERSION, PacketHeader,
-    PacketType, ProtocolError, TAG_LEN,
+    PacketType, ProtocolError, RotatingCipher, TAG_LEN,
 };
 
 /// Capability bitmask sent in `ClientHello` over MC TCP.
@@ -68,6 +68,39 @@ impl PacketEnvelope {
 
     pub fn open(
         cipher: &MediaCipher,
+        direction: Direction,
+        packet: &[u8],
+    ) -> Result<(PacketHeader, u64, Vec<u8>), ProtocolError> {
+        if packet.len() > MAX_UDP_PAYLOAD {
+            return Err(ProtocolError::TooLarge { got: packet.len() });
+        }
+        let min = HEADER_LEN + NONCE_LEN + TAG_LEN;
+        if packet.len() < min {
+            return Err(ProtocolError::TooShort {
+                got: packet.len(),
+                min,
+            });
+        }
+        let header = PacketHeader::decode(&packet[..HEADER_LEN])?;
+        let nonce_bytes: [u8; 8] = packet[HEADER_LEN..HEADER_LEN + NONCE_LEN]
+            .try_into()
+            .unwrap();
+        let explicit_nonce = u64::from_be_bytes(nonce_bytes);
+        let ct = &packet[HEADER_LEN + NONCE_LEN..];
+        let pt = cipher.decrypt(
+            direction,
+            header.sender_id,
+            explicit_nonce,
+            &packet[..HEADER_LEN],
+            ct,
+        )?;
+        Ok((header, explicit_nonce, pt))
+    }
+
+    /// Opens a packet using a dual-epoch [`RotatingCipher`], accepting both the
+    /// current and previous `key_epoch` for zero-drop key rotation.
+    pub fn open_rotating(
+        cipher: &RotatingCipher,
         direction: Direction,
         packet: &[u8],
     ) -> Result<(PacketHeader, u64, Vec<u8>), ProtocolError> {
@@ -223,10 +256,18 @@ pub struct VisibilityEntry {
     pub screen_px: u16,
     pub occlusion: u8,
     pub flags: u8, // bit 0: hidden_by_user, bit 1: world_screen
+    /// Viewer-reported distance to this player in millimeters (0 = unknown).
+    pub distance_mm: u32,
+    /// Viewer's own audio cutoff distance in millimeters: beyond it the
+    /// client's spatial volume is exactly 0, so the SFU may skip sending
+    /// audio to this viewer entirely (0 = unknown / never filter).
+    pub max_audio_dist_mm: u32,
 }
 
 impl VisibilityEntry {
-    pub const LEN: usize = 6;
+    pub const LEN: usize = 14;
+    /// Legacy wire size before distance fields were appended.
+    pub const LEGACY_LEN: usize = 6;
     pub const FLAG_HIDDEN_BY_USER: u8 = 1 << 0;
     pub const FLAG_WORLD_SCREEN: u8 = 1 << 1;
 }
@@ -246,6 +287,8 @@ impl VisibilityUpdate {
             out.extend_from_slice(&e.screen_px.to_be_bytes());
             out.push(e.occlusion);
             out.push(e.flags);
+            out.extend_from_slice(&e.distance_mm.to_be_bytes());
+            out.extend_from_slice(&e.max_audio_dist_mm.to_be_bytes());
         }
         out
     }
@@ -255,21 +298,36 @@ impl VisibilityUpdate {
             return Err(ProtocolError::TooShort { got: 0, min: 1 });
         }
         let count = b[0] as usize;
-        let expected = 1 + count * VisibilityEntry::LEN;
-        if b.len() < expected {
+        // Accept both the current 14-byte entries and legacy 6-byte entries
+        // (older clients send no distance fields -> never filtered server-side).
+        let stride = if b.len() > count * VisibilityEntry::LEN {
+            VisibilityEntry::LEN
+        } else if b.len() > count * VisibilityEntry::LEGACY_LEN {
+            VisibilityEntry::LEGACY_LEN
+        } else {
             return Err(ProtocolError::TooShort {
                 got: b.len(),
-                min: expected,
+                min: 1 + count * VisibilityEntry::LEGACY_LEN,
             });
-        }
+        };
         let mut entries = Vec::with_capacity(count);
         for i in 0..count {
-            let off = 1 + i * VisibilityEntry::LEN;
+            let off = 1 + i * stride;
+            let (distance_mm, max_audio_dist_mm) = if stride == VisibilityEntry::LEN {
+                (
+                    u32::from_be_bytes(b[off + 6..off + 10].try_into().unwrap()),
+                    u32::from_be_bytes(b[off + 10..off + 14].try_into().unwrap()),
+                )
+            } else {
+                (0, 0)
+            };
             entries.push(VisibilityEntry {
                 player_id: u16::from_be_bytes([b[off], b[off + 1]]),
                 screen_px: u16::from_be_bytes([b[off + 2], b[off + 3]]),
                 occlusion: b[off + 4],
                 flags: b[off + 5],
+                distance_mm,
+                max_audio_dist_mm,
             });
         }
         Ok(Self { entries })

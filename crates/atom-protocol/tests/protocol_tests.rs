@@ -150,16 +150,28 @@ fn control_packets_roundtrip() {
                 screen_px: 140,
                 occlusion: 10,
                 flags: 0,
+                distance_mm: 12_500,
+                max_audio_dist_mm: 80_000,
             },
             VisibilityEntry {
                 player_id: 9,
                 screen_px: 0,
                 occlusion: 255,
                 flags: VisibilityEntry::FLAG_HIDDEN_BY_USER,
+                distance_mm: 0,
+                max_audio_dist_mm: 0,
             },
         ],
     };
     assert_eq!(VisibilityUpdate::decode(&vis.encode()).unwrap(), vis);
+
+    // Legacy 6-byte entries (pre-distance) still decode, with distance fields zeroed.
+    let legacy: Vec<u8> = vec![1, 0, 3, 0, 140, 10, 0];
+    let decoded = VisibilityUpdate::decode(&legacy).unwrap();
+    assert_eq!(decoded.entries.len(), 1);
+    assert_eq!(decoded.entries[0].player_id, 3);
+    assert_eq!(decoded.entries[0].distance_mm, 0);
+    assert_eq!(decoded.entries[0].max_audio_dist_mm, 0);
 
     let ctrl = StreamControl {
         opcode: StreamControlOpcode::SetCodec,

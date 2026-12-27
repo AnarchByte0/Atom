@@ -132,6 +132,32 @@ public final class AtomUiDraw {
         return mx >= x && mx <= x + w && my >= y && my <= y + h;
     }
 
+    /**
+     * Vertical side flare: draws a 4px vertical gradient on the left or right edge,
+     * starting from `color` at the vertical center and fading out toward the top
+     * and bottom edges. Gives the card a subtle "center-glowing" side light instead
+     * of a flat top-to-bottom gradient.
+     */
+    public static void drawSideFlare(GuiGraphicsExtractor g, int x, int y, int h, int color, boolean left) {
+        if (h <= 0) return;
+        int cx = h / 2;
+        int alpha = (color >>> 24) & 0xFF;
+        int r = (color >>> 16) & 0xFF;
+        int gg = (color >>> 8) & 0xFF;
+        int b = color & 0xFF;
+        for (int i = 0; i < cx; i++) {
+            int a = (alpha * (cx - i)) / Math.max(1, cx); // strongest at center, fades outward
+            if (a <= 0) continue;
+            int col = (a << 24) | (r << 16) | (gg << 8) | b;
+            int yyUp = cx - i;
+            g.fill(x, y + yyUp, x + 4, y + yyUp + 1, col);
+            int yyDown = cx + i;
+            if (yyDown < h) {
+                g.fill(x, y + yyDown, x + 4, y + yyDown + 1, col);
+            }
+        }
+    }
+
     public static void drawLockIcon(GuiGraphicsExtractor g, int x, int y, int argb) {
         g.fill(x + 2, y, x + 6, y + 1, argb);
         g.fill(x + 1, y + 1, x + 2, y + 4, argb);

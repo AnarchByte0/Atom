@@ -88,29 +88,72 @@ impl CompatUdpClient {
                     secret_uuid,
                 })
             });
+            let mut rx_voice_logs: u32 = 0;
+            let mut rx_err_logs: u32 = 0;
             while rx_run.load(Ordering::Relaxed) {
                 let Ok(n) = rx_sock.recv(&mut buf) else {
                     continue;
                 };
                 if let Some(ref mut s) = svc_rx {
-                    if let Ok(opt) = s.decode_packet(&buf[..n]) {
-                        if s.needs_connection_check {
-                            s.needs_connection_check = false;
-                            if let Ok(cc) = s.encode_connection_check() {
-                                let _ = rx_sock.send(&cc);
+                    match s.decode_packet(&buf[..n]) {
+                        Ok(opt) => {
+                            if s.needs_connection_check {
+                                s.needs_connection_check = false;
+                                if let Ok(cc) = s.encode_connection_check() {
+                                    let _ = rx_sock.send(&cc);
+                                }
+                            }
+                            if s.authenticated {
+                                rx_auth.store(true, Ordering::Relaxed);
+                            }
+                            if let Some(voice) = opt {
+                                if rx_voice_logs < 5 {
+                                    rx_voice_logs += 1;
+                                    eprintln!(
+                                        "[Atom][SVC-RX] voice pkt len={} seq={} dist={:?} whisper={}",
+                                        voice.opus_payload.len(),
+                                        voice.sequence,
+                                        voice.distance,
+                                        voice.whispering
+                                    );
+                                }
+                                let _ = rx_prod.push(voice);
                             }
                         }
-                        if s.authenticated {
-                            rx_auth.store(true, Ordering::Relaxed);
-                        }
-                        if let Some(voice) = opt {
-                            let _ = rx_prod.push(voice);
+                        Err(e) => {
+                            if rx_err_logs < 10 {
+                                rx_err_logs += 1;
+                                eprintln!(
+                                    "[Atom][SVC-RX] decode error ({n}B, head={:02x?}): {e:?}",
+                                    &buf[..n.min(4)]
+                                );
+                            }
                         }
                     }
-                } else if let Some(ref mut p) = pv_rx
-                    && let Ok(Some(voice)) = p.decode_packet(&buf[..n])
-                {
-                    let _ = rx_prod.push(voice);
+                } else if let Some(ref mut p) = pv_rx {
+                    match p.decode_packet(&buf[..n]) {
+                        Ok(Some(voice)) => {
+                            if rx_voice_logs < 5 {
+                                rx_voice_logs += 1;
+                                eprintln!(
+                                    "[Atom][PV-RX] voice pkt len={} seq={}",
+                                    voice.opus_payload.len(),
+                                    voice.sequence
+                                );
+                            }
+                            let _ = rx_prod.push(voice);
+                        }
+                        Ok(None) => {}
+                        Err(e) => {
+                            if rx_err_logs < 10 {
+                                rx_err_logs += 1;
+                                eprintln!(
+                                    "[Atom][PV-RX] decode error ({n}B, head={:02x?}): {e:?}",
+                                    &buf[..n.min(4)]
+                                );
+                            }
+                        }
+                    }
                 }
             }
         });

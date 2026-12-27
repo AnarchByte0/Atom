@@ -89,6 +89,11 @@ pub unsafe extern "C" fn atom_compat_poll_audio(
     out_sender_uuid: *mut u8,
     out_buf: *mut u8,
     out_cap: usize,
+    out_sequence: *mut i64,
+    out_distance: *mut f32,
+    out_whispering: *mut u8,
+    out_position: *mut f64,
+    out_has_position: *mut u8,
 ) -> i32 {
     ffi_guard(|| {
         if handle.is_null() || out_sender_uuid.is_null() || out_buf.is_null() {
@@ -103,6 +108,24 @@ pub unsafe extern "C" fn atom_compat_poll_audio(
         unsafe {
             ptr::copy_nonoverlapping(frame.sender_uuid.as_ptr(), out_sender_uuid, 16);
             ptr::copy_nonoverlapping(frame.opus_payload.as_ptr(), out_buf, frame.opus_payload.len());
+            if !out_sequence.is_null() {
+                *out_sequence = frame.sequence as i64;
+            }
+            if !out_distance.is_null() {
+                *out_distance = frame.distance.unwrap_or(-1.0);
+            }
+            if !out_whispering.is_null() {
+                *out_whispering = u8::from(frame.whispering);
+            }
+            if !out_position.is_null() && !out_has_position.is_null() {
+                match frame.position {
+                    Some(pos) => {
+                        ptr::copy_nonoverlapping(pos.as_ptr(), out_position, 3);
+                        *out_has_position = 1;
+                    }
+                    None => *out_has_position = 0,
+                }
+            }
         }
         frame.opus_payload.len() as i32
     })

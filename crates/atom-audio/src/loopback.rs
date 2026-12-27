@@ -1,7 +1,7 @@
 use crate::codec::{AudioCodec, ImaAdpcmVoiceCodec, OpusVoiceCodec};
 use crate::denoiser::{AudioDenoiser, RNNOISE_FRAME_SIZE, RnNoiseDenoiser};
 use crate::device::AudioDeviceManager;
-use crate::dsp::{BinauralHrtf, CaveReverb, OcclusionLowPass};
+use crate::dsp::{BinauralHrtf, CaveReverb, CubicResampler, OcclusionLowPass};
 use cpal::SampleFormat;
 use cpal::traits::{DeviceTrait, StreamTrait};
 use parking_lot::Mutex;
@@ -40,6 +40,12 @@ struct PeerPlayback {
     hrtf: BinauralHrtf,
     spatial: PeerSpatial,
     samples: VecDeque<f32>,
+    last_seq: Option<u64>,
+    /// Out-of-order sequenced packets held for reordering (SVC AudioPacketBuffer analogue).
+    pending: Vec<(u64, Vec<u8>)>,
+    /// Jitter-buffer state: playback starts after prebuffer, resets after long starvation.
+    started: bool,
+    starve_frames: u32,
 }
 
 impl PeerPlayback {
@@ -52,6 +58,21 @@ impl PeerPlayback {
             hrtf: BinauralHrtf::new(sample_rate),
             spatial: PeerSpatial::default(),
             samples: VecDeque::with_capacity(960 * 6),
+            last_seq: None,
+            pending: Vec::new(),
+            started: false,
+            starve_frames: 0,
+        }
+    }
+
+    fn queue(&mut self, mut samples: Vec<f32>) {
+        self.lowpass.process(&mut samples, self.spatial.occlusion);
+        self.reverb.process(&mut samples, self.spatial.room_size);
+        for s in samples {
+            if self.samples.len() >= 48_000 {
+                self.samples.pop_front();
+            }
+            self.samples.push_back(s);
         }
     }
 }
@@ -60,6 +81,9 @@ impl PeerPlayback {
 struct SharedParams {
     mic_gain_bits: AtomicU32,
     master_vol_bits: AtomicU32,
+    /// Output device sample rate, set by the loopback thread at startup.
+    /// Peer Opus frames are decoded at 48 kHz and resampled to this rate.
+    out_rate_hz: AtomicU32,
     rnnoise_enabled: AtomicBool,
     opus_mode: AtomicBool,
     muted: AtomicBool,
@@ -74,6 +98,7 @@ impl SharedParams {
         Self {
             mic_gain_bits: AtomicU32::new(1.0f32.to_bits()),
             master_vol_bits: AtomicU32::new(1.0f32.to_bits()),
+            out_rate_hz: AtomicU32::new(48_000),
             rnnoise_enabled: AtomicBool::new(true),
             opus_mode: AtomicBool::new(true),
             muted: AtomicBool::new(false),
@@ -201,7 +226,17 @@ impl AudioLoopback {
             .rnnoise_enabled
             .store(rnnoise_enabled, Ordering::Relaxed);
         self.params.muted.store(muted, Ordering::Relaxed);
-        self.params.monitor_enabled.store(!muted, Ordering::Relaxed);
+        // NOTE: monitor (self-hearing) is controlled separately via `set_monitor`.
+        // Deriving it from `muted` here forced callers to zero the master volume
+        // to silence the monitor, which also silenced all remote peers.
+    }
+
+    /// Enables/disables local microphone monitoring (hearing yourself).
+    /// Independent of `master_vol`, which gates remote-peer playback.
+    pub fn set_monitor(&self, enabled: bool) {
+        self.params
+            .monitor_enabled
+            .store(enabled, Ordering::Relaxed);
     }
 
     /// Switches the TX/RX voice codec between IMA-ADPCM (`false`, Atom SFU) and real RFC 6716 Opus (`true`, SVC/Plasmo).
@@ -226,17 +261,84 @@ impl AudioLoopback {
     /// Decodes an incoming peer audio packet (Opus when `opus_mode`, else IMA-ADPCM / PCM16)
     /// and queues it for 3D spatial playback.
     pub fn push_rx_audio(&self, peer_id: u16, encoded: &[u8]) {
+        self.push_rx_audio_sequenced(peer_id, -1, encoded);
+    }
+
+    /// Like `push_rx_audio`, but with the sender packet sequence for loss
+    /// concealment (mirrors SVC's AudioPacketBuffer): sequence gaps insert
+    /// faded PLC frames, duplicates/late packets are dropped.
+    /// `sequence < 0` disables sequence handling.
+    pub fn push_rx_audio_sequenced(&self, peer_id: u16, sequence: i64, encoded: &[u8]) {
         let use_opus = self.params.opus_mode.load(Ordering::Relaxed);
         let mut peers = self.peers.lock();
         let entry = peers
             .entry(peer_id)
             .or_insert_with(|| PeerPlayback::new(48_000));
-        if entry.spatial.volume <= 0.001 {
+        // Do not drop frames when current spatial volume is 0 (e.g. peer beyond
+        // the Java-side attenuation radius or not yet positioned): the volume
+        // is applied at playback time, and the scene scanner updates it
+        // continuously, so queued frames must survive a temporary zero.
+        if sequence < 0 {
+            self.decode_and_queue(entry, encoded, use_opus, peer_id);
             return;
         }
+        // Sequenced path (mirrors SVC AudioPacketBuffer): hold slightly
+        // out-of-order packets, release in sequence order, conceal gaps.
+        const REORDER_MAX: usize = 4;
+        let seq = sequence as u64;
+        if entry.last_seq.is_some_and(|last| seq <= last) {
+            return; // duplicate or late packet, already played past it
+        }
+        if entry.pending.iter().any(|(s, _)| *s == seq) {
+            return; // already buffered
+        }
+        let pos = entry.pending.partition_point(|(s, _)| *s < seq);
+        entry.pending.insert(pos, (seq, encoded.to_vec()));
+        while let Some((next_seq, _)) = entry.pending.first() {
+            let next_seq = *next_seq;
+            let flush = match entry.last_seq {
+                None => true,
+                Some(last) => next_seq == last + 1 || entry.pending.len() > REORDER_MAX,
+            };
+            if !flush {
+                break;
+            }
+            let (_, data) = entry.pending.remove(0);
+            self.flush_sequenced(entry, next_seq, &data, use_opus, peer_id);
+        }
+    }
+
+    fn flush_sequenced(&self, entry: &mut PeerPlayback, seq: u64, encoded: &[u8], use_opus: bool, peer_id: u16) {
+        if let Some(last) = entry.last_seq {
+            let gap = seq.saturating_sub(last + 1).min(10) as usize;
+            for _ in 0..gap {
+                let mut pcm_i16 = Vec::with_capacity(960);
+                if use_opus {
+                    entry.opus_codec.conceal_loss(960, &mut pcm_i16);
+                } else {
+                    pcm_i16.resize(960, 0);
+                }
+                self.queue_pcm(entry, &pcm_i16);
+            }
+        }
+        self.decode_and_queue(entry, encoded, use_opus, peer_id);
+        entry.last_seq = Some(seq);
+    }
+
+    fn queue_pcm(&self, entry: &mut PeerPlayback, pcm_i16: &[i16]) {
+        let mut samples: Vec<f32> = pcm_i16.iter().map(|&s| s as f32 / 32_768.0).collect();
+        let out_rate = self.params.out_rate_hz.load(Ordering::Relaxed);
+        if out_rate > 0 && out_rate != 48_000 {
+            samples = CubicResampler::resample_mono(&samples, 48_000, out_rate);
+        }
+        entry.queue(samples);
+    }
+
+    fn decode_and_queue(&self, entry: &mut PeerPlayback, encoded: &[u8], use_opus: bool, peer_id: u16) {
         let mut pcm_i16 = Vec::with_capacity(960);
         if use_opus {
-            if entry.opus_codec.decode(encoded, &mut pcm_i16).is_err() {
+            if let Err(e) = entry.opus_codec.decode(encoded, &mut pcm_i16) {
+                eprintln!("[Atom][AUDIO-RX] opus decode failed (peer={peer_id}, {}B): {e:?}", encoded.len());
                 pcm_i16.clear();
                 if entry.codec.decode(encoded, &mut pcm_i16).is_err() {
                     return;
@@ -252,15 +354,7 @@ impl AudioLoopback {
                 return;
             }
         }
-        let mut samples: Vec<f32> = pcm_i16.iter().map(|&s| s as f32 / 32_768.0).collect();
-        entry.lowpass.process(&mut samples, entry.spatial.occlusion);
-        entry.reverb.process(&mut samples, entry.spatial.room_size);
-        for s in samples {
-            if entry.samples.len() >= 48_000 {
-                entry.samples.pop_front();
-            }
-            entry.samples.push_back(s);
-        }
+        self.queue_pcm(entry, &pcm_i16);
     }
 
     pub fn set_peer_spatial(
@@ -322,6 +416,15 @@ fn run_loopback_thread(
     let in_rate = in_cfg.sample_rate().0 as f32;
     let out_rate = out_cfg.sample_rate().0 as f32;
     let rate_ratio = (in_rate / out_rate).max(0.1);
+    params.out_rate_hz.store(out_cfg.sample_rate().0, Ordering::Relaxed);
+    eprintln!(
+        "[Atom][AUDIO] loopback rates: in={}Hz/{}ch out={}Hz/{}ch (peer frames resampled 48000->{})",
+        in_cfg.sample_rate().0,
+        in_ch,
+        out_cfg.sample_rate().0,
+        out_ch,
+        out_cfg.sample_rate().0
+    );
 
     let (mut prod, mut cons) = RingBuffer::<f32>::new(16_384);
     let mut denoiser = RnNoiseDenoiser::new();
@@ -471,6 +574,9 @@ fn run_loopback_thread(
     let out_peers = peers;
     let mut frac = 0.0f32;
     let mut last_sample = 0.0f32;
+    // Last mixed stereo frame, repeated while the peers lock is held by a
+    // decoding push (avoids 0.2 ms silence holes every 20 ms packet).
+    let mut last_raw = (0.0f32, 0.0f32);
     let mut pull_stereo = move || -> (f32, f32) {
         let vol = f32::from_bits(p_out.master_vol_bits.load(Ordering::Relaxed));
         let mut mon = 0.0f32;
@@ -497,17 +603,42 @@ fn run_loopback_thread(
         }
         let mut left = mon;
         let mut right = mon;
+        // Jitter prebuffer (~40 ms): start popping only once enough frames
+        // queued, rebuffer after >100 ms starvation. Prevents underrun clicks.
+        let prebuffer = (out_rate / 25.0).max(1.0) as usize;
+        let starve_limit = (out_rate / 10.0).max(1.0) as u32;
+        let mut locked = false;
         if let Some(mut map) = out_peers.try_lock() {
+            locked = true;
             for peer in map.values_mut() {
+                if !peer.started {
+                    if peer.samples.len() >= prebuffer {
+                        peer.started = true;
+                        peer.starve_frames = 0;
+                    } else {
+                        continue;
+                    }
+                }
                 if let Some(ps) = peer.samples.pop_front() {
+                    peer.starve_frames = 0;
                     let v = peer.spatial.volume;
                     let pan = peer.spatial.pan.clamp(-1.0, 1.0);
                     let (hl, hr) = peer.hrtf.process_sample(ps, pan, 1.0);
                     left += hl * v;
                     right += hr * v;
+                } else {
+                    peer.starve_frames = peer.starve_frames.saturating_add(1);
+                    if peer.starve_frames > starve_limit {
+                        peer.started = false;
+                        peer.starve_frames = 0;
+                    }
                 }
             }
         }
+        if locked {
+            last_raw = (left, right);
+        }
+        let (left, right) = if locked { (left, right) } else { last_raw };
         ((left * vol).clamp(-1.0, 1.0), (right * vol).clamp(-1.0, 1.0))
     };
 
@@ -591,7 +722,82 @@ fn run_loopback_thread(
 
 #[cfg(test)]
 mod tests {
-    use super::SpeechGate;
+    use super::*;
+
+    #[test]
+    fn push_rx_audio_queues_frame_even_at_zero_spatial_volume() {
+        // Regression: frames were silently dropped while spatial volume was 0
+        // (peer outside the Java attenuation radius), so SVC/Plasmo peers
+        // beyond that radius were never heard even when the server sent them.
+        let params = Arc::new(SharedParams::new());
+        let peers = Arc::new(Mutex::new(FxHashMap::default()));
+        let (_prod, tx_consumer) = RingBuffer::<Vec<u8>>::new(4);
+        let lb = AudioLoopback {
+            params,
+            peers: peers.clone(),
+            tx_consumer,
+            worker: None,
+        };
+        lb.set_peer_spatial(7, 0.0, 0.0, 0.0, 0.0);
+
+        let mut enc = OpusVoiceCodec::new();
+        let pcm: Vec<i16> = (0..960)
+            .map(|i| (f32::sin(2.0 * std::f32::consts::PI * 440.0 * i as f32 / 48_000.0) * 10_000.0) as i16)
+            .collect();
+        let mut opus = Vec::new();
+        enc.encode(&pcm, &mut opus).unwrap();
+
+        lb.push_rx_audio(7, &opus);
+        let map = peers.lock();
+        let entry = map.get(&7).expect("peer entry");
+        assert_eq!(entry.samples.len(), 960, "decoded frame must be queued");
+    }
+
+    #[test]
+    fn sequenced_push_conceals_gaps_and_drops_duplicates() {
+        let params = Arc::new(SharedParams::new());
+        let peers = Arc::new(Mutex::new(FxHashMap::default()));
+        let (_prod, tx_consumer) = RingBuffer::<Vec<u8>>::new(4);
+        let lb = AudioLoopback {
+            params,
+            peers: peers.clone(),
+            tx_consumer,
+            worker: None,
+        };
+        let mut enc = OpusVoiceCodec::new();
+        let pcm: Vec<i16> = (0..960)
+            .map(|i| (f32::sin(2.0 * std::f32::consts::PI * 440.0 * i as f32 / 48_000.0) * 10_000.0) as i16)
+            .collect();
+        let mut opus = Vec::new();
+        enc.encode(&pcm, &mut opus).unwrap();
+
+        lb.push_rx_audio_sequenced(9, 10, &opus); // first packet: flushes immediately
+        lb.push_rx_audio_sequenced(9, 10, &opus); // duplicate: dropped
+        lb.push_rx_audio_sequenced(9, 9, &opus); // late: dropped
+        lb.push_rx_audio_sequenced(9, 13, &opus); // out of order: held in reorder buffer
+        {
+            let map = peers.lock();
+            assert_eq!(map.get(&9).unwrap().samples.len(), 960, "seq 13 must be held, not played");
+        }
+        lb.push_rx_audio_sequenced(9, 11, &opus); // releases 11 only
+        lb.push_rx_audio_sequenced(9, 12, &opus); // releases 12, then buffered 13
+        {
+            let map = peers.lock();
+            assert_eq!(map.get(&9).unwrap().samples.len(), 4 * 960, "10..13 in order, no conceal");
+        }
+        // Long gap: packets 20..24 held until buffer exceeds reorder window,
+        // then flushed with capped conceal for 14..19 (6 frames).
+        for seq in [20, 21, 22, 23, 24] {
+            lb.push_rx_audio_sequenced(9, seq, &opus);
+        }
+        let map = peers.lock();
+        let entry = map.get(&9).expect("peer entry");
+        assert_eq!(
+            entry.samples.len(),
+            4 * 960 + 6 * 960 + 5 * 960,
+            "gap flush must insert 6 conceal frames before 20..24"
+        );
+    }
 
     #[test]
     fn speech_gate_rejects_short_impulses_and_accepts_sustained_speech() {

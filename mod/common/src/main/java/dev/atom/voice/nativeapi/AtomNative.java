@@ -20,6 +20,7 @@ public final class AtomNative {
     private final MethodHandle loopbackStart;
     private final MethodHandle loopbackSetParams;
     private final MethodHandle loopbackSetOpusMode;
+    private final MethodHandle loopbackSetMonitor;
     private final MethodHandle loopbackLevel;
     private final MethodHandle loopbackSpeechProb;
     private final MethodHandle loopbackPollTxAudio;
@@ -101,6 +102,8 @@ public final class AtomNative {
                 FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_FLOAT, ValueLayout.JAVA_FLOAT, ValueLayout.JAVA_BYTE, ValueLayout.JAVA_BYTE));
         this.loopbackSetOpusMode = optionalDowncall("atom_loopback_set_opus_mode",
                 FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_BYTE));
+        this.loopbackSetMonitor = optionalDowncall("atom_loopback_set_monitor",
+                FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_BYTE));
         this.loopbackLevel = downcall("atom_loopback_level",
                 FunctionDescriptor.of(ValueLayout.JAVA_FLOAT, ValueLayout.ADDRESS));
         this.loopbackSpeechProb = optionalDowncall("atom_loopback_speech_prob",
@@ -108,7 +111,7 @@ public final class AtomNative {
         this.loopbackPollTxAudio = downcall("atom_loopback_poll_tx_audio",
                 FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG));
         this.loopbackPushRxAudio = downcall("atom_loopback_push_rx_audio",
-                FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_SHORT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG));
+                FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_SHORT, ValueLayout.JAVA_LONG, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG));
         this.loopbackSetPeerSpatial = downcall("atom_loopback_set_peer_spatial",
                 FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_SHORT, ValueLayout.JAVA_FLOAT, ValueLayout.JAVA_FLOAT, ValueLayout.JAVA_FLOAT, ValueLayout.JAVA_FLOAT));
         this.loopbackRemovePeer = downcall("atom_loopback_remove_peer",
@@ -176,7 +179,7 @@ public final class AtomNative {
         this.clientSendKeepalive = downcall("atom_client_send_keepalive",
                 FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS));
         this.clientSendVisibility = downcall("atom_client_send_visibility",
-                FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_SHORT, ValueLayout.JAVA_SHORT, ValueLayout.JAVA_BYTE, ValueLayout.JAVA_BYTE));
+                FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_SHORT, ValueLayout.JAVA_SHORT, ValueLayout.JAVA_BYTE, ValueLayout.JAVA_BYTE, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT));
         this.clientSendAudio = downcall("atom_client_send_audio",
                 FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_BYTE, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG));
         this.clientSendVideoFrame = downcall("atom_client_send_video_frame",
@@ -201,7 +204,8 @@ public final class AtomNative {
         this.compatSendAudio = downcall("atom_compat_send_audio",
                 FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_BYTE, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG));
         this.compatPollAudio = downcall("atom_compat_poll_audio",
-                FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG));
+                FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG,
+                        ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS));
         this.compatIsAuthenticated = downcall("atom_compat_is_authenticated",
                 FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS));
         this.compatDestroy = downcall("atom_compat_destroy",
@@ -270,6 +274,12 @@ public final class AtomNative {
     public int loopbackSetOpusMode(MemorySegment handle, boolean enabled) throws Throwable {
         if (loopbackSetOpusMode == null) return 0;
         return (int) loopbackSetOpusMode.invokeExact(handle, (byte) (enabled ? 1 : 0));
+    }
+
+    /** Enables local mic monitoring (hear yourself). No-op on older native DLLs. */
+    public int loopbackSetMonitor(MemorySegment handle, boolean enabled) throws Throwable {
+        if (loopbackSetMonitor == null) return 0;
+        return (int) loopbackSetMonitor.invokeExact(handle, (byte) (enabled ? 1 : 0));
     }
 
     public float loopbackLevel(MemorySegment handle) throws Throwable {
@@ -362,7 +372,14 @@ public final class AtomNative {
     }
 
     public int clientSendVisibility(MemorySegment client, int playerId, int screenPx, int occlusion, int flags) throws Throwable {
-        return (int) clientSendVisibility.invokeExact(client, (short) playerId, (short) screenPx, (byte) occlusion, (byte) flags);
+        return clientSendVisibility(client, playerId, screenPx, occlusion, flags, 0, 0);
+    }
+
+    /** Visibility report including sender distance + own audio cutoff (mm) for server-side fan-out filtering. */
+    public int clientSendVisibility(MemorySegment client, int playerId, int screenPx, int occlusion, int flags,
+                                    int distanceMm, int maxAudioDistMm) throws Throwable {
+        return (int) clientSendVisibility.invokeExact(client, (short) playerId, (short) screenPx, (byte) occlusion, (byte) flags,
+                distanceMm, maxAudioDistMm);
     }
 
     public int clientSendAudio(MemorySegment client, byte mode, byte[] payload) throws Throwable {
@@ -439,9 +456,14 @@ public final class AtomNative {
     }
 
     public int loopbackPushRxAudio(MemorySegment handle, int peerId, byte[] data) throws Throwable {
+        return loopbackPushRxAudio(handle, peerId, -1L, data);
+    }
+
+    /** Pushes a frame with the sender packet sequence (loss concealment in the native mixer). */
+    public int loopbackPushRxAudio(MemorySegment handle, int peerId, long sequence, byte[] data) throws Throwable {
         try (Arena arena = Arena.ofConfined()) {
             MemorySegment buf = arena.allocateFrom(ValueLayout.JAVA_BYTE, data);
-            return (int) loopbackPushRxAudio.invokeExact(handle, (short) peerId, buf, (long) data.length);
+            return (int) loopbackPushRxAudio.invokeExact(handle, (short) peerId, sequence, buf, (long) data.length);
         }
     }
 
@@ -619,17 +641,36 @@ public final class AtomNative {
         compatDestroy.invokeExact(handle);
     }
 
-    public record PolledCompatAudio(byte[] senderUuid, byte[] payload) {}
+    /**
+     * @param distance maximum hearing radius in blocks (SVC voiceChatDistance / whisperDistance);
+     *                 {@code < 0} for group/static sounds played at full volume
+     * @param position absolute sender position (SVC LocationSoundPacket), or {@code null}
+     */
+    public record PolledCompatAudio(byte[] senderUuid, byte[] payload, long sequence,
+                                    float distance, boolean whispering, double[] position) {}
 
     public PolledCompatAudio compatPollAudio(MemorySegment handle, int maxLen) throws Throwable {
         try (Arena arena = Arena.ofConfined()) {
             MemorySegment outUuid = arena.allocate(16);
             MemorySegment outBuf = arena.allocate(maxLen);
-            int n = (int) compatPollAudio.invokeExact(handle, outUuid, outBuf, (long) maxLen);
+            MemorySegment outSeq = arena.allocate(ValueLayout.JAVA_LONG);
+            MemorySegment outDist = arena.allocate(ValueLayout.JAVA_FLOAT);
+            MemorySegment outWhisper = arena.allocate(ValueLayout.JAVA_BYTE);
+            MemorySegment outPos = arena.allocate(24);
+            MemorySegment outHasPos = arena.allocate(ValueLayout.JAVA_BYTE);
+            int n = (int) compatPollAudio.invokeExact(handle, outUuid, outBuf, (long) maxLen,
+                    outSeq, outDist, outWhisper, outPos, outHasPos);
             if (n <= 0) return null;
+            double[] pos = outHasPos.get(ValueLayout.JAVA_BYTE, 0) != 0
+                    ? outPos.toArray(ValueLayout.JAVA_DOUBLE)
+                    : null;
             return new PolledCompatAudio(
                     outUuid.toArray(ValueLayout.JAVA_BYTE),
-                    outBuf.asSlice(0, n).toArray(ValueLayout.JAVA_BYTE)
+                    outBuf.asSlice(0, n).toArray(ValueLayout.JAVA_BYTE),
+                    outSeq.get(ValueLayout.JAVA_LONG, 0),
+                    outDist.get(ValueLayout.JAVA_FLOAT, 0),
+                    outWhisper.get(ValueLayout.JAVA_BYTE, 0) != 0,
+                    pos
             );
         }
     }

@@ -89,6 +89,13 @@ public final class AtomFabricMod implements ClientModInitializer {
     private final Map<UUID, AtomGroupState.GroupInfo> svcGroups = new LinkedHashMap<>();
     private UUID svcActiveGroupId = null;
     private int nextCompatPeerId = 10000;
+    private long compatRxPackets = 0;
+    /** Per-peer SVC hearing radius (packet distance field; whisper packets carry the smaller radius). */
+    private final Map<Integer, Float> compatRadiusByPeer = new HashMap<>();
+    /** Peers heard via SVC GroupSoundPacket: always full volume, centered (like SVC). */
+    private final java.util.Set<Integer> compatGroupPeers = new java.util.HashSet<>();
+    /** Server voiceChatDistance from the SVC secret payload (default 48). */
+    private float svcVoiceChatDistance = 48f;
     private volatile boolean serverSyncedGroups = false;
     private final RemoteVideoManager remoteVideo = new RemoteVideoManager();
     private final SoundPhysicsBridge soundPhysics = new SoundPhysicsBridge();
@@ -495,9 +502,12 @@ public final class AtomFabricMod implements ClientModInitializer {
             boolean pttBlocked = config.pushToTalk && !pttActive;
             // Allow local mic testing even when muted or fully deafened (network TX still checks mute/deafen)
             boolean muted = !micTesting && (client.hud.micMuted || client.hud.deafened || pttBlocked);
-            // Speakers remain 100% silent unless explicit "Тест мікро" is enabled
-            float outVol = micTesting ? config.masterVolume : 0.0f;
-            client.nativeApi().loopbackSetParams(loopbackHandle, config.microphoneGain, outVol, rnnoise, muted);
+            // Master volume gates REMOTE peers and must always be the configured
+            // value. Self-hearing (mic monitoring) is gated separately and only
+            // during the explicit "Тест мікро" test. Previously outVol=0 outside
+            // the test silenced every remote player in the native mixer.
+            client.nativeApi().loopbackSetParams(loopbackHandle, config.microphoneGain, config.masterVolume, rnnoise, muted);
+            client.nativeApi().loopbackSetMonitor(loopbackHandle, micTesting);
         } catch (Throwable ignored) {}
     }
 
@@ -941,6 +951,9 @@ public final class AtomFabricMod implements ClientModInitializer {
             }
         }
         try {
+            if (secret.voiceChatDistance() > 0) {
+                svcVoiceChatDistance = (float) secret.voiceChatDistance();
+            }
             MemorySegment h = client.nativeApi().compatCreate(
                     0, host, secret.serverPort(), uuidToBytes(secret.playerUuid()), secret.secret());
             if (!h.equals(MemorySegment.NULL)) {
@@ -1024,6 +1037,8 @@ public final class AtomFabricMod implements ClientModInitializer {
         remoteVideo.clear();
         compatPeerIds.clear();
         compatUuidByPeer.clear();
+        compatRadiusByPeer.clear();
+        compatGroupPeers.clear();
         svcGroups.clear();
         svcActiveGroupId = null;
         if (client != null && client.nativeApi() != null) {
@@ -1076,7 +1091,22 @@ public final class AtomFabricMod implements ClientModInitializer {
                     UUID senderUuid = bytesToUuid(a.senderUuid());
                     if (config.mutedPlayers.contains(senderUuid)) continue;
                     int peerId = compatPeerIdFor(senderUuid);
-                    api.loopbackPushRxAudio(loopbackHandle, peerId, a.payload());
+                    compatRxPackets++;
+                    if (compatRxPackets <= 5 || compatRxPackets % 250 == 0) {
+                        System.out.println("[Atom][RX] compat audio peer=" + peerId + " uuid=" + senderUuid
+                                + " len=" + a.payload().length + " total=" + compatRxPackets
+                                + " dist=" + a.distance() + " whisper=" + a.whispering() + " seq=" + a.sequence());
+                    }
+                    boolean groupPacket = a.distance() < 0f;
+                    if (groupPacket) {
+                        compatGroupPeers.add(peerId);
+                        compatRadiusByPeer.remove(peerId);
+                    } else if (a.distance() > 0f) {
+                        compatGroupPeers.remove(peerId);
+                        compatRadiusByPeer.put(peerId, a.distance());
+                    }
+                    applyCompatPacketSpatial(mc, api, peerId, senderUuid, a, groupPacket);
+                    api.loopbackPushRxAudio(loopbackHandle, peerId, a.sequence(), a.payload());
                 }
             } catch (Throwable ignored) {}
             if (tickCounter % 2 == 0 && mc.level != null && mc.player != null) {
@@ -1211,12 +1241,62 @@ public final class AtomFabricMod implements ClientModInitializer {
         }
     }
 
+    /**
+     * Applies SVC packet-driven spatial audio immediately on packet arrival
+     * (mirrors SVC client): group sounds are full-volume and centered;
+     * proximity/whisper volume is {@code 1 - min(dist, radius)/radius} using
+     * the packet position (LocationSound) or the sender entity position.
+     * The scene scanner later refines pan/occlusion every 2 ticks.
+     */
+    private void applyCompatPacketSpatial(Minecraft mc, AtomNative api, int peerId, UUID senderUuid,
+                                          AtomNative.PolledCompatAudio a, boolean groupPacket) {
+        if (mc == null || mc.player == null || loopbackHandle.equals(MemorySegment.NULL)) return;
+        try {
+            float playerVol = config.playerVolume(senderUuid);
+            if (groupPacket) {
+                api.loopbackSetPeerSpatial(loopbackHandle, peerId, playerVol, 0f, 0f, 0f);
+                return;
+            }
+            Vec3 eye = mc.player.getEyePosition();
+            double dx = 0;
+            double dz = 0;
+            double dist = -1;
+            if (a.position() != null && a.position().length >= 3) {
+                dx = a.position()[0] - eye.x;
+                double dy = a.position()[1] - eye.y;
+                dz = a.position()[2] - eye.z;
+                dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
+            } else if (mc.level != null) {
+                for (AbstractClientPlayer p : mc.level.players()) {
+                    if (p.getUUID().equals(senderUuid)) {
+                        Vec3 target = p.getEyePosition();
+                        dx = target.x - eye.x;
+                        dz = target.z - eye.z;
+                        dist = eye.distanceTo(target);
+                        break;
+                    }
+                }
+            }
+            if (dist < 0) return; // unknown source position: keep previous/default spatial
+            float yawRad = (float) Math.toRadians(mc.player.getYRot());
+            float pan = dist > 0.01 ? (float) ((dx * -Math.cos(yawRad) + dz * -Math.sin(yawRad)) / dist) : 0f;
+            float radius = compatRadiusByPeer.getOrDefault(peerId, svcVoiceChatDistance);
+            float vol = radius > 0f
+                    ? Math.max(0f, 1.0f - (float) Math.min(dist, radius) / radius)
+                    : 1.0f;
+            api.loopbackSetPeerSpatial(loopbackHandle, peerId, vol * playerVol, pan, 0f, 0f);
+        } catch (Throwable ignored) {}
+    }
+
     private void runSceneScanner(Minecraft mc, AtomNative api) {
         Vec3 eye = mc.player.getEyePosition();
         float yawRad = (float) Math.toRadians(mc.player.getYRot());
         double rightX = -Math.cos(yawRad);
         double rightZ = -Math.sin(yawRad);
-        float maxDist = Math.max(8f, config.videoMaxDistance * 2.5f);
+        // Compat mode uses SVC packet radii (see per-peer volume below);
+        // maxDist only drives the native Atom SFU attenuation curve.
+        boolean compatMode = !compatClientHandle.equals(MemorySegment.NULL);
+        float maxDist = Math.max(compatMode ? 64f : 8f, config.videoMaxDistance * 2.5f);
         float attenFactor = soundPhysics.attenuationFactor();
         float roomSize = soundPhysics.evaluateReverbRoomSize(mc, eye);
         if (roomSize < 0f) {
@@ -1237,8 +1317,20 @@ public final class AtomFabricMod implements ClientModInitializer {
             double dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
 
             float pan = dist > 0.01 ? (float) ((dx * rightX + dz * rightZ) / dist) : 0f;
-            double normDist = Math.max(0.0, Math.min(1.0, dist / maxDist));
-            float baseVol = Math.max(0f, 1.0f - (float) Math.pow(normDist, 1.0 / attenFactor));
+            float baseVol;
+            if (compatMode && compatGroupPeers.contains(senderId)) {
+                // SVC GroupSoundPacket: full volume at any distance, centered.
+                baseVol = 1.0f;
+                pan = 0f;
+            } else if (compatMode) {
+                // SVC proximity/whisper: linear falloff over the packet radius
+                // (voiceChatDistance, or the smaller whisperDistance on whisper packets).
+                float radius = compatRadiusByPeer.getOrDefault(senderId, svcVoiceChatDistance);
+                baseVol = radius > 0f ? Math.max(0f, 1.0f - (float) Math.min(dist, radius) / radius) : 1.0f;
+            } else {
+                double normDist = Math.max(0.0, Math.min(1.0, dist / maxDist));
+                baseVol = Math.max(0f, 1.0f - (float) Math.pow(normDist, 1.0 / attenFactor));
+            }
             float vol = config.mutedPlayers.contains(p.getUUID()) ? 0f : baseVol * config.playerVolume(p.getUUID());
 
             float occlusion = soundPhysics.evaluateOcclusion(mc, eye, targetEye);
@@ -1260,7 +1352,17 @@ public final class AtomFabricMod implements ClientModInitializer {
                     api.loopbackSetPeerSpatial(loopbackHandle, senderId, vol, pan, occlusion, roomSize);
                 }
                 if (!udpClientHandle.equals(MemorySegment.NULL)) {
-                    api.clientSendVisibility(udpClientHandle, senderId, screenPx, Math.round(occlusion * 255f), visFlags);
+                    // Report actual distance + own audio cutoff so the SFU can skip
+                    // fan-out to viewers who cannot hear this sender anyway. When the
+                    // user disabled distance reporting (Advanced tab), send legacy
+                    // zeroed fields so this client is never server-filtered.
+                    int distMm = config.sendDistanceData
+                            ? (int) Math.min(Integer.MAX_VALUE, Math.round(dist * 1000.0))
+                            : 0;
+                    int maxDistMm = config.sendDistanceData
+                            ? (int) Math.min(Integer.MAX_VALUE, Math.round(maxDist * 1000.0))
+                            : 0;
+                    api.clientSendVisibility(udpClientHandle, senderId, screenPx, Math.round(occlusion * 255f), visFlags, distMm, maxDistMm);
                 }
             } catch (Throwable ignored) {}
         }

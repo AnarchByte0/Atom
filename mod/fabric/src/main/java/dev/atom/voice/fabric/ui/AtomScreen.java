@@ -15,11 +15,11 @@ import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.network.chat.Component;
 
 /**
- * Clean Vanilla Dark Stone shell hosting 5 focused, zero-duplicate tabs:
- * `Загальні` | `Звук` | `Камера` | `Гравці` | `Групи`.
+ * Clean Vanilla Dark Stone shell hosting 6 focused, zero-duplicate tabs:
+ * `Загальні` | `Звук` | `Камера` | `Гравці` | `Групи` | `Додатково`.
  */
 public final class AtomScreen extends Screen {
-    private static final int CARD_W = 420;
+    private static final int CARD_W = 460;
     private static final int CARD_H = 276;
     private static final int BODY_PAD = 12;
     private static final int BODY_TOP = 46;
@@ -32,7 +32,8 @@ public final class AtomScreen extends Screen {
             new AudioTab(),
             new CameraTab(),
             new PlayersTab(),
-            new GroupsTab()
+            new GroupsTab(),
+            new AdvancedTab()
     };
 
     private int cardX;
@@ -86,10 +87,10 @@ public final class AtomScreen extends Screen {
             activeTab = 0;
         }
 
-        // Header 5 tabs (uniform 60x20, 4px gap)
+        // Header 6 tabs (uniform 56x20, 3px gap; fits cleanly before engine status square)
         int tx = cardX + 74;
         int ty = cardY + 11;
-        int tabW = 60;
+        int tabW = 56;
         for (int i = 0; i < tabs.length; i++) {
             final int idx = i;
             AtomButton tabBtn = AtomButton.tab(tx, ty, tabW, 20, tabs[i].title(),
@@ -102,7 +103,7 @@ public final class AtomScreen extends Screen {
                 tabBtn.withEnabled(mod::isVideoSupportedOnServer);
             }
             addRenderableWidget(tabBtn);
-            tx += tabW + 4;
+            tx += tabW + 3;
         }
 
         // Footer buttons (uniform 68x20, 6px gap)
@@ -152,6 +153,10 @@ public final class AtomScreen extends Screen {
         int y = cardY;
 
         AtomUiDraw.drawMcPanel(g, x, y, CARD_W, CARD_H, AtomUiDraw.BG_CARD, AtomUiDraw.BORDER_HI, AtomUiDraw.BORDER_LO);
+
+        // Vertical side flares: center-glowing gradients inside left/right panel borders
+        AtomUiDraw.drawSideFlare(g, x + 1, y + 1, CARD_H - 2, 0xFF3A3A3A, true);
+        AtomUiDraw.drawSideFlare(g, x + CARD_W - 5, y + 1, CARD_H - 2, 0xFF3A3A3A, false);
 
         // Header logo + title + engine status square
         AtomUiDraw.drawLogo(g, x + 8, y + 4);

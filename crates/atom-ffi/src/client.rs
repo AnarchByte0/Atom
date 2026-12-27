@@ -89,13 +89,15 @@ pub unsafe extern "C" fn atom_client_send_visibility(
     screen_px: u16,
     occlusion: u8,
     vis_flags: u8,
+    distance_mm: u32,
+    max_audio_dist_mm: u32,
 ) -> i32 {
     ffi_guard(|| {
         if handle.is_null() {
             return AtomStatus::NullPtr as i32;
         }
         let client = unsafe { &mut (*handle).0 };
-        match client.send_visibility(player_id, screen_px, occlusion, vis_flags) {
+        match client.send_visibility(player_id, screen_px, occlusion, vis_flags, distance_mm, max_audio_dist_mm) {
             Ok(()) => AtomStatus::Ok as i32,
             Err(_) => AtomStatus::NetworkError as i32,
         }

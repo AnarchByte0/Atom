@@ -161,6 +161,13 @@ public final class AtomConfig {
     public boolean autoCompatSvc = true;
     public boolean autoCompatPlasmo = true;
 
+    /**
+     * Whether the client reports real `distance_mm` / `max_audio_dist_mm` to the SFU
+     * in visibility updates, enabling server-side audio fan-out filtering. When off,
+     * the client sends legacy zeroed distance fields and is never server-filtered.
+     */
+    public boolean sendDistanceData = true;
+
     public final Set<UUID> mutedPlayers = new HashSet<>();
     public final Set<UUID> hiddenVideoPlayers = new HashSet<>();
     public final Map<UUID, Float> playerVolumes = new HashMap<>();
@@ -263,6 +270,7 @@ public final class AtomConfig {
         showDebugTelemetry = false;
         autoCompatSvc = true;
         autoCompatPlasmo = true;
+        sendDistanceData = true;
     }
 
     public void load(Path file) {
@@ -313,6 +321,7 @@ public final class AtomConfig {
             keyPushToTalk = p.getProperty("keyPushToTalk", "").trim();
             autoCompatSvc = true;
             autoCompatPlasmo = true;
+            sendDistanceData = Boolean.parseBoolean(p.getProperty("sendDistanceData", String.valueOf(sendDistanceData)));
             try {
                 denoiserMode = AtomHudState.DenoiserMode.valueOf(p.getProperty("denoiserMode", denoiserMode.name()));
             } catch (IllegalArgumentException ignored) {}
@@ -398,6 +407,7 @@ public final class AtomConfig {
         p.setProperty("showDebugTelemetry", String.valueOf(showDebugTelemetry));
         p.setProperty("autoCompatSvc", String.valueOf(autoCompatSvc));
         p.setProperty("autoCompatPlasmo", String.valueOf(autoCompatPlasmo));
+        p.setProperty("sendDistanceData", String.valueOf(sendDistanceData));
         p.setProperty("mutedPlayers", joinUuids(mutedPlayers));
         p.setProperty("hiddenVideoPlayers", joinUuids(hiddenVideoPlayers));
         StringBuilder vb = new StringBuilder();

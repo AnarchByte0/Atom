@@ -1,5 +1,6 @@
 pub mod crypto;
 pub mod header;
+pub mod net;
 pub mod packet;
 
 pub use crypto::{Direction, MediaCipher, ReplayWindow, RotatingCipher, generate_key};
@@ -12,6 +13,7 @@ pub use packet::{
     CodecCaps, CoalescedBatch, Feedback, PacketEnvelope, StreamControl, StreamControlOpcode,
     VisibilityEntry, VisibilityUpdate,
 };
+pub use net::{DEFAULT_RECV_BUF, DEFAULT_SEND_BUF, bind_udp};
 
 use thiserror::Error;
 

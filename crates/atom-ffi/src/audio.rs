@@ -125,6 +125,28 @@ pub unsafe extern "C" fn atom_loopback_set_opus_mode(
     })
 }
 
+/// Enables/disables local microphone monitoring (hearing yourself in the speakers).
+/// Independent of the master volume passed to `atom_loopback_set_params`, which
+/// gates remote-peer playback.
+///
+/// # Safety
+/// `handle` must be valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn atom_loopback_set_monitor(
+    handle: *mut LoopbackHandle,
+    enabled: u8,
+) -> i32 {
+    ffi_guard(|| {
+        if handle.is_null() {
+            return AtomStatus::NullPtr as i32;
+        }
+        unsafe {
+            (*handle).0.set_monitor(enabled != 0);
+        }
+        AtomStatus::Ok as i32
+    })
+}
+
 /// # Safety
 /// `handle` must be null or a valid pointer.
 #[unsafe(no_mangle)]
@@ -189,6 +211,7 @@ pub unsafe extern "C" fn atom_loopback_poll_tx_audio(
 pub unsafe extern "C" fn atom_loopback_push_rx_audio(
     handle: *mut LoopbackHandle,
     peer_id: u16,
+    sequence: i64,
     data_ptr: *const u8,
     data_len: usize,
 ) -> i32 {
@@ -198,7 +221,7 @@ pub unsafe extern "C" fn atom_loopback_push_rx_audio(
         }
         let data = unsafe { std::slice::from_raw_parts(data_ptr, data_len) };
         unsafe {
-            (*handle).0.push_rx_audio(peer_id, data);
+            (*handle).0.push_rx_audio_sequenced(peer_id, sequence, data);
         }
         AtomStatus::Ok as i32
     })

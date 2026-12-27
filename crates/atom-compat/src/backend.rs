@@ -19,7 +19,14 @@ pub struct IncomingVoice {
     pub sender_uuid: [u8; 16],
     pub sequence: u64,
     pub whispering: bool,
+    /// Maximum hearing radius in blocks (SVC `voiceChatDistance` for proximity,
+    /// `whisperDistance` for whispers, category distance for category sounds).
+    /// This is NOT the current sender distance: client volume is
+    /// `1 - min(actual_dist, radius) / radius`. `None` = group/static sound
+    /// played at full volume regardless of distance.
     pub distance: Option<f32>,
+    /// Absolute sender position (SVC LocationSoundPacket only).
+    pub position: Option<[f64; 3]>,
     pub opus_payload: Vec<u8>,
 }
 

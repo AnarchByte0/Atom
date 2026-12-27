@@ -1,7 +1,7 @@
 use crate::rate_limit::PeerRateLimiter;
 use atom_protocol::{
-    CodecCaps, CoalescedBatch, Direction, Feedback, HEADER_LEN, MAX_UDP_PAYLOAD, MediaCipher,
-    MediaMeta, PROTOCOL_VERSION, PacketEnvelope, PacketHeader, PacketType, ReplayWindow,
+    CodecCaps, CoalescedBatch, Direction, Feedback, HEADER_LEN, MAX_UDP_PAYLOAD, MediaMeta,
+    PROTOCOL_VERSION, PacketEnvelope, PacketHeader, PacketType, ReplayWindow, RotatingCipher,
     SpatialLayer, StreamControl, StreamControlOpcode, TemporalLayer, VideoCodecId,
     VisibilityEntry, VisibilityUpdate,
 };
@@ -10,7 +10,7 @@ use parking_lot::RwLock;
 use rustc_hash::FxHashMap;
 use std::net::SocketAddr;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::net::UdpSocket;
 use tokio::sync::Notify;
 
@@ -38,7 +38,7 @@ impl Default for SfuConfig {
 struct PeerState {
     sender_id: u16,
     addr: Option<SocketAddr>,
-    control_cipher: MediaCipher,
+    control_cipher: RotatingCipher,
     control_replay: ReplayWindow,
     ctrl_seq: u32,
     ctrl_nonce: u64,
@@ -55,6 +55,8 @@ struct PeerState {
     /// Demand-driven video stream mode:
     /// 1 = single LOW (128x96), 2 = single MID (192x144), 3 = dual LOW+MID simulcast.
     target_video_mode: u8,
+    /// Last time this peer transmitted an audio packet (drives Active Speaker Video Boost).
+    last_audio_at: Option<Instant>,
     /// Pending sealed audio packets to coalesce and flush to this viewer.
     pending_audio: Vec<Vec<u8>>,
 }
@@ -102,7 +104,7 @@ impl PeerState {
         }
         .encode();
         let pkt = PacketEnvelope::seal(
-            &self.control_cipher,
+            self.control_cipher.current(),
             Direction::ServerToClient,
             &header,
             nonce,
@@ -157,7 +159,16 @@ pub struct SfuServer {
 
 impl SfuServer {
     pub async fn bind(config: SfuConfig) -> std::io::Result<Self> {
-        let socket = UdpSocket::bind(config.bind_addr).await?;
+        // Bind through socket2 with large kernel buffers: with many viewers the
+        // flush tick can emit a burst of coalesced datagrams in one go, and the
+        // 64 KiB OS default receive buffer silently drops under such bursts.
+        let std_sock = atom_protocol::bind_udp(
+            config.bind_addr,
+            atom_protocol::DEFAULT_RECV_BUF,
+            atom_protocol::DEFAULT_SEND_BUF,
+        )?;
+        std_sock.set_nonblocking(true)?;
+        let socket = UdpSocket::from_std(std_sock)?;
         Ok(Self {
             inner: Arc::new(SfuInner {
                 socket,
@@ -180,7 +191,7 @@ impl SfuServer {
             PeerState {
                 sender_id,
                 addr: None,
-                control_cipher: MediaCipher::new(&control_key, key_epoch),
+                control_cipher: RotatingCipher::new(&control_key, key_epoch),
                 control_replay: ReplayWindow::new(),
                 ctrl_seq: 1,
                 ctrl_nonce: 1,
@@ -191,9 +202,17 @@ impl SfuServer {
                 video_paused: true,
                 active_video_codec: VideoCodecId::H264,
                 target_video_mode: 2,
+                last_audio_at: None,
                 pending_audio: Vec::new(),
             },
         );
+    }
+
+    /// Rotates a peer's control key epoch with zero drops (previous epoch remains accepted).
+    pub fn rotate_peer_key(&self, sender_id: u16, new_key: [u8; 32], new_epoch: u8) {
+        if let Some(peer) = self.inner.peers.write().get_mut(&sender_id) {
+            peer.control_cipher.rotate(&new_key, new_epoch);
+        }
     }
 
     pub fn remove_peer(&self, sender_id: u16) {
@@ -287,7 +306,7 @@ impl SfuServer {
         if !peer.limiter.control_pps.allow(1.0) {
             return;
         }
-        if let Ok((hdr, _, _)) = PacketEnvelope::open(&peer.control_cipher, Direction::ClientToServer, raw)
+        if let Ok((hdr, _, _)) = PacketEnvelope::open_rotating(&peer.control_cipher, Direction::ClientToServer, raw)
             && peer.control_replay.check_and_update(hdr.seq).is_ok()
         {
             peer.addr = Some(src);
@@ -306,6 +325,7 @@ impl SfuServer {
                     return;
                 }
                 sender.addr = Some(src);
+                sender.last_audio_at = Some(Instant::now());
                 true
             }
             None => false,
@@ -321,6 +341,12 @@ impl SfuServer {
                 continue;
             }
             if viewer.pending_audio.len() >= max_speakers {
+                continue;
+            }
+            // Server-side distance filter (SVC-style): skip viewers whose own
+            // reported cutoff the sender already exceeds (with 10% margin).
+            // Viewers that never reported distance data are never filtered.
+            if !audio_within_range(viewer.visibility.get(&header.sender_id)) {
                 continue;
             }
             viewer.pending_audio.push(pool.acquire_copy(raw));
@@ -346,6 +372,9 @@ impl SfuServer {
             }
             sender.addr = Some(src);
             let sender_mode = sender.target_video_mode;
+            let is_active_speaker = sender
+                .last_audio_at
+                .is_some_and(|t| t.elapsed() < Duration::from_secs(2));
 
             let mut out = Vec::new();
             for (vid, viewer) in peers.iter() {
@@ -364,7 +393,16 @@ impl SfuServer {
                 if vmeta.temporal_layer > viewer.max_temporal_layer() {
                     continue;
                 }
-                let desired_sl = viewer.target_spatial_layer(vis.screen_px, &self.inner.config);
+                let base_sl = viewer.target_spatial_layer(vis.screen_px, &self.inner.config);
+                let Some(desired_sl) = effective_video_layer(
+                    base_sl,
+                    viewer.congestion_level,
+                    vis.screen_px,
+                    self.inner.config.mid_px_threshold,
+                    is_active_speaker,
+                ) else {
+                    continue;
+                };
                 // When sender runs single-stream MID (mode 2, <3 far viewers), let far viewers receive it
                 // instead of wasting upload bandwidth on a second stream.
                 let allow_mid_fallback = sender_mode == 2 && vmeta.spatial_layer == SpatialLayer::Mid;
@@ -389,7 +427,7 @@ impl SfuServer {
         if !peer.limiter.control_pps.allow(1.0) {
             return;
         }
-        let Ok((hdr, _, pt)) = PacketEnvelope::open(&peer.control_cipher, Direction::ClientToServer, raw) else {
+        let Ok((hdr, _, pt)) = PacketEnvelope::open_rotating(&peer.control_cipher, Direction::ClientToServer, raw) else {
             return;
         };
         if peer.control_replay.check_and_update(hdr.seq).is_err() {
@@ -416,7 +454,7 @@ impl SfuServer {
             if !viewer.limiter.control_pps.allow(1.0) {
                 return;
             }
-            let Ok((hdr, _, pt)) = PacketEnvelope::open(&viewer.control_cipher, Direction::ClientToServer, raw) else {
+            let Ok((hdr, _, pt)) = PacketEnvelope::open_rotating(&viewer.control_cipher, Direction::ClientToServer, raw) else {
                 return;
             };
             if viewer.control_replay.check_and_update(hdr.seq).is_err() {
@@ -514,7 +552,7 @@ impl SfuServer {
             if !peer.limiter.control_pps.allow(1.0) {
                 return;
             }
-            let Ok((hdr, _, pt)) = PacketEnvelope::open(&peer.control_cipher, Direction::ClientToServer, raw) else {
+            let Ok((hdr, _, pt)) = PacketEnvelope::open_rotating(&peer.control_cipher, Direction::ClientToServer, raw) else {
                 return;
             };
             if peer.control_replay.check_and_update(hdr.seq).is_err() {
@@ -542,5 +580,125 @@ impl SfuServer {
         if let Some((addr, pkt)) = forward {
             let _ = self.inner.socket.send_to(&pkt, addr).await;
         }
+    }
+}
+
+/// Whether audio from a sender should be forwarded to a viewer given the
+/// viewer's last visibility report for that sender. Conservative by design:
+/// unknown distance data always forwards, so filtering can never silence
+/// audio a client would actually play (client volume is 0 beyond its cutoff).
+fn audio_within_range(vis: Option<&VisibilityEntry>) -> bool {
+    match vis {
+        Some(vis) => {
+            vis.max_audio_dist_mm == 0
+                || vis.distance_mm <= vis.max_audio_dist_mm * 11 / 10
+        }
+        None => true,
+    }
+}
+
+/// Computes the effective spatial layer for a sender->viewer pair, combining
+/// Active Speaker Video Boost (LOW -> MID when speaking and uncongested) and
+/// congestion-aware pause of distant non-speaking video.
+fn effective_video_layer(
+    base_sl: SpatialLayer,
+    congestion_level: u8,
+    screen_px: u16,
+    mid_px: u16,
+    is_active_speaker: bool,
+) -> Option<SpatialLayer> {
+    if congestion_level >= 3 && !is_active_speaker && screen_px < mid_px {
+        return None;
+    }
+    if congestion_level == 0 && is_active_speaker && base_sl == SpatialLayer::Low {
+        return Some(SpatialLayer::Mid);
+    }
+    Some(base_sl)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use atom_protocol::MediaCipher;
+
+    fn entry(distance_mm: u32, max_audio_dist_mm: u32) -> VisibilityEntry {
+        VisibilityEntry {
+            player_id: 1,
+            screen_px: 10,
+            occlusion: 0,
+            flags: 0,
+            distance_mm,
+            max_audio_dist_mm,
+        }
+    }
+
+    #[test]
+    fn audio_distance_filter_is_conservative() {
+        assert!(audio_within_range(None), "no report -> forward");
+        assert!(audio_within_range(Some(&entry(999_000, 0))), "no cutoff -> forward");
+        assert!(audio_within_range(Some(&entry(0, 80_000))), "unknown distance -> forward");
+        assert!(audio_within_range(Some(&entry(80_000, 80_000))), "at cutoff -> forward");
+        assert!(audio_within_range(Some(&entry(88_000, 80_000))), "within 10% margin -> forward");
+        assert!(!audio_within_range(Some(&entry(88_001, 80_000))), "beyond margin -> skip");
+    }
+
+    #[test]
+    fn active_speaker_boost_and_congestion_pause() {
+        assert_eq!(
+            effective_video_layer(SpatialLayer::Low, 0, 32, 56, true),
+            Some(SpatialLayer::Mid)
+        );
+        assert_eq!(
+            effective_video_layer(SpatialLayer::Low, 0, 32, 56, false),
+            Some(SpatialLayer::Low)
+        );
+        assert_eq!(
+            effective_video_layer(SpatialLayer::Low, 3, 32, 56, false),
+            None
+        );
+        assert_eq!(
+            effective_video_layer(SpatialLayer::Low, 3, 32, 56, true),
+            Some(SpatialLayer::Low)
+        );
+        assert_eq!(
+            effective_video_layer(SpatialLayer::Mid, 3, 80, 56, false),
+            Some(SpatialLayer::Mid)
+        );
+    }
+
+    #[tokio::test]
+    async fn rotate_peer_key_accepts_both_epochs() {
+        let sfu = SfuServer::bind(SfuConfig {
+            bind_addr: "127.0.0.1:0".parse().unwrap(),
+            ..SfuConfig::default()
+        })
+        .await
+        .unwrap();
+        let k1 = [1u8; 32];
+        let k2 = [2u8; 32];
+        sfu.register_peer(7, k1, 1, CodecCaps(CodecCaps::UNIVERSAL_BASELINE));
+        sfu.rotate_peer_key(7, k2, 2);
+
+        let hdr = PacketHeader {
+            version: PROTOCOL_VERSION,
+            packet_type: PacketType::KeepAlive,
+            flags: 0,
+            sender_id: 7,
+            seq: 1,
+            media_meta: MediaMeta::Raw(0),
+        };
+        let p_old = PacketEnvelope::seal(&MediaCipher::new(&k1, 1), Direction::ClientToServer, &hdr, 1, b"old").unwrap();
+        let p_new = PacketEnvelope::seal(&MediaCipher::new(&k2, 2), Direction::ClientToServer, &hdr, 2, b"new").unwrap();
+
+        let peers = sfu.inner.peers.read();
+        let peer = peers.get(&7).unwrap();
+        assert_eq!(
+            PacketEnvelope::open_rotating(&peer.control_cipher, Direction::ClientToServer, &p_old).unwrap().2,
+            b"old"
+        );
+        assert_eq!(
+            PacketEnvelope::open_rotating(&peer.control_cipher, Direction::ClientToServer, &p_new).unwrap().2,
+            b"new"
+        );
     }
 }

@@ -58,6 +58,7 @@ jobs:
             out_name: libatom_core.so
             use_zig: true
             rustflags: "-C target-feature=-crt-static"
+            experimental: true
           - platform: linux-aarch64-musl
             os: ubuntu-24.04-arm
             rust_target: aarch64-unknown-linux-musl
@@ -66,6 +67,7 @@ jobs:
             out_name: libatom_core.so
             use_zig: true
             rustflags: "-C target-feature=-crt-static"
+            experimental: true
           - platform: linux-riscv64
             os: ubuntu-24.04
             rust_target: riscv64gc-unknown-linux-gnu
@@ -127,6 +129,7 @@ jobs:
         shell: bash
         env:
           RUSTFLAGS: ${{ matrix.rustflags }}
+          PKG_CONFIG_ALLOW_CROSS: 1
         run: |
           if [ "${{ matrix.use_zig }}" = "true" ]; then
             cargo zigbuild --release -p atom-ffi --target "${{ matrix.build_target }}"

@@ -261,6 +261,7 @@ impl TransportBackend for SvcCompatBackend {
                     sequence,
                     whispering,
                     distance,
+                    position: None,
                     opus_payload,
                 }))
             }
@@ -294,6 +295,7 @@ impl TransportBackend for SvcCompatBackend {
                     sequence,
                     whispering: false,
                     distance: None,
+                    position: None,
                     opus_payload,
                 }))
             }
@@ -309,7 +311,11 @@ impl TransportBackend for SvcCompatBackend {
                 let mut sender_uuid = [0u8; 16];
                 sender_uuid.copy_from_slice(&plain[off..off + 16]);
                 off += 16;
-                off += 24; // skip x, y, z (f64 BE each)
+                let mut position = [0f64; 3];
+                for axis in position.iter_mut() {
+                    *axis = f64::from_be_bytes(plain[off..off + 8].try_into().unwrap());
+                    off += 8;
+                }
 
                 let (opus_len, read) = read_varint(&plain[off..])?;
                 off += read;
@@ -335,6 +341,7 @@ impl TransportBackend for SvcCompatBackend {
                     sequence,
                     whispering: false,
                     distance,
+                    position: Some(position),
                     opus_payload,
                 }))
             }
@@ -358,6 +365,7 @@ impl TransportBackend for SvcCompatBackend {
                     sequence,
                     whispering,
                     distance: None,
+                    position: None,
                     opus_payload,
                 }))
             }
@@ -403,3 +411,77 @@ pub fn read_varint(input: &[u8]) -> Result<(i32, usize), CompatError> {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::TransportBackend;
+
+    fn test_backend() -> SvcCompatBackend {
+        SvcCompatBackend::new(SvcSessionConfig {
+            player_uuid: [1u8; 16],
+            secret_uuid: [2u8; 16],
+        })
+    }
+
+    #[test]
+    fn location_sound_roundtrip() {
+        // Exact SVC 2.6.x LocationSoundPacket.toBytes layout:
+        // [4 | channelId | sender | x,y,z f64 BE | byteArray(opus) | seq i64 BE | dist f32 BE | flags | utf category]
+        let sender = [9u8; 16];
+        let opus = vec![0xAAu8, 0xBB, 0xCC, 0xDD];
+        let mut plain = Vec::new();
+        plain.push(SvcPacketType::LocationSound as u8);
+        plain.extend_from_slice(&[7u8; 16]); // channelId
+        plain.extend_from_slice(&sender);
+        for v in [10.0f64, 64.0, -3.5] {
+            plain.extend_from_slice(&v.to_be_bytes());
+        }
+        write_varint(opus.len() as i32, &mut plain);
+        plain.extend_from_slice(&opus);
+        plain.extend_from_slice(&42i64.to_be_bytes());
+        plain.extend_from_slice(&17.5f32.to_be_bytes());
+        plain.push(0); // flags
+        write_varint(0, &mut plain); // empty category utf
+
+        let mut backend = test_backend();
+        let wire = backend.encrypt_s2c_for_test(&plain);
+        let voice = backend
+            .decode_packet(&wire)
+            .expect("decode location sound")
+            .expect("voice frame");
+        assert_eq!(voice.sender_uuid, sender);
+        assert_eq!(voice.sequence, 42);
+        assert_eq!(voice.opus_payload, opus);
+        assert_eq!(voice.distance, Some(17.5));
+        assert_eq!(voice.position, Some([10.0, 64.0, -3.5]));
+    }
+
+    #[test]
+    fn player_sound_roundtrip() {
+        let sender = [5u8; 16];
+        let opus = vec![1u8, 2, 3];
+        let mut plain = Vec::new();
+        plain.push(SvcPacketType::PlayerSound as u8);
+        plain.extend_from_slice(&[7u8; 16]);
+        plain.extend_from_slice(&sender);
+        write_varint(opus.len() as i32, &mut plain);
+        plain.extend_from_slice(&opus);
+        plain.extend_from_slice(&7i64.to_be_bytes());
+        plain.extend_from_slice(&24.0f32.to_be_bytes());
+        plain.push(0x01); // whisper flag
+        write_varint(0, &mut plain);
+
+        let mut backend = test_backend();
+        let wire = backend.encrypt_s2c_for_test(&plain);
+        let voice = backend
+            .decode_packet(&wire)
+            .expect("decode player sound")
+            .expect("voice frame");
+        assert_eq!(voice.sender_uuid, sender);
+        assert_eq!(voice.sequence, 7);
+        assert!(voice.whispering);
+        assert_eq!(voice.distance, Some(24.0));
+    }
+}
+

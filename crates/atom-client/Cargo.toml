@@ -8,6 +8,7 @@ license.workspace = true
 workspace = true
 
 [dependencies]
+socket2.workspace = true
 atom-protocol.workspace = true
 atom-video.workspace = true
 rtrb.workspace = true

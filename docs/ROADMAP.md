@@ -15,9 +15,11 @@
 - [x] `Opus` (`opus-pure`) + розумний нейронний **DTX** (0% CPU у тиші) + `IMA-ADPCM` / `PCM16` fallback.
 - [x] Шумодав `RNNoise` (`nnnoiseless`) + AI-визначення голосу (`Авто` / `Поріг` / `Клавіша`).
 - [x] Бінауральний 3D `HRTF` (`BinauralHrtf`) у живому мікшері.
+- [x] `CubicResampler` у живому вихідному мікшері + буфер перевпорядкування/jitter.
+- [x] Окремий `set_monitor` (самопрослуховування незалежно від гучності інших гравців) + вкладка `Додатково` (діагностика, `sendDistanceData`).
 - [ ] `libopus 1.5` з **DRED** (нейронне відновлення голосу при 20–30% втрат).
 - [ ] Pro-шумодав `DeepFilterNet` (зараз лише легкий `RNNoise`).
-- [ ] Підключення `CubicResampler` / `rubato` та `wsola_time_stretch` у живий тракт (модулі вже написані й протестовані).
+- [ ] Підключення `rubato` та `wsola_time_stretch` у живий тракт (WSOLA вже написаний і протестований).
 
 ## 3. Відео-кодеки, Simulcast і Lip-Sync (`atom-video`)
 - [x] Реальне кодування/декодування `H.264` (`openh264`) з окремим декодером на кожного гравця + `CompactYuvCodec` fallback.
@@ -30,10 +32,11 @@
 
 ## 4. Протокол та масштабування SFU (`atom-protocol`, `atom-sfu`)
 - [x] `ChaCha20-Poly1305` (Atom SFU) та `AES-128-GCM` (SVC 2.6.x compat).
-- [x] Пул буферів `PacketPool` і standalone-демон `atom-sfu-daemon`.
-- [ ] Ротація ключів (`key_epoch` кожні 15–30 хв) у живому циклі (`RotatingCipher` уже готовий).
-- [ ] Повний Congestion Control у SFU (`TL` → `SL` → `Pause farthest` → відновлення), Active Speaker Video Boost та Top-N Speaker Culling (50–500+ гравців).
-- [ ] Linux `sendmmsg` / `recvmmsg` + `SO_REUSEPORT` batching.
+- [x] Пул буферів `PacketPool`, збільшені UDP-буфери (`socket2`), `SO_REUSEPORT` на Unix та standalone-демон `atom-sfu-daemon`.
+- [x] Серверна фільтрація аудіо за дистанцією (`audio_within_range` + `sendDistanceData`).
+- [x] Жива ротація ключів (`key_epoch`) через `RotatingCipher` у SFU (`rotate_peer_key`).
+- [x] Active Speaker Video Boost (`LOW → MID`) та пауза дальнього неговорящого відео при сильному congestion.
+- [ ] Linux `sendmmsg` / `recvmmsg` batching та Top-N Speaker Culling для 500+ гравців.
 
 ## 5. Vulkan / Blaze3D рендер і продуктові фічі
 - [x] Базовий YUV420 FFI (`atom_video_decode_yuv420_for_peer`) та шейдер `atom_video_yuv.fsh`.

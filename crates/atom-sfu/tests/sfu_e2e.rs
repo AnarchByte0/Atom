@@ -112,6 +112,8 @@ async fn sfu_audio_fanout_visibility_and_codec_negotiation() {
             screen_px: 150,
             occlusion: 0,
             flags: 0,
+            distance_mm: 0,
+            max_audio_dist_mm: 0,
         }],
     };
     c2.send(&make_control_pkt(

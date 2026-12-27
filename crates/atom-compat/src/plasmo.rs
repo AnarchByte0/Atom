@@ -156,6 +156,7 @@ impl TransportBackend for PlasmoCompatBackend {
                     sequence,
                     whispering: false,
                     distance: None,
+                    position: None,
                     opus_payload: plain[HDR_LEN..HDR_LEN + opus_len].to_vec(),
                 }))
             }
