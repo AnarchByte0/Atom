@@ -72,24 +72,6 @@ public final class AtomNeoForgeScreen extends Screen {
         y += gap;
 
         addRenderableWidget(Button.builder(
-                Component.literal("Data Saver: " + onOff(client.config().dataSaverMode)),
-                btn -> {
-                    client.config().dataSaverMode = !client.config().dataSaverMode;
-                    btn.setMessage(Component.literal("Data Saver: " + onOff(client.config().dataSaverMode)));
-                }
-        ).bounds(cx - bw / 2, y, bw, bh).build());
-        y += gap;
-
-        addRenderableWidget(Button.builder(
-                Component.literal("Telemetry: " + onOff(client.config().showDebugTelemetry)),
-                btn -> {
-                    client.config().showDebugTelemetry = !client.config().showDebugTelemetry;
-                    btn.setMessage(Component.literal("Telemetry: " + onOff(client.config().showDebugTelemetry)));
-                }
-        ).bounds(cx - bw / 2, y, bw, bh).build());
-        y += gap;
-
-        addRenderableWidget(Button.builder(
                 Component.literal("Protocol: " + client.core().hud.activeProtocol),
                 btn -> {}
         ).bounds(cx - bw / 2, y, bw, bh).build());
