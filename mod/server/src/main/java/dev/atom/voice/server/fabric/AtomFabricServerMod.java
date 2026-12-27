@@ -41,9 +41,16 @@ public final class AtomFabricServerMod implements ModInitializer {
 
         CommandRegistrationCallback.EVENT.register((dispatcher, registryAccess, environment) ->
                 dispatcher.register(Commands.literal("atom")
-                        .requires(src -> Commands.hasPermission(Commands.LEVEL_GAMEMASTERS).test(src)
-                                || (src.getPlayer() != null && sessions.hasPermission(
-                                        src.getPlayer().getUUID(), AtomPermissionProvider.PERM_ADMIN, false)))
+                        .requires(src -> {
+                            ServerPlayer player = src.getPlayer();
+                            if (player == null) {
+                                return true;
+                            }
+                            if (src.getServer() != null && src.getServer().getPlayerList().isOp(player.nameAndId())) {
+                                return true;
+                            }
+                            return sessions.hasPermission(player.getUUID(), AtomPermissionProvider.PERM_ADMIN, false);
+                        })
                         .then(Commands.literal("reload")
                                 .executes(ctx -> {
                                     boolean ok = sessions.reloadConfig();
