@@ -6,6 +6,7 @@ license = "MIT OR Apache-2.0"
 modId = "atom"
 version = "0.1.0"
 displayName = "Atom"
+logoFile = "icon.png"
 description = '''Next-gen Rust + Vulkan Voice and Video client mod for Minecraft (modular GitHub native downloads).'''
 
 [[dependencies.atom]]
