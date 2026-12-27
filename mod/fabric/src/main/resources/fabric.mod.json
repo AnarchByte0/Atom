@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "atom",
-  "version": "0.1.0+mc26.2-26.4.x",
+  "version": "0.1.4+mc26.2-26.4.x",
   "name": "Atom",
   "description": "Next-gen Rust + Vulkan Voice and Video mod for Minecraft (modular GitHub native downloads).",
   "contact": {

@@ -1,4 +1,4 @@
-name: Release Native Modules
+name: Release Atom
 
 on:
   push:
@@ -159,7 +159,7 @@ jobs:
           path: dist
           merge-multiple: true
 
-      - name: Generate manifest.json
+      - name: Generate manifest.json and SHA256SUMS.txt
         env:
           REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
@@ -171,8 +171,14 @@ jobs:
           version = tag.lstrip("v")
           base_url = f"https://github.com/{repo}/releases/download/{tag}"
           manifest = {"version": version, "modules": {"atom-core": {}}}
+          sums = []
           for p in sorted(pathlib.Path("dist").iterdir()):
-              if p.suffix in (".sha256", ".jar"):
+              if p.is_dir() or p.suffix == ".sha256" or p.name in ("manifest.json", "SHA256SUMS.txt"):
+                  continue
+              data = p.read_bytes()
+              digest = hashlib.sha256(data).hexdigest()
+              sums.append(f"{digest}  {p.name}")
+              if p.suffix == ".jar":
                   continue
               name = p.name
               for suffix in ("-atom_core.dll", "-libatom_core.so", "-libatom_core.dylib"):
@@ -181,18 +187,20 @@ jobs:
                       break
               else:
                   continue
-              data = p.read_bytes()
               manifest["modules"]["atom-core"][platform_id] = {
                   "url": f"{base_url}/{name}",
-                  "sha256": hashlib.sha256(data).hexdigest(),
+                  "sha256": digest,
                   "size": len(data),
               }
           pathlib.Path("dist/manifest.json").write_text(json.dumps(manifest, indent=2))
+          pathlib.Path("dist/SHA256SUMS.txt").write_text("\n".join(sums) + "\n")
           PY
 
       - uses: softprops/action-gh-release@v2
         if: startsWith(github.ref, 'refs/tags/v')
         with:
+          name: Atom ${{ github.ref_name }}
+          generate_release_notes: true
           files: dist/*
 
   publish-modrinth:
@@ -205,7 +213,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          pattern: java-mods-*
+          name: java-mods
           path: mods-dist
           merge-multiple: true
 
@@ -220,24 +228,18 @@ jobs:
           game-versions: |
             26.2
             26.3
+            26.4
           loaders: |
             fabric
-            neoforge
-            paper
-            velocity
-          files: mods-dist/*.jar
+          files: mods-dist/*-fabric.jar
 
       - name: Skip Modrinth when secret is not configured
         if: env.MODRINTH_TOKEN == '' || env.MODRINTH_PROJECT_ID == ''
         run: echo "MODRINTH_TOKEN or MODRINTH_PROJECT_ID not set; skipping Modrinth upload."
 
   build-mods:
-    name: Build Java 25 Mods (MC ${{ matrix.mc_version }} Vulkan)
+    name: Build Java 25 Mods (Fabric + Server)
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        mc_version: ["26.2", "26.3", "26.4.x"]
     steps:
       - uses: actions/checkout@v4
 
@@ -246,32 +248,21 @@ jobs:
           distribution: temurin
           java-version: "25"
 
-      - uses: gradle/actions/setup-gradle@v4
+      - uses: actions/cache@v4
         with:
-          gradle-version: "8.14"
+          path: .cache/atom-java-deps
+          key: atom-java-deps-mc26.3-fapi0.170.0
 
-      - name: Compile common module (MC ${{ matrix.mc_version }})
+      - name: Build runnable Fabric & Server JARs
         shell: bash
         run: |
-          mkdir -p "mod/build/common-${{ matrix.mc_version }}" mods-dist
-          find mod/common/src/main/java -name "*.java" > /tmp/atom-common.txt
-          javac --release 25 -d "mod/build/common-${{ matrix.mc_version }}" @/tmp/atom-common.txt
           VERSION="${GITHUB_REF_NAME#v}"
-          jar cf "mods-dist/atom-${VERSION}+mc${{ matrix.mc_version }}-common.jar" -C "mod/build/common-${{ matrix.mc_version }}" .
-
-      - name: Build Fabric / NeoForge / Universal Server via Gradle (best-effort for snapshot MCs)
-        working-directory: mod
-        continue-on-error: true
-        shell: bash
-        run: |
-          gradle --no-daemon :common:build :fabric:build :neoforge:build :server:build -PmcVersion=${{ matrix.mc_version }}
-
-      - name: Collect Gradle JARs
-        shell: bash
-        run: |
-          find mod -path "*/build/libs/*.jar" ! -name "*-sources.jar" ! -name "*-javadoc.jar" -exec cp {} mods-dist/ \;
+          if [ -z "$VERSION" ] || [ "$VERSION" = "main" ]; then
+            VERSION="0.1.4"
+          fi
+          python3 scripts/ci_build_mods.py --version "$VERSION" --out-dir mods-dist
 
       - uses: actions/upload-artifact@v4
         with:
-          name: java-mods-${{ matrix.mc_version }}
+          name: java-mods
           path: mods-dist/*.jar
