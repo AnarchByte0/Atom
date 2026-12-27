@@ -133,6 +133,7 @@ public final class AtomServerSessionManager {
     public void mutePlayer(UUID uuid) {
         if (uuid == null) return;
         mutedPlayers.add(uuid);
+        syncPeerMuteToSfu(uuid, true);
         for (AtomEventListener listener : AtomApi.get().listeners()) {
             try { listener.onPlayerMuteChanged(uuid, true); } catch (Throwable ignored) {}
         }
@@ -141,8 +142,18 @@ public final class AtomServerSessionManager {
     public void unmutePlayer(UUID uuid) {
         if (uuid == null) return;
         mutedPlayers.remove(uuid);
+        syncPeerMuteToSfu(uuid, false);
         for (AtomEventListener listener : AtomApi.get().listeners()) {
             try { listener.onPlayerMuteChanged(uuid, false); } catch (Throwable ignored) {}
+        }
+    }
+
+    private void syncPeerMuteToSfu(UUID uuid, boolean muted) {
+        PeerSession session = sessions.get(uuid);
+        AtomNative api = this.nativeApi;
+        MemorySegment h = this.sfuHandle;
+        if (session != null && api != null && !h.equals(MemorySegment.NULL)) {
+            api.sfuSetPeerMuted(h, session.senderId(), muted);
         }
     }
 
@@ -239,6 +250,9 @@ public final class AtomServerSessionManager {
         if (api != null && !sfu.equals(MemorySegment.NULL)) {
             try {
                 api.sfuRegisterPeer(sfu, senderId, controlKey, codecCaps);
+                if (isMuted(uuid)) {
+                    api.sfuSetPeerMuted(sfu, senderId, true);
+                }
             } catch (Throwable t) {
                 System.out.println("[Atom Server] sfuRegisterPeer failed: " + t.getMessage());
                 sessions.remove(uuid);

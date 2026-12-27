@@ -55,6 +55,7 @@ public final class AtomNative {
 
     private final MethodHandle sfuStart;
     private final MethodHandle sfuSetLimits;
+    private final MethodHandle sfuSetPeerMuted;
     private final MethodHandle sfuLocalPort;
     private final MethodHandle sfuRegisterPeer;
     private final MethodHandle sfuRemovePeer;
@@ -189,6 +190,8 @@ public final class AtomNative {
                 FunctionDescriptor.of(ValueLayout.ADDRESS, ValueLayout.JAVA_SHORT));
         this.sfuSetLimits = optionalDowncall("atom_sfu_set_limits",
                 FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT));
+        this.sfuSetPeerMuted = optionalDowncall("atom_sfu_set_peer_muted",
+                FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_SHORT, ValueLayout.JAVA_BYTE));
         this.sfuLocalPort = downcall("atom_sfu_local_port",
                 FunctionDescriptor.of(ValueLayout.JAVA_SHORT, ValueLayout.ADDRESS));
         this.sfuRegisterPeer = downcall("atom_sfu_register_peer",
@@ -476,6 +479,15 @@ public final class AtomNative {
         if (sfuSetLimits == null || handle == null || handle.equals(MemorySegment.NULL)) return -1;
         try {
             return (int) sfuSetLimits.invokeExact(handle, maxSpeakers, maxPlayerKbps, maxServerMbps);
+        } catch (Throwable t) {
+            return -1;
+        }
+    }
+
+    public int sfuSetPeerMuted(MemorySegment handle, int senderId, boolean muted) {
+        if (sfuSetPeerMuted == null || handle == null || handle.equals(MemorySegment.NULL)) return -1;
+        try {
+            return (int) sfuSetPeerMuted.invokeExact(handle, (short) senderId, (byte) (muted ? 1 : 0));
         } catch (Throwable t) {
             return -1;
         }

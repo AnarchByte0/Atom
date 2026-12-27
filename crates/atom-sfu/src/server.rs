@@ -63,6 +63,8 @@ struct PeerState {
     target_video_mode: u8,
     /// Last time this peer transmitted an audio packet (drives Active Speaker Video Boost).
     last_audio_at: Option<Instant>,
+    /// Whether this sender is server-muted (`/atom mute`).
+    muted: bool,
     /// Pending sealed audio packets to coalesce and flush to this viewer.
     pending_audio: Vec<Vec<u8>>,
 }
@@ -258,6 +260,7 @@ impl SfuServer {
                 active_video_codec: VideoCodecId::H264,
                 target_video_mode: 2,
                 last_audio_at: None,
+                muted: false,
                 pending_audio: Vec::new(),
             },
         );
@@ -267,6 +270,13 @@ impl SfuServer {
     pub fn rotate_peer_key(&self, sender_id: u16, new_key: [u8; 32], new_epoch: u8) {
         if let Some(peer) = self.inner.peers.write().get_mut(&sender_id) {
             peer.control_cipher.rotate(&new_key, new_epoch);
+        }
+    }
+
+    /// Server-mutes or unmutes a peer at the SFU hot path (0 fan-out when muted).
+    pub fn set_peer_muted(&self, sender_id: u16, muted: bool) {
+        if let Some(peer) = self.inner.peers.write().get_mut(&sender_id) {
+            peer.muted = muted;
         }
     }
 
@@ -376,6 +386,9 @@ impl SfuServer {
         let mut peers = self.inner.peers.write();
         let sender_ok = match peers.get_mut(&header.sender_id) {
             Some(sender) => {
+                if sender.muted {
+                    return;
+                }
                 if !sender.limiter.audio_pps.allow(1.0) {
                     return;
                 }
@@ -476,15 +489,26 @@ impl SfuServer {
         };
 
         if !targets.is_empty() {
-            // Check server-wide egress video cap; audio is never throttled by this limiter.
-            let mut srv_lim = self.inner.server_video_limiter.lock();
-            for addr in targets {
-                if let Some(bucket) = srv_lim.as_mut()
-                    && !bucket.allow(raw.len() as f64)
-                {
-                    break;
+            // Check server-wide egress video cap without holding the mutex across syscalls.
+            let allowed_targets = {
+                let mut srv_lim = self.inner.server_video_limiter.lock();
+                if let Some(bucket) = srv_lim.as_mut() {
+                    let mut count = 0usize;
+                    while count < targets.len() && bucket.allow(raw.len() as f64) {
+                        count += 1;
+                    }
+                    count
+                } else {
+                    targets.len()
                 }
-                let _ = self.inner.socket.try_send_to(raw, addr);
+            };
+            if allowed_targets > 0 {
+                let _ = crate::linux_batch::send_same_payload_batch_async(
+                    &self.inner.socket,
+                    raw,
+                    &targets[..allowed_targets],
+                )
+                .await;
             }
         }
     }
@@ -796,5 +820,42 @@ mod tests {
 
         sfu.update_limits(8, 0, 0);
         assert!(sfu.inner.server_video_limiter.lock().is_none());
+    }
+
+    #[tokio::test]
+    async fn muted_peer_audio_is_dropped_until_unmuted() {
+        let sfu = SfuServer::bind(SfuConfig {
+            bind_addr: "127.0.0.1:0".parse().unwrap(),
+            ..SfuConfig::default()
+        })
+        .await
+        .unwrap();
+        sfu.register_peer(1, [1u8; 32], 0, CodecCaps(CodecCaps::UNIVERSAL_BASELINE));
+        sfu.register_peer(2, [2u8; 32], 0, CodecCaps(CodecCaps::UNIVERSAL_BASELINE));
+        let src1: SocketAddr = "127.0.0.1:40001".parse().unwrap();
+        let src2: SocketAddr = "127.0.0.1:40002".parse().unwrap();
+        {
+            let mut peers = sfu.inner.peers.write();
+            peers.get_mut(&1).unwrap().addr = Some(src1);
+            peers.get_mut(&2).unwrap().addr = Some(src2);
+        }
+
+        let hdr = PacketHeader {
+            version: PROTOCOL_VERSION,
+            packet_type: PacketType::Audio,
+            flags: 0,
+            sender_id: 1,
+            seq: 1,
+            media_meta: MediaMeta::Raw(0),
+        };
+        let raw = hdr.encode();
+
+        sfu.set_peer_muted(1, true);
+        sfu.handle_audio(hdr, &raw, src1);
+        assert!(sfu.inner.peers.read().get(&2).unwrap().pending_audio.is_empty());
+
+        sfu.set_peer_muted(1, false);
+        sfu.handle_audio(hdr, &raw, src1);
+        assert_eq!(sfu.inner.peers.read().get(&2).unwrap().pending_audio.len(), 1);
     }
 }

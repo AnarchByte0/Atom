@@ -2,6 +2,7 @@ package dev.atom.voice.server.fabric;
 
 import com.mojang.brigadier.arguments.DoubleArgumentType;
 import com.mojang.brigadier.arguments.StringArgumentType;
+import dev.atom.voice.api.AtomPermissionProvider;
 import dev.atom.voice.server.AtomServerSessionManager;
 import dev.atom.voice.server.AtomWireCodec;
 import dev.atom.voice.server.fabric.AtomFabricServerPayloads.ClientHelloPayload;
@@ -40,6 +41,9 @@ public final class AtomFabricServerMod implements ModInitializer {
 
         CommandRegistrationCallback.EVENT.register((dispatcher, registryAccess, environment) ->
                 dispatcher.register(Commands.literal("atom")
+                        .requires(src -> Commands.hasPermission(Commands.LEVEL_GAMEMASTERS).test(src)
+                                || (src.getPlayer() != null && sessions.hasPermission(
+                                        src.getPlayer().getUUID(), AtomPermissionProvider.PERM_ADMIN, false)))
                         .then(Commands.literal("reload")
                                 .executes(ctx -> {
                                     boolean ok = sessions.reloadConfig();

@@ -81,6 +81,70 @@ pub async fn send_batch_async(sock: &UdpSocket, packets: &[(SocketAddr, Vec<u8>)
     }
 }
 
+/// Sends the same borrowed `payload` to multiple `targets` using `sendmmsg` on Linux
+/// (chunked at 64 per syscall with zero payload cloning).
+#[cfg(target_os = "linux")]
+pub async fn send_same_payload_batch_async(
+    sock: &UdpSocket,
+    payload: &[u8],
+    targets: &[SocketAddr],
+) -> usize {
+    use std::os::fd::AsRawFd;
+
+    const MAX_CHUNK: usize = 64;
+    let fd = sock.as_raw_fd();
+    let mut total_sent = 0usize;
+
+    for chunk in targets.chunks(MAX_CHUNK) {
+        let count = chunk.len();
+        let mut addrs: Vec<(libc::sockaddr_storage, libc::socklen_t)> = Vec::with_capacity(count);
+        let mut iov = libc::iovec {
+            iov_base: payload.as_ptr() as *mut libc::c_void,
+            iov_len: payload.len(),
+        };
+        let mut msgs: Vec<libc::mmsghdr> = Vec::with_capacity(count);
+
+        for addr in chunk {
+            addrs.push(sockaddr_to_storage(*addr));
+        }
+
+        for (storage, addr_len) in &mut addrs {
+            let mut hdr: libc::msghdr = unsafe { std::mem::zeroed() };
+            hdr.msg_name = storage as *mut _ as *mut libc::c_void;
+            hdr.msg_namelen = *addr_len;
+            hdr.msg_iov = &mut iov;
+            hdr.msg_iovlen = 1;
+            msgs.push(libc::mmsghdr {
+                msg_hdr: hdr,
+                msg_len: 0,
+            });
+        }
+
+        let rc = unsafe { libc::sendmmsg(fd, msgs.as_mut_ptr(), count as _, libc::MSG_DONTWAIT as _) };
+        if rc > 0 {
+            total_sent += rc as usize;
+        }
+    }
+
+    total_sent
+}
+
+/// Non-Linux fallback for `send_same_payload_batch_async` using async `send_to`.
+#[cfg(not(target_os = "linux"))]
+pub async fn send_same_payload_batch_async(
+    sock: &UdpSocket,
+    payload: &[u8],
+    targets: &[SocketAddr],
+) -> usize {
+    let mut sent = 0usize;
+    for addr in targets {
+        if sock.send_to(payload, *addr).await.is_ok() {
+            sent += 1;
+        }
+    }
+    sent
+}
+
 /// Non-Linux fallback for `send_batch` using non-blocking `try_send_to`.
 #[cfg(not(target_os = "linux"))]
 pub fn send_batch(sock: &UdpSocket, packets: &[(SocketAddr, Vec<u8>)]) -> usize {
