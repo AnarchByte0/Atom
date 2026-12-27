@@ -12,10 +12,10 @@ import dev.atom.voice.ui.AtomGroupState;
 import dev.atom.voice.ui.AtomHudState;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ServerData;
+import net.minecraft.network.protocol.common.ServerboundCustomPayloadPacket;
 import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
 import net.neoforged.neoforge.common.NeoForge;
-import net.neoforged.neoforge.network.PacketDistributor;
 
 import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
@@ -58,7 +58,11 @@ public final class AtomNeoForgeClient {
     private void onJoinServer(ClientPlayerNetworkEvent.LoggingIn event) {
         ensureLoopback();
         try {
-            PacketDistributor.sendToServer(new ClientHelloPayload(1, AtomHandshake.UNIVERSAL_BASELINE));
+            var conn = Minecraft.getInstance().getConnection();
+            if (conn != null) {
+                conn.send(new ServerboundCustomPayloadPacket(
+                        new ClientHelloPayload(1, AtomHandshake.UNIVERSAL_BASELINE)));
+            }
         } catch (Throwable ignored) {}
     }
 
