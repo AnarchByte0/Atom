@@ -107,6 +107,7 @@ public final class AtomFabricMod implements ClientModInitializer {
     private volatile boolean micTesting = false;
     private boolean micMutedBeforeDeafen = false;
     private volatile boolean pttActive = false;
+    private volatile boolean whisperActive = false;
     private volatile long lastPttDownMs = 0L;
     private volatile long lastVadSpeakMs = 0L;
     private boolean webcamAutoInitTried = false;
@@ -118,7 +119,8 @@ public final class AtomFabricMod implements ClientModInitializer {
         TOGGLE_MUTE("Мут мікрофона", InputConstants.KEY_M),
         TOGGLE_DEAFEN("Вимкнути звук", InputConstants.KEY_H),
         TOGGLE_CAMERA("Камера ON/OFF", InputConstants.KEY_N),
-        PUSH_TO_TALK("Рація (PTT)", InputConstants.KEY_CAPSLOCK);
+        PUSH_TO_TALK("Рація (PTT)", InputConstants.KEY_CAPSLOCK),
+        WHISPER("Шепіт", InputConstants.KEY_LALT);
 
         private final String label;
         private final int defaultKey;
@@ -172,6 +174,8 @@ public final class AtomFabricMod implements ClientModInitializer {
                 KeyMappingHelper.registerKeyMapping(new KeyMapping("key.atom.toggle_camera", InputConstants.KEY_N, category))));
         bindings.put(KeyAction.PUSH_TO_TALK, new ChordBinding(KeyAction.PUSH_TO_TALK,
                 KeyMappingHelper.registerKeyMapping(new KeyMapping("key.atom.push_to_talk", InputConstants.KEY_CAPSLOCK, category))));
+        bindings.put(KeyAction.WHISPER, new ChordBinding(KeyAction.WHISPER,
+                KeyMappingHelper.registerKeyMapping(new KeyMapping("key.atom.whisper", InputConstants.KEY_LALT, category))));
 
         HudElementRegistry.attachElementAfter(
                 VanillaHudElements.CHAT,
@@ -260,6 +264,7 @@ public final class AtomFabricMod implements ClientModInitializer {
                 setCameraEnabled(!isCameraEnabled());
             }
             pollPttActive(mc);
+            pollWhisperActive();
         });
 
         try {
@@ -546,6 +551,7 @@ public final class AtomFabricMod implements ClientModInitializer {
             case TOGGLE_DEAFEN -> config.keyToggleDeafen;
             case TOGGLE_CAMERA -> config.keyToggleCamera;
             case PUSH_TO_TALK -> config.keyPushToTalk;
+            case WHISPER -> config.keyWhisper;
         };
     }
 
@@ -557,6 +563,7 @@ public final class AtomFabricMod implements ClientModInitializer {
             case TOGGLE_DEAFEN -> config.keyToggleDeafen = v;
             case TOGGLE_CAMERA -> config.keyToggleCamera = v;
             case PUSH_TO_TALK -> config.keyPushToTalk = v;
+            case WHISPER -> config.keyWhisper = v;
         }
     }
 
@@ -768,6 +775,45 @@ public final class AtomFabricMod implements ClientModInitializer {
         return next;
     }
 
+    private boolean pollWhisperActive() {
+        ChordBinding b = bindings.get(KeyAction.WHISPER);
+        if (b == null) return false;
+        String raw = rawChord(KeyAction.WHISPER);
+        boolean down = false;
+        if (!"NONE".equalsIgnoreCase(raw)) {
+            List<InputConstants.Key> chord = parseChord(KeyAction.WHISPER);
+            if (chord.size() >= 2) {
+                down = true;
+                for (InputConstants.Key k : chord) {
+                    if (!isKeyDown(k, b.vanilla)) {
+                        down = false;
+                        break;
+                    }
+                }
+            } else {
+                try {
+                    InputConstants.Key bound = KeyMappingHelper.getBoundKeyOf(b.vanilla);
+                    if (bound != null && bound.getType() == InputConstants.Type.KEYBOARD) {
+                        int code = bound.getValue();
+                        boolean isPrintable = code >= InputConstants.KEY_SPACE && code <= InputConstants.KEY_Z;
+                        if (code > 0 && (!isPrintable || b.vanilla.isDown())) {
+                            down = InputConstants.isKeyDown(code);
+                        }
+                    } else {
+                        down = b.vanilla.isDown();
+                    }
+                } catch (Throwable t) {
+                    down = b.vanilla.isDown();
+                }
+            }
+        }
+        whisperActive = down;
+        if (client != null) {
+            client.hud.whispering = down;
+        }
+        return down;
+    }
+
     public boolean isSpeaking() {
         if (client == null || client.hud.micMuted || client.hud.deafened) return false;
         net.minecraft.client.Minecraft mc = net.minecraft.client.Minecraft.getInstance();
@@ -809,8 +855,13 @@ public final class AtomFabricMod implements ClientModInitializer {
     }
 
     public void createGroup(String name, String password) {
+        createGroup(name, password, AtomGroupState.GroupType.NORMAL);
+    }
+
+    public void createGroup(String name, String password, AtomGroupState.GroupType type) {
+        AtomGroupState.GroupType gt = type == null ? AtomGroupState.GroupType.NORMAL : type;
         if (!compatClientHandle.equals(MemorySegment.NULL) && CompatPayloads.isSvcRegistered()) {
-            CompatPayloads.sendSvcCreateGroup(name, password);
+            CompatPayloads.sendSvcCreateGroup(name, password, gt.code());
             return;
         }
         if (serverSyncedGroups && !udpClientHandle.equals(MemorySegment.NULL)) {
@@ -819,7 +870,7 @@ public final class AtomFabricMod implements ClientModInitializer {
                 return;
             } catch (Throwable ignored) {}
         }
-        groups.createGroup(name, password);
+        groups.createGroup(name, password, gt);
     }
 
     public boolean joinGroup(String groupId, String password) {
@@ -954,6 +1005,7 @@ public final class AtomFabricMod implements ClientModInitializer {
             if (secret.voiceChatDistance() > 0) {
                 svcVoiceChatDistance = (float) secret.voiceChatDistance();
             }
+            groups.setGroupsEnabled(secret.groupsEnabled());
             MemorySegment h = client.nativeApi().compatCreate(
                     0, host, secret.serverPort(), uuidToBytes(secret.playerUuid()), secret.secret());
             if (!h.equals(MemorySegment.NULL)) {
@@ -978,7 +1030,14 @@ public final class AtomFabricMod implements ClientModInitializer {
     private void onSvcAddGroup(SvcAddGroupPayload g) {
         if (g.hidden()) return;
         serverSyncedGroups = true;
-        svcGroups.put(g.id(), new AtomGroupState.GroupInfo(g.id().toString(), g.name(), g.hasPassword(), 1));
+        svcGroups.put(g.id(), new AtomGroupState.GroupInfo(
+                g.id().toString(),
+                g.name(),
+                g.hasPassword(),
+                1,
+                AtomGroupState.GroupType.fromCode(g.groupType()),
+                g.persistent()
+        ));
         syncSvcGroupsToState();
     }
 
@@ -991,7 +1050,10 @@ public final class AtomFabricMod implements ClientModInitializer {
     }
 
     private void onSvcJoinedGroup(SvcJoinedGroupPayload g) {
-        if (!g.wrongPassword()) {
+        if (g.wrongPassword()) {
+            groups.setLastError("Невірний пароль");
+        } else {
+            groups.setLastError("");
             svcActiveGroupId = g.groupId();
             syncSvcGroupsToState();
         }
@@ -1041,6 +1103,8 @@ public final class AtomFabricMod implements ClientModInitializer {
         compatGroupPeers.clear();
         svcGroups.clear();
         svcActiveGroupId = null;
+        groups.setGroupsEnabled(true);
+        groups.setLastError("");
         if (client != null && client.nativeApi() != null) {
             if (!udpClientHandle.equals(MemorySegment.NULL)) {
                 try { client.nativeApi().clientDestroy(udpClientHandle); } catch (Throwable ignored) {}
@@ -1071,7 +1135,7 @@ public final class AtomFabricMod implements ClientModInitializer {
             if (!loopbackHandle.equals(MemorySegment.NULL)) {
                 try {
                     boolean speaking = isSpeaking();
-                    boolean whisper = (voiceModeIdx == 0);
+                    boolean whisper = whisperActive || (voiceModeIdx == 0);
                     int drained = 0;
                     while (drained++ < 4) {
                         int n = api.loopbackPollTxAudio(loopbackHandle, txAudioScratch, 4096);

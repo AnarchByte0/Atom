@@ -153,5 +153,17 @@
   "Мут мікрофона": "Mute microphone",
   "Вимкнути звук": "Deafen",
   "Камера ON/OFF": "Camera ON/OFF",
-  "Рація (PTT)": "Push-to-talk"
+  "Рація (PTT)": "Push-to-talk",
+  "Шепіт": "Whisper",
+  "key.atom.whisper": "Whisper",
+  "Звичайна": "Normal",
+  "Відкрита": "Open",
+  "Ізольована": "Isolated",
+  "Тип: ": "Type: ",
+  "Групи вимкнено на цьому сервері": "Groups are disabled on this server",
+  "Введіть пароль": "Enter password",
+  "Активна": "Active",
+  "Група + поруч": "Group + nearby",
+  "Усі поруч чують вас": "Nearby players hear you",
+  "Лише учасники групи": "Group members only"
 }

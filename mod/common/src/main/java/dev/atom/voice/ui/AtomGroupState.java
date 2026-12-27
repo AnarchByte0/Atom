@@ -9,11 +9,59 @@ import java.util.UUID;
  * Loader-agnostic voice group / room state (synced with server packets once multiplayer transport connects).
  */
 public final class AtomGroupState {
-    public record GroupInfo(String id, String name, boolean passwordProtected, int memberCount) {}
+    public enum GroupType {
+        NORMAL((short) 0, "Звичайна"),
+        OPEN((short) 1, "Відкрита"),
+        ISOLATED((short) 2, "Ізольована");
+
+        private final short code;
+        private final String label;
+
+        GroupType(short code, String label) {
+            this.code = code;
+            this.label = label;
+        }
+
+        public short code() { return code; }
+        public String label() { return label; }
+
+        public GroupType next() {
+            GroupType[] vals = values();
+            return vals[(ordinal() + 1) % vals.length];
+        }
+
+        public static GroupType fromCode(short code) {
+            return switch (code) {
+                case 1 -> OPEN;
+                case 2 -> ISOLATED;
+                default -> NORMAL;
+            };
+        }
+    }
+
+    public record GroupInfo(
+            String id,
+            String name,
+            boolean passwordProtected,
+            int memberCount,
+            GroupType type,
+            boolean persistent
+    ) {
+        public GroupInfo(String id, String name, boolean passwordProtected, int memberCount) {
+            this(id, name, passwordProtected, memberCount, GroupType.NORMAL, false);
+        }
+    }
 
     private final List<GroupInfo> groups = new ArrayList<>();
     private final java.util.Map<String, String> localPasswords = new java.util.HashMap<>();
     private String activeGroupId = null;
+    private volatile boolean groupsEnabled = true;
+    private volatile String lastError = "";
+
+    public boolean groupsEnabled() { return groupsEnabled; }
+    public void setGroupsEnabled(boolean enabled) { this.groupsEnabled = enabled; }
+    public String lastError() { return lastError; }
+    public void setLastError(String err) { this.lastError = err == null ? "" : err; }
 
     public List<GroupInfo> listGroups() {
         return Collections.unmodifiableList(groups);
@@ -28,6 +76,10 @@ public final class AtomGroupState {
     }
 
     public GroupInfo createGroup(String rawName, String rawPassword) {
+        return createGroup(rawName, rawPassword, GroupType.NORMAL);
+    }
+
+    public GroupInfo createGroup(String rawName, String rawPassword, GroupType type) {
         String name = rawName == null ? "" : rawName.trim();
         if (name.isEmpty()) {
             name = "Group " + (groups.size() + 1);
@@ -35,12 +87,13 @@ public final class AtomGroupState {
         String pw = rawPassword == null ? "" : rawPassword.trim();
         String id = UUID.randomUUID().toString().substring(0, 8);
         leaveGroup();
-        GroupInfo info = new GroupInfo(id, name, !pw.isEmpty(), 1);
+        GroupInfo info = new GroupInfo(id, name, !pw.isEmpty(), 1, type == null ? GroupType.NORMAL : type, false);
         groups.add(info);
         if (!pw.isEmpty()) {
             localPasswords.put(id, pw);
         }
         activeGroupId = id;
+        lastError = "";
         return info;
     }
 
@@ -51,12 +104,14 @@ public final class AtomGroupState {
             if (g.passwordProtected()) {
                 String expected = localPasswords.getOrDefault(id, "");
                 if (!expected.isEmpty() && !expected.equals(password == null ? "" : password.trim())) {
+                    lastError = "Невірний пароль";
                     return false;
                 }
             }
             leaveGroup();
-            groups.set(i, new GroupInfo(g.id(), g.name(), g.passwordProtected(), g.memberCount() + 1));
+            groups.set(i, new GroupInfo(g.id(), g.name(), g.passwordProtected(), g.memberCount() + 1, g.type(), g.persistent()));
             activeGroupId = id;
+            lastError = "";
             return true;
         }
         return false;
@@ -77,15 +132,16 @@ public final class AtomGroupState {
             GroupInfo g = groups.get(i);
             if (g.id().equals(activeGroupId)) {
                 int remaining = Math.max(0, g.memberCount() - 1);
-                if (remaining == 0) {
+                if (remaining == 0 && !g.persistent()) {
                     groups.remove(i);
                     localPasswords.remove(g.id());
                 } else {
-                    groups.set(i, new GroupInfo(g.id(), g.name(), g.passwordProtected(), remaining));
+                    groups.set(i, new GroupInfo(g.id(), g.name(), g.passwordProtected(), remaining, g.type(), g.persistent()));
                 }
                 break;
             }
         }
         activeGroupId = null;
+        lastError = "";
     }
 }

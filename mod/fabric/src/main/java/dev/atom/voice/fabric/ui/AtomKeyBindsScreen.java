@@ -24,7 +24,7 @@ import java.util.List;
  */
 public final class AtomKeyBindsScreen extends Screen {
     private static final int CARD_W = 380;
-    private static final int CARD_H = 216;
+    private static final int CARD_H = 242;
 
     private final Screen parent;
     private int cardX;

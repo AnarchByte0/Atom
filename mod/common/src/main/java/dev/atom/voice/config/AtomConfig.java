@@ -125,6 +125,7 @@ public final class AtomConfig {
     public String keyToggleDeafen = "";
     public String keyToggleCamera = "";
     public String keyPushToTalk = "";
+    public String keyWhisper = "";
 
     // Head-video settings
     public boolean videoEnabled = false;
@@ -319,6 +320,7 @@ public final class AtomConfig {
             keyToggleDeafen = p.getProperty("keyToggleDeafen", "").trim();
             keyToggleCamera = p.getProperty("keyToggleCamera", "").trim();
             keyPushToTalk = p.getProperty("keyPushToTalk", "").trim();
+            keyWhisper = p.getProperty("keyWhisper", "").trim();
             autoCompatSvc = true;
             autoCompatPlasmo = true;
             sendDistanceData = Boolean.parseBoolean(p.getProperty("sendDistanceData", String.valueOf(sendDistanceData)));
@@ -404,6 +406,7 @@ public final class AtomConfig {
         p.setProperty("keyToggleDeafen", keyToggleDeafen == null ? "" : keyToggleDeafen);
         p.setProperty("keyToggleCamera", keyToggleCamera == null ? "" : keyToggleCamera);
         p.setProperty("keyPushToTalk", keyPushToTalk == null ? "" : keyPushToTalk);
+        p.setProperty("keyWhisper", keyWhisper == null ? "" : keyWhisper);
         p.setProperty("showDebugTelemetry", String.valueOf(showDebugTelemetry));
         p.setProperty("autoCompatSvc", String.valueOf(autoCompatSvc));
         p.setProperty("autoCompatPlasmo", String.valueOf(autoCompatPlasmo));

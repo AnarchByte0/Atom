@@ -54,11 +54,15 @@ public final class CompatPayloads {
     }
 
     public static void sendSvcCreateGroup(String name, String password) {
+        sendSvcCreateGroup(name, password, (short) 0);
+    }
+
+    public static void sendSvcCreateGroup(String name, String password, short groupType) {
         if (!svcRegistered) return;
         try {
             if (ClientPlayNetworking.canSend(SvcCreateGroupPayload.TYPE)) {
                 String pw = (password == null || password.isBlank()) ? null : password;
-                ClientPlayNetworking.send(new SvcCreateGroupPayload(name, pw, (short) 0));
+                ClientPlayNetworking.send(new SvcCreateGroupPayload(name, pw, groupType));
             }
         } catch (Throwable ignored) {}
     }

@@ -10,6 +10,7 @@ public final class AtomHudState {
 
     public volatile boolean micMuted = false;
     public volatile boolean deafened = false;
+    public volatile boolean whispering = false;
     public volatile boolean cameraEnabled = false;
     public volatile DenoiserMode denoiserMode = DenoiserMode.RNNOISE;
 
