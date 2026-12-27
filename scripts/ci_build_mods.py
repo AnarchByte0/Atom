@@ -27,6 +27,7 @@ ADVENTURE_API_URL = "https://repo1.maven.org/maven2/net/kyori/adventure-api/5.2.
 ADVENTURE_KEY_URL = "https://repo1.maven.org/maven2/net/kyori/adventure-key/5.2.0/adventure-key-5.2.0.jar"
 EXAMINATION_API_URL = "https://repo1.maven.org/maven2/net/kyori/examination-api/1.3.0/examination-api-1.3.0.jar"
 JETBRAINS_ANNOTATIONS_URL = "https://repo1.maven.org/maven2/org/jetbrains/annotations/26.0.2/annotations-26.0.2.jar"
+BUNGEECORD_CHAT_URL = "https://repo1.maven.org/maven2/net/md-5/bungeecord-chat/1.20-R0.2/bungeecord-chat-1.20-R0.2.jar"
 VELOCITY_META_URL = (
     "https://repo.papermc.io/repository/maven-public/com/velocitypowered/"
     "velocity-api/3.4.0-SNAPSHOT/maven-metadata.xml"
@@ -156,6 +157,7 @@ def fetch_fabric_deps(fabric_api_version: str, cache_dir: pathlib.Path) -> tuple
 def fetch_server_apis(cache_dir: pathlib.Path) -> dict[str, list[pathlib.Path]]:
     srv = cache_dir / "server-apis"
     paper_jar = download_file(PAPER_API_URL, srv / "paper-api-26.4.1.build.91-beta.jar")
+    bungee_chat_jar = download_file(BUNGEECORD_CHAT_URL, srv / "bungeecord-chat-1.20-R0.2.jar")
     adv_api_jar = download_file(ADVENTURE_API_URL, srv / "adventure-api-5.2.0.jar")
     adv_key_jar = download_file(ADVENTURE_KEY_URL, srv / "adventure-key-5.2.0.jar")
     exam_api_jar = download_file(EXAMINATION_API_URL, srv / "examination-api-1.3.0.jar")
@@ -185,7 +187,7 @@ def fetch_server_apis(cache_dir: pathlib.Path) -> dict[str, list[pathlib.Path]]:
     nf_mergetool_api = download_file(NEOFORGE_MERGETOOL_API_URL, srv / "mergetool-2.0.0-api.jar")
 
     return {
-        "paper": [paper_jar, adv_api_jar, adv_key_jar, exam_api_jar, jb_ann_jar],
+        "paper": [paper_jar, bungee_chat_jar, adv_api_jar, adv_key_jar, exam_api_jar, jb_ann_jar],
         "velocity": [vel_jar, guice_jar, jakarta_jar, javax_jar, adv_api_jar, adv_key_jar, exam_api_jar, jb_ann_jar],
         "neoforge": [nf_universal, nf_loader, nf_bus, nf_mergetool_api, jb_ann_jar],
     }
