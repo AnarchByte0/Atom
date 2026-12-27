@@ -226,20 +226,25 @@ public final class HeadVideoRenderLayer extends RenderLayer<AvatarRenderState, P
         boolean muted = mod.isEntityMuted(state.id);
         boolean disconnected = mod.isVoiceConnected() && !mod.isEntityVoiceConnected(state.id);
 
-        final Identifier iconTex;
+        final int iconIdx;
         final int tint;
         if (speaking) {
-            iconTex = AtomUiDraw.ICON_MIC;
+            iconIdx = AtomUiDraw.ICON_MIC;
             tint = 0xFF55FF55;
         } else if (muted) {
-            iconTex = AtomUiDraw.ICON_MIC_OFF;
+            iconIdx = AtomUiDraw.ICON_MIC_OFF;
             tint = 0xFFFF5555;
         } else if (disconnected) {
-            iconTex = AtomUiDraw.ICON_HEADPHONE_OFF;
+            iconIdx = AtomUiDraw.ICON_HEADPHONE_OFF;
             tint = 0xFFFF5555;
         } else {
             return;
         }
+
+        final float u0 = (iconIdx * AtomUiDraw.ICON_CELL) / (float) AtomUiDraw.ICON_TEX_W;
+        final float u1 = ((iconIdx + 1) * AtomUiDraw.ICON_CELL) / (float) AtomUiDraw.ICON_TEX_W;
+        final float v0 = 0.0f;
+        final float v1 = AtomUiDraw.ICON_CELL / (float) AtomUiDraw.ICON_TEX_H;
 
         float hs = 0.11f;
         float crouchShift = state.isCrouching ? 0.22f : 0.0f;
@@ -257,12 +262,12 @@ public final class HeadVideoRenderLayer extends RenderLayer<AvatarRenderState, P
         poseStack.translate(-(halfNameW + hs + 0.05f), 0.0f, 0.0f);
         collector.submitCustomGeometry(
                 poseStack,
-                McCompat.entityVideoRenderType(iconTex),
+                McCompat.entityVideoRenderType(AtomUiDraw.ICONS_TEXTURE),
                 (pose, vc) -> {
-                    vc.addVertex(pose, -hs, -hs, 0.0f).setColor(tint).setUv(0.0f, 1.0f).setOverlay(OverlayTexture.NO_OVERLAY).setLight(FULL_BRIGHT).setNormal(pose, 0.0f, 0.0f, 1.0f);
-                    vc.addVertex(pose,  hs, -hs, 0.0f).setColor(tint).setUv(1.0f, 1.0f).setOverlay(OverlayTexture.NO_OVERLAY).setLight(FULL_BRIGHT).setNormal(pose, 0.0f, 0.0f, 1.0f);
-                    vc.addVertex(pose,  hs,  hs, 0.0f).setColor(tint).setUv(1.0f, 0.0f).setOverlay(OverlayTexture.NO_OVERLAY).setLight(FULL_BRIGHT).setNormal(pose, 0.0f, 0.0f, 1.0f);
-                    vc.addVertex(pose, -hs,  hs, 0.0f).setColor(tint).setUv(0.0f, 0.0f).setOverlay(OverlayTexture.NO_OVERLAY).setLight(FULL_BRIGHT).setNormal(pose, 0.0f, 0.0f, 1.0f);
+                    vc.addVertex(pose, -hs, -hs, 0.0f).setColor(tint).setUv(u0, v1).setOverlay(OverlayTexture.NO_OVERLAY).setLight(FULL_BRIGHT).setNormal(pose, 0.0f, 0.0f, 1.0f);
+                    vc.addVertex(pose,  hs, -hs, 0.0f).setColor(tint).setUv(u1, v1).setOverlay(OverlayTexture.NO_OVERLAY).setLight(FULL_BRIGHT).setNormal(pose, 0.0f, 0.0f, 1.0f);
+                    vc.addVertex(pose,  hs,  hs, 0.0f).setColor(tint).setUv(u1, v0).setOverlay(OverlayTexture.NO_OVERLAY).setLight(FULL_BRIGHT).setNormal(pose, 0.0f, 0.0f, 1.0f);
+                    vc.addVertex(pose, -hs,  hs, 0.0f).setColor(tint).setUv(u0, v0).setOverlay(OverlayTexture.NO_OVERLAY).setLight(FULL_BRIGHT).setNormal(pose, 0.0f, 0.0f, 1.0f);
                 }
         );
         poseStack.popPose();
