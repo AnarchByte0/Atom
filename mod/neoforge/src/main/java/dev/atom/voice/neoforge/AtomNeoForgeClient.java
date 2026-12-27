@@ -276,8 +276,7 @@ public final class AtomNeoForgeClient {
                     int n = api.loopbackPollTxAudio(loopback, txAudioScratch, 4096);
                     if (n <= 0) break;
                     if (isTalking) {
-                        byte[] pkt = txAudioScratch.asSlice(0, n).toArray(ValueLayout.JAVA_BYTE);
-                        api.clientSendAudio(udpClient, mode, pkt);
+                        api.clientSendAudio(udpClient, mode, txAudioScratch, n);
                     }
                 }
             } catch (Throwable ignored) {}

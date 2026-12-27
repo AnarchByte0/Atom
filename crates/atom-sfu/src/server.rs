@@ -65,8 +65,8 @@ struct PeerState {
     last_audio_at: Option<Instant>,
     /// Whether this sender is server-muted (`/atom mute`).
     muted: bool,
-    /// Pending sealed audio packets to coalesce and flush to this viewer.
-    pending_audio: Vec<Vec<u8>>,
+    /// Pending sealed audio packets to coalesce and flush to this viewer (per-peer lock).
+    pending_audio: parking_lot::Mutex<Vec<Vec<u8>>>,
 }
 
 impl PeerState {
@@ -261,7 +261,7 @@ impl SfuServer {
                 target_video_mode: 2,
                 last_audio_at: None,
                 muted: false,
-                pending_audio: Vec::new(),
+                pending_audio: parking_lot::Mutex::new(Vec::new()),
             },
         );
     }
@@ -311,20 +311,24 @@ impl SfuServer {
 
     async fn flush_coalesced_audio(&self) {
         let outgoing: Vec<(SocketAddr, Vec<u8>)> = {
-            let mut peers = self.inner.peers.write();
+            let peers = self.inner.peers.read();
             let mut out = Vec::new();
-            for peer in peers.values_mut() {
-                if peer.pending_audio.is_empty() {
+            for peer in peers.values() {
+                let mut pending = peer.pending_audio.lock();
+                if pending.is_empty() {
                     continue;
                 }
                 let Some(addr) = peer.addr else {
-                    peer.pending_audio.clear();
+                    pending.clear();
                     continue;
                 };
-                if peer.pending_audio.len() == 1 {
-                    out.push((addr, peer.pending_audio.pop().unwrap()));
+                if pending.len() == 1 {
+                    if let Some(single) = pending.pop() {
+                        out.push((addr, single));
+                    }
                 } else {
-                    let batch = std::mem::take(&mut peer.pending_audio);
+                    let batch = std::mem::take(&mut *pending);
+                    drop(pending);
                     for datagram in CoalescedBatch::pack(&batch) {
                         out.push((addr, datagram));
                     }
@@ -410,11 +414,8 @@ impl SfuServer {
             .max_speakers_per_viewer
             .load(std::sync::atomic::Ordering::Relaxed);
         let mut pool = self.inner.pool.lock();
-        for (id, viewer) in peers.iter_mut() {
+        for (id, viewer) in peers.iter() {
             if *id == header.sender_id || viewer.addr.is_none() {
-                continue;
-            }
-            if viewer.pending_audio.len() >= max_speakers {
                 continue;
             }
             // Server-side distance filter (SVC-style): skip viewers whose own
@@ -423,7 +424,11 @@ impl SfuServer {
             if !audio_within_range(viewer.visibility.get(&header.sender_id)) {
                 continue;
             }
-            viewer.pending_audio.push(pool.acquire_copy(raw));
+            let mut pending = viewer.pending_audio.lock();
+            if pending.len() >= max_speakers {
+                continue;
+            }
+            pending.push(pool.acquire_copy(raw));
         }
     }
 
@@ -852,10 +857,10 @@ mod tests {
 
         sfu.set_peer_muted(1, true);
         sfu.handle_audio(hdr, &raw, src1);
-        assert!(sfu.inner.peers.read().get(&2).unwrap().pending_audio.is_empty());
+        assert!(sfu.inner.peers.read().get(&2).unwrap().pending_audio.lock().is_empty());
 
         sfu.set_peer_muted(1, false);
         sfu.handle_audio(hdr, &raw, src1);
-        assert_eq!(sfu.inner.peers.read().get(&2).unwrap().pending_audio.len(), 1);
+        assert_eq!(sfu.inner.peers.read().get(&2).unwrap().pending_audio.lock().len(), 1);
     }
 }

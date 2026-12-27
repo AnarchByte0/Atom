@@ -1152,8 +1152,7 @@ public final class AtomFabricMod implements ClientModInitializer {
                         int n = api.loopbackPollTxAudio(loopbackHandle, txAudioScratch, 4096);
                         if (n <= 0) break;
                         if (speaking && !client.hud.micMuted && !client.hud.deafened) {
-                            byte[] pkt = txAudioScratch.asSlice(0, n).toArray(ValueLayout.JAVA_BYTE);
-                            api.compatSendAudio(compatClientHandle, whisper, pkt);
+                            api.compatSendAudio(compatClientHandle, whisper, txAudioScratch, n);
                         }
                     }
                 } catch (Throwable ignored) {}
@@ -1212,8 +1211,7 @@ public final class AtomFabricMod implements ClientModInitializer {
                     int n = api.loopbackPollTxAudio(loopbackHandle, txAudioScratch, 4096);
                     if (n <= 0) break;
                     if (speaking && !client.hud.micMuted && !client.hud.deafened) {
-                        byte[] pkt = txAudioScratch.asSlice(0, n).toArray(ValueLayout.JAVA_BYTE);
-                        api.clientSendAudio(udpClientHandle, mode, pkt);
+                        api.clientSendAudio(udpClientHandle, mode, txAudioScratch, n);
                     }
                 }
             } catch (Throwable ignored) {}
@@ -1241,13 +1239,12 @@ public final class AtomFabricMod implements ClientModInitializer {
                                 128, 96, nowMs, speaking, txVideoScratch, 65536
                         );
                         if (lowLen > 0) {
-                            byte[] lowPayload = txVideoScratch.asSlice(0, lowLen).toArray(ValueLayout.JAVA_BYTE);
                             api.clientSendVideoFrame(
                                     udpClientHandle,
                                     AtomHandshake.VIDEO_CODEC_H264,
                                     AtomHandshake.SPATIAL_LOW,
                                     AtomHandshake.TEMPORAL_15_FPS,
-                                    true, tsUs, lowPayload
+                                    true, tsUs, txVideoScratch, lowLen
                             );
                         }
                     }
@@ -1259,13 +1256,12 @@ public final class AtomFabricMod implements ClientModInitializer {
                                 nowMs, speaking, txVideoScratch, 65536
                         );
                         if (midLen > 0) {
-                            byte[] midPayload = txVideoScratch.asSlice(0, midLen).toArray(ValueLayout.JAVA_BYTE);
                             api.clientSendVideoFrame(
                                     udpClientHandle,
                                     AtomHandshake.VIDEO_CODEC_H264,
                                     AtomHandshake.SPATIAL_MID,
                                     AtomHandshake.TEMPORAL_15_FPS,
-                                    true, tsUs, midPayload
+                                    true, tsUs, txVideoScratch, midLen
                             );
                         }
                     }

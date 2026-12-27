@@ -545,6 +545,11 @@ public final class AtomNative {
         }
     }
 
+    /** Zero-allocation overload sending directly from a reusable off-heap `MemorySegment`. */
+    public int clientSendAudio(MemorySegment client, byte mode, MemorySegment payload, int len) throws Throwable {
+        return (int) clientSendAudio.invokeExact(client, mode, payload, (long) len);
+    }
+
     public int clientSendVideoFrame(
             MemorySegment client,
             byte codec,
@@ -560,6 +565,22 @@ public final class AtomNative {
                     client, codec, spatialLayer, temporalLayer, (byte) (isKeyframe ? 1 : 0),
                     timestampUs, buf, (long) payload.length);
         }
+    }
+
+    /** Zero-allocation overload sending video directly from a reusable off-heap `MemorySegment`. */
+    public int clientSendVideoFrame(
+            MemorySegment client,
+            byte codec,
+            byte spatialLayer,
+            byte temporalLayer,
+            boolean isKeyframe,
+            int timestampUs,
+            MemorySegment payload,
+            int len
+    ) throws Throwable {
+        return (int) clientSendVideoFrame.invokeExact(
+                client, codec, spatialLayer, temporalLayer, (byte) (isKeyframe ? 1 : 0),
+                timestampUs, payload, (long) len);
     }
 
     public record PolledAudio(int senderId, byte[] payload) {}
@@ -791,6 +812,11 @@ public final class AtomNative {
             MemorySegment buf = arena.allocateFrom(ValueLayout.JAVA_BYTE, payload);
             return (int) compatSendAudio.invokeExact(handle, (byte) (whispering ? 1 : 0), buf, (long) payload.length);
         }
+    }
+
+    /** Zero-allocation overload sending compat audio directly from a reusable off-heap `MemorySegment`. */
+    public int compatSendAudio(MemorySegment handle, boolean whispering, MemorySegment payload, int len) throws Throwable {
+        return (int) compatSendAudio.invokeExact(handle, (byte) (whispering ? 1 : 0), payload, (long) len);
     }
 
     public void compatDestroy(MemorySegment handle) throws Throwable {
