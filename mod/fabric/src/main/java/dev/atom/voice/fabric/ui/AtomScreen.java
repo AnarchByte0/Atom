@@ -195,7 +195,13 @@ public final class AtomScreen extends McCompat.AtomBaseScreen {
                 : (("NONE".equals(proto) && inServer)
                 ? AtomUiDraw.ACCENT_RED
                 : ((mod.isMicTesting() || udpConn || mod.isNativeReady()) ? AtomUiDraw.ACCENT_GREEN : AtomUiDraw.TEXT_MUTED)));
-        g.text(font, AtomUiDraw.truncate(font, footLeft, 248), x + 14, footY + 6, footColor, true);
+        boolean showDisconnectedIcon = inServer && !udpConn && mod.lastError().isEmpty() && !mod.isMicTesting() && !mod.webcam().isBusy();
+        if (showDisconnectedIcon) {
+            AtomUiDraw.drawIcon(g, AtomUiDraw.ICON_HEADPHONE_OFF, x + 14, footY + 5, 10, footColor);
+            g.text(font, AtomUiDraw.truncate(font, footLeft, 235), x + 27, footY + 6, footColor, true);
+        } else {
+            g.text(font, AtomUiDraw.truncate(font, footLeft, 248), x + 14, footY + 6, footColor, true);
+        }
 
         renderAtomSuper(g, mouseX, mouseY, partialTick);
         if (!mod.isVideoSupportedOnServer() && AtomUiDraw.hit(mouseX, mouseY, camTabX, camTabY, camTabW, camTabH)) {

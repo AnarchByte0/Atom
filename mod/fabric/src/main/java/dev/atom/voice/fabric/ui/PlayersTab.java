@@ -125,12 +125,13 @@ public final class PlayersTab implements AtomTab {
             NearbyPlayer p = players.get(i);
             int ry = y + 28 + i * 38;
             AtomUiDraw.drawMcPanel(g, x, ry, w, 32, AtomUiDraw.BG_PANEL, AtomUiDraw.BORDER_HI, AtomUiDraw.BORDER_LO);
-            boolean selfConn = mod.isVoiceConnected();
-            boolean peerConn = mod.isPlayerVoiceConnected(p.id());
-            String dot = (selfConn && peerConn) ? "●" : "○";
-            int dotColor = selfConn ? (peerConn ? AtomUiDraw.ACCENT_GREEN : AtomUiDraw.ACCENT_RED) : AtomUiDraw.TEXT_MUTED;
-            g.text(font, dot, x + 8, ry + 7, dotColor, true);
-            g.text(font, AtomUiDraw.truncate(font, p.name(), 96), x + 17, ry + 7, AtomUiDraw.TEXT_PRIMARY, true);
+            boolean showDisconnected = mod.isVoiceConnected() && !mod.isPlayerVoiceConnected(p.id());
+            if (showDisconnected) {
+                AtomUiDraw.drawIcon(g, AtomUiDraw.ICON_HEADPHONE_OFF, x + 8, ry + 6, 10, AtomUiDraw.ACCENT_RED);
+                g.text(font, AtomUiDraw.truncate(font, p.name(), 92), x + 21, ry + 7, AtomUiDraw.TEXT_PRIMARY, true);
+            } else {
+                g.text(font, AtomUiDraw.truncate(font, p.name(), 106), x + 8, ry + 7, AtomUiDraw.TEXT_PRIMARY, true);
+            }
             g.text(font, Math.round(p.distance()) + I18n.tr(" бл."), x + 8, ry + 18, AtomUiDraw.TEXT_MUTED, true);
         }
     }
