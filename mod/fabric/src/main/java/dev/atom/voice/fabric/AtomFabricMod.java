@@ -86,6 +86,7 @@ public final class AtomFabricMod implements ClientModInitializer {
     private MemorySegment udpClientHandle = MemorySegment.NULL;
     private MemorySegment compatClientHandle = MemorySegment.NULL;
     private final Map<UUID, Integer> compatPeerIds = new HashMap<>();
+    private final Map<UUID, Long> remoteSpeakingUntilMs = new HashMap<>();
     private final Map<Integer, UUID> compatUuidByPeer = new HashMap<>();
     private final Map<UUID, AtomGroupState.GroupInfo> svcGroups = new LinkedHashMap<>();
     private UUID svcActiveGroupId = null;
@@ -855,6 +856,14 @@ public final class AtomFabricMod implements ClientModInitializer {
         return config.hiddenVideoPlayers.contains(p.getUUID());
     }
 
+    public boolean isEntitySpeaking(int entityId) {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.level == null) return false;
+        if (!(mc.level.getEntity(entityId) instanceof Player p)) return false;
+        Long until = remoteSpeakingUntilMs.get(p.getUUID());
+        return until != null && System.currentTimeMillis() <= until;
+    }
+
     public void createGroup(String name, String password) {
         createGroup(name, password, AtomGroupState.GroupType.NORMAL);
     }
@@ -1099,6 +1108,7 @@ public final class AtomFabricMod implements ClientModInitializer {
         serverSyncedGroups = false;
         remoteVideo.clear();
         compatPeerIds.clear();
+        remoteSpeakingUntilMs.clear();
         compatUuidByPeer.clear();
         compatRadiusByPeer.clear();
         compatGroupPeers.clear();
@@ -1155,6 +1165,7 @@ public final class AtomFabricMod implements ClientModInitializer {
                     if (client.hud.deafened || loopbackHandle.equals(MemorySegment.NULL)) continue;
                     UUID senderUuid = bytesToUuid(a.senderUuid());
                     if (config.mutedPlayers.contains(senderUuid)) continue;
+                    remoteSpeakingUntilMs.put(senderUuid, System.currentTimeMillis() + 300L);
                     int peerId = compatPeerIdFor(senderUuid);
                     compatRxPackets++;
                     if (compatRxPackets <= 5 || compatRxPackets % 250 == 0) {
@@ -1270,6 +1281,9 @@ public final class AtomFabricMod implements ClientModInitializer {
                 if (client.hud.deafened || loopbackHandle.equals(MemorySegment.NULL)) continue;
                 UUID peerUuid = remoteVideo.uuidForSender(a.senderId());
                 if (peerUuid != null && config.mutedPlayers.contains(peerUuid)) continue;
+                if (peerUuid != null) {
+                    remoteSpeakingUntilMs.put(peerUuid, System.currentTimeMillis() + 300L);
+                }
                 api.loopbackPushRxAudio(loopbackHandle, a.senderId(), a.payload());
             }
         } catch (Throwable ignored) {}

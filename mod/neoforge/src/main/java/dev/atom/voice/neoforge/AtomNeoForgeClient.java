@@ -79,6 +79,8 @@ public final class AtomNeoForgeClient {
                 this.loopback = h;
                 boolean rnnoise = config.denoiserMode != AtomHudState.DenoiserMode.OFF;
                 core.nativeApi().loopbackSetParams(h, config.microphoneGain, config.masterVolume, rnnoise, core.hud.micMuted);
+                core.nativeApi().loopbackSetMonitor(h, false);
+                core.nativeApi().loopbackSetAgc(h, config.agcEnabled);
             }
         } catch (Throwable ignored) {}
     }

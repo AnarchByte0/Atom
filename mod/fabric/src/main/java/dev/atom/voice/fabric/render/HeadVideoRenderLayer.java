@@ -126,7 +126,7 @@ public final class HeadVideoRenderLayer extends RenderLayer<AvatarRenderState, P
             int alpha = Math.max(0, Math.min(255, Math.round(cfg.videoOpacity * distAlpha * 255.0f)));
 
             boolean muted = mod.client().hud.micMuted || mod.client().hud.deafened;
-            boolean speaking = cfg.videoVoiceGlow && !muted && mod.isSpeaking();
+            boolean speaking = cfg.videoVoiceGlow && (isSelf ? (!muted && mod.isSpeaking()) : mod.isEntitySpeaking(state.id));
             int rgb = 0x00FFFFFF;
             if (cfg.videoVoiceGlow) {
                 if (speaking) {
