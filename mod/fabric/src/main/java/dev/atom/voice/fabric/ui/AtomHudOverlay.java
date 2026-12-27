@@ -257,8 +257,6 @@ public final class AtomHudOverlay {
             drawHorizontalGradientRect(g, hx, hy - 1, hw, 1, 0x3BFF7A, scaledAlpha(105 * strength, mult), 0.10f, 1.35f);
             drawHorizontalGradientRect(g, hx, hy - 2, hw, 1, 0x22FF66, scaledAlpha(38 * strength, mult), 0.0f, 1.7f);
             drawHorizontalGradientRect(g, hx, hy + hh, hw, 1, 0x1FDD55, scaledAlpha(85 * strength, mult), 0.10f, 1.35f);
-            drawVerticalEdgeTaper(g, hx, hy + 1, hh - 2, 0x3BFF7A, scaledAlpha(120 * strength, mult));
-            drawVerticalEdgeTaper(g, hx + hw - 1, hy + 1, hh - 2, 0x3BFF7A, scaledAlpha(120 * strength, mult));
         }
         if (muteS > 0.005f) {
             drawHorizontalGradientRect(g, hx, hy, hw, 1, 0xFF5252, scaledAlpha(185 * muteS, mult), 0.04f, 1.85f);
@@ -266,8 +264,6 @@ public final class AtomHudOverlay {
             drawHorizontalGradientRect(g, hx, hy + hh - 1, hw, 1, 0xE84040, scaledAlpha(155 * muteS, mult), 0.04f, 1.85f);
             drawHorizontalGradientRect(g, hx, hy - 1, hw, 1, 0xFF4040, scaledAlpha(58 * muteS, mult), 0.0f, 2.0f);
             drawHorizontalGradientRect(g, hx, hy + hh, hw, 1, 0xDD3333, scaledAlpha(44 * muteS, mult), 0.0f, 2.0f);
-            drawVerticalEdgeTaper(g, hx, hy + 1, hh - 2, 0xFF5252, scaledAlpha(85 * muteS, mult));
-            drawVerticalEdgeTaper(g, hx + hw - 1, hy + 1, hh - 2, 0xFF5252, scaledAlpha(85 * muteS, mult));
         }
         if (deafS > 0.005f) {
             // Smooth cross-faded dual-tone amber + crimson border for All Sound OFF
@@ -276,8 +272,6 @@ public final class AtomHudOverlay {
             drawHorizontalGradientRect(g, hx, hy + hh - 1, hw, 1, 0xE88A18, scaledAlpha(170 * deafS, mult), 0.20f, 1.2f);
             drawHorizontalGradientRect(g, hx, hy - 1, hw, 1, 0xFF5533, scaledAlpha(68 * deafS, mult), 0.08f, 1.4f);
             drawHorizontalGradientRect(g, hx, hy + hh, hw, 1, 0xCC3333, scaledAlpha(52 * deafS, mult), 0.08f, 1.4f);
-            drawVerticalEdgeTaper(g, hx, hy + 1, hh - 2, 0xFFAA22, scaledAlpha(105 * deafS, mult));
-            drawVerticalEdgeTaper(g, hx + hw - 1, hy + 1, hh - 2, 0xFFAA22, scaledAlpha(105 * deafS, mult));
 
             // Top-left amber L-bracket mirroring the camera's top-right red bracket
             int coreA = scaledAlpha(235 * deafS, mult);
@@ -301,21 +295,6 @@ public final class AtomHudOverlay {
             g.fill(hx + hw - hLen, hy, hx + hw, hy + 1, (coreA << 24) | 0xFF4D5E);
             g.fill(hx + hw - 1, hy, hx + hw, hy + vLen, (coreA << 24) | 0xFF4D5E);
             g.fill(hx + hw - 2, hy, hx + hw, hy + 2, (coreA << 24) | 0xFF8C96);
-        }
-    }
-
-    private static void drawVerticalEdgeTaper(
-            GuiGraphicsExtractor g, int x, int y, int h, int rgb, int peakAlpha
-    ) {
-        if (peakAlpha <= 0 || h <= 0) return;
-        for (int i = 0; i < h; i++) {
-            float norm = ((i + 0.5f) / h) * 2.0f - 1.0f;
-            float center = Math.max(0.0f, 1.0f - norm * norm);
-            float weight = 0.12f + 0.88f * center;
-            int a = Math.max(0, Math.min(255, Math.round(peakAlpha * weight)));
-            if (a > 0) {
-                g.fill(x, y + i, x + 1, y + i + 1, (a << 24) | rgb);
-            }
         }
     }
 
