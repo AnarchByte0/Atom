@@ -462,6 +462,13 @@ public final class AtomFabricMod implements ClientModInitializer {
         return isPlayerVoiceConnected(p.getUUID());
     }
 
+    public int entityNameWidthPx(int entityId) {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc == null || mc.level == null || mc.font == null) return 48;
+        if (!(mc.level.getEntity(entityId) instanceof Player p)) return 48;
+        return mc.font.width(p.getDisplayName());
+    }
+
     public record GroupMemberHudEntry(UUID uuid, String name, boolean speaking) {}
 
     public List<GroupMemberHudEntry> activeGroupMemberHudList() {

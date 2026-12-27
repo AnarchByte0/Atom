@@ -241,16 +241,20 @@ public final class HeadVideoRenderLayer extends RenderLayer<AvatarRenderState, P
             return;
         }
 
-        float hs = 0.14f;
+        float hs = 0.11f;
         float crouchShift = state.isCrouching ? 0.22f : 0.0f;
+        float halfNameW = (mod.entityNameWidthPx(state.id) * 0.5f) * 0.025f;
         poseStack.pushPose();
-        poseStack.translate(0.0f, -0.72f + crouchShift, 0.0f);
+        // Vertical position aligned with the vanilla nametag row.
+        poseStack.translate(0.0f, -0.64f + crouchShift, 0.0f);
         McCompat.rotateAxis(poseStack, Axis.YP, 180.0f - state.bodyRot);
         if (mc.gameRenderer != null && mc.gameRenderer.mainCamera() != null) {
             McCompat.rotateAxis(poseStack, Axis.YP, -mc.gameRenderer.mainCamera().yRot());
             McCompat.rotateAxis(poseStack, Axis.XP, mc.gameRenderer.mainCamera().xRot());
         }
         McCompat.rotateAxis(poseStack, Axis.ZP, 180.0f);
+        // Always place directly to the left of the player's nametag in camera/billboard space.
+        poseStack.translate(-(halfNameW + hs + 0.05f), 0.0f, 0.0f);
         collector.submitCustomGeometry(
                 poseStack,
                 McCompat.entityVideoRenderType(iconTex),
