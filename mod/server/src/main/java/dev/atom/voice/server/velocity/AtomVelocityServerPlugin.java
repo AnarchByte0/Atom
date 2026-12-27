@@ -26,7 +26,7 @@ import java.util.UUID;
 @Plugin(
         id = "atom",
         name = "Atom Server",
-        version = "1.1.5",
+        version = "1.1.6",
         description = "Unified Atom Voice and Video server mod/plugin (Fabric, NeoForge, Paper/Purpur, Velocity)",
         authors = {"AtomVoice"}
 )
@@ -73,8 +73,12 @@ public final class AtomVelocityServerPlugin {
                 handleHello(player, hello);
             } else {
                 AtomWireCodec.GroupAction action = AtomWireCodec.decodeGroupAction(event.getData());
-                sessions.onGroupAction(player.getUniqueId(), action.op(), action.groupId(), action.name(), action.password());
-                broadcastGroups();
+                boolean ok = sessions.onGroupAction(player.getUniqueId(), action.op(), action.groupId(), action.name(), action.password(), action.groupType());
+                if (!ok) {
+                    player.sendPluginMessage(CH_GROUP_SYNC, AtomWireCodec.encodeGroupSync(sessions.groupSyncFor(player.getUniqueId(), true)));
+                } else {
+                    broadcastGroups();
+                }
             }
         } catch (IOException e) {
             logger.warn("Malformed Atom packet on {}: {}", id.getId(), e.getMessage());

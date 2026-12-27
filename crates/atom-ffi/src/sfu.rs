@@ -87,6 +87,28 @@ pub unsafe extern "C" fn atom_sfu_set_peer_muted(
 /// # Safety
 /// `handle` must be null or a valid pointer returned by `atom_sfu_start`.
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn atom_sfu_set_peer_group(
+    handle: *mut SfuHandle,
+    sender_id: u16,
+    group_id: u32,
+    group_type: u8,
+) -> i32 {
+    ffi_guard(|| {
+        if handle.is_null() {
+            return AtomStatus::NullPtr as i32;
+        }
+        unsafe {
+            (*handle)
+                .server
+                .set_peer_group(sender_id, group_id, group_type);
+        }
+        AtomStatus::Ok as i32
+    })
+}
+
+/// # Safety
+/// `handle` must be null or a valid pointer returned by `atom_sfu_start`.
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn atom_sfu_local_port(handle: *const SfuHandle) -> u16 {
     catch_unwind(AssertUnwindSafe(|| {
         if handle.is_null() {

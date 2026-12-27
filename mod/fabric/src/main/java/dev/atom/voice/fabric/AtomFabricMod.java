@@ -95,6 +95,8 @@ public final class AtomFabricMod implements ClientModInitializer {
     private int handshakeAttempts = 0;
     private final Map<Integer, UUID> compatUuidByPeer = new HashMap<>();
     private final Map<UUID, AtomGroupState.GroupInfo> svcGroups = new LinkedHashMap<>();
+    private final Map<UUID, UUID> svcPlayerGroups = new HashMap<>();
+    private final java.util.Set<UUID> atomGroupMembers = new java.util.HashSet<>();
     private UUID svcActiveGroupId = null;
     private int nextCompatPeerId = 10000;
     private long compatRxPackets = 0;
@@ -891,7 +893,7 @@ public final class AtomFabricMod implements ClientModInitializer {
         }
         if (serverSyncedGroups && !udpClientHandle.equals(MemorySegment.NULL)) {
             try {
-                ClientPlayNetworking.send(new GroupActionPayload(GroupActionPayload.OP_CREATE, "", name, password));
+                ClientPlayNetworking.send(new GroupActionPayload(GroupActionPayload.OP_CREATE, "", name, password, gt.code()));
                 return;
             } catch (Throwable ignored) {}
         }
@@ -907,7 +909,7 @@ public final class AtomFabricMod implements ClientModInitializer {
         }
         if (serverSyncedGroups && !udpClientHandle.equals(MemorySegment.NULL)) {
             try {
-                ClientPlayNetworking.send(new GroupActionPayload(GroupActionPayload.OP_JOIN, groupId, "", password));
+                ClientPlayNetworking.send(new GroupActionPayload(GroupActionPayload.OP_JOIN, groupId, "", password, (short) 0));
                 return true;
             } catch (Throwable ignored) {}
         }
@@ -921,7 +923,7 @@ public final class AtomFabricMod implements ClientModInitializer {
         }
         if (serverSyncedGroups && !udpClientHandle.equals(MemorySegment.NULL)) {
             try {
-                ClientPlayNetworking.send(new GroupActionPayload(GroupActionPayload.OP_LEAVE, "", "", ""));
+                ClientPlayNetworking.send(new GroupActionPayload(GroupActionPayload.OP_LEAVE, "", "", "", (short) 0));
                 return;
             } catch (Throwable ignored) {}
         }
@@ -1004,9 +1006,22 @@ public final class AtomFabricMod implements ClientModInitializer {
 
     private void onGroupSync(GroupSyncPayload sync) {
         serverSyncedGroups = true;
+        groups.setGroupsEnabled(sync.groupsEnabled());
+        groups.setLastError(sync.wrongPassword() ? "Невірний пароль" : "");
         List<AtomGroupState.GroupInfo> list = new ArrayList<>(sync.groups().size());
         for (AtomPayloads.GroupEntry e : sync.groups()) {
-            list.add(new AtomGroupState.GroupInfo(e.id(), e.name(), e.passwordProtected(), e.memberCount()));
+            list.add(new AtomGroupState.GroupInfo(
+                    e.id(),
+                    e.name(),
+                    e.passwordProtected(),
+                    e.memberCount(),
+                    AtomGroupState.GroupType.fromCode(e.groupType()),
+                    false
+            ));
+        }
+        atomGroupMembers.clear();
+        if (sync.activeGroupMembers() != null) {
+            atomGroupMembers.addAll(sync.activeGroupMembers());
         }
         groups.replaceFromServer(list, sync.activeGroupId());
     }
@@ -1124,21 +1139,57 @@ public final class AtomFabricMod implements ClientModInitializer {
         } else {
             groups.setLastError("");
             svcActiveGroupId = g.groupId();
+            Minecraft mc = Minecraft.getInstance();
+            if (mc != null && mc.player != null) {
+                if (g.groupId() != null) {
+                    svcPlayerGroups.put(mc.player.getUUID(), g.groupId());
+                } else {
+                    svcPlayerGroups.remove(mc.player.getUUID());
+                }
+            }
             syncSvcGroupsToState();
         }
     }
 
     private void syncSvcGroupsToState() {
-        groups.replaceFromServer(new ArrayList<>(svcGroups.values()),
+        Map<UUID, Integer> counts = new HashMap<>();
+        for (UUID gid : svcPlayerGroups.values()) {
+            if (gid != null) {
+                counts.merge(gid, 1, Integer::sum);
+            }
+        }
+        Minecraft mc = Minecraft.getInstance();
+        UUID selfId = (mc != null && mc.player != null) ? mc.player.getUUID() : null;
+        if (svcActiveGroupId != null && (selfId == null || !svcActiveGroupId.equals(svcPlayerGroups.get(selfId)))) {
+            counts.merge(svcActiveGroupId, 1, Integer::sum);
+        }
+        List<AtomGroupState.GroupInfo> updated = new ArrayList<>(svcGroups.size());
+        for (Map.Entry<UUID, AtomGroupState.GroupInfo> entry : svcGroups.entrySet()) {
+            AtomGroupState.GroupInfo gi = entry.getValue();
+            int count = counts.getOrDefault(entry.getKey(), 0);
+            updated.add(new AtomGroupState.GroupInfo(
+                    gi.id(), gi.name(), gi.passwordProtected(), count, gi.type(), gi.persistent()));
+        }
+        groups.replaceFromServer(updated,
                 svcActiveGroupId == null ? "" : svcActiveGroupId.toString());
     }
 
     private void onSvcPlayerStates(List<CompatPayloads.SvcPlayerState> states) {
         if (states == null) return;
+        boolean groupChanged = false;
         for (CompatPayloads.SvcPlayerState st : states) {
             if (st.uuid() != null) {
                 remoteVoiceConnected.put(st.uuid(), !st.disconnected() && !st.disabled());
+                if (st.group() != null && !st.disconnected()) {
+                    UUID prev = svcPlayerGroups.put(st.uuid(), st.group());
+                    if (!st.group().equals(prev)) groupChanged = true;
+                } else {
+                    if (svcPlayerGroups.remove(st.uuid()) != null) groupChanged = true;
+                }
             }
+        }
+        if (groupChanged && !svcGroups.isEmpty()) {
+            syncSvcGroupsToState();
         }
     }
 
@@ -1192,6 +1243,8 @@ public final class AtomFabricMod implements ClientModInitializer {
         compatRadiusByPeer.clear();
         compatGroupPeers.clear();
         svcGroups.clear();
+        svcPlayerGroups.clear();
+        atomGroupMembers.clear();
         svcActiveGroupId = null;
         groups.setGroupsEnabled(true);
         groups.setLastError("");
@@ -1494,8 +1547,9 @@ public final class AtomFabricMod implements ClientModInitializer {
 
             float pan = dist > 0.01 ? (float) ((dx * rightX + dz * rightZ) / dist) : 0f;
             float baseVol;
-            if (compatMode && compatGroupPeers.contains(senderId)) {
-                // SVC GroupSoundPacket: full volume at any distance, centered.
+            boolean inAtomGroup = !compatMode && atomGroupMembers.contains(p.getUUID());
+            if ((compatMode && compatGroupPeers.contains(senderId)) || inAtomGroup) {
+                // SVC GroupSoundPacket or Atom group teammate: full volume at any distance, centered.
                 baseVol = 1.0f;
                 pan = 0f;
             } else if (compatMode) {
@@ -1509,8 +1563,8 @@ public final class AtomFabricMod implements ClientModInitializer {
             }
             float vol = config.mutedPlayers.contains(p.getUUID()) ? 0f : baseVol * config.playerVolume(p.getUUID());
 
-            float occlusion = soundPhysics.evaluateOcclusion(mc, eye, targetEye);
-            if (occlusion < 0f) {
+            float occlusion = inAtomGroup ? 0f : soundPhysics.evaluateOcclusion(mc, eye, targetEye);
+            if (!inAtomGroup && occlusion < 0f) {
                 occlusion = 0f;
                 try {
                     BlockHitResult hit = mc.level.clip(new ClipContext(eye, targetEye, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, mc.player));
@@ -1525,7 +1579,7 @@ public final class AtomFabricMod implements ClientModInitializer {
 
             try {
                 if (!loopbackHandle.equals(MemorySegment.NULL)) {
-                    api.loopbackSetPeerSpatial(loopbackHandle, senderId, vol, pan, occlusion, roomSize);
+                    api.loopbackSetPeerSpatial(loopbackHandle, senderId, vol, pan, occlusion, inAtomGroup ? 0f : roomSize);
                 }
                 if (!udpClientHandle.equals(MemorySegment.NULL)) {
                     // Report actual distance + own audio cutoff so the SFU can skip

@@ -125,7 +125,8 @@ public final class AtomPayloads {
             byte op, // 0 = CREATE, 1 = JOIN, 2 = LEAVE
             String groupId,
             String name,
-            String password
+            String password,
+            short groupType
     ) implements CustomPacketPayload {
         public static final byte OP_CREATE = 0;
         public static final byte OP_JOIN = 1;
@@ -139,8 +140,9 @@ public final class AtomPayloads {
                     buf.writeUtf(p.groupId() == null ? "" : p.groupId());
                     buf.writeUtf(p.name() == null ? "" : p.name());
                     buf.writeUtf(p.password() == null ? "" : p.password());
+                    buf.writeShort(p.groupType());
                 },
-                buf -> new GroupActionPayload(buf.readByte(), buf.readUtf(), buf.readUtf(), buf.readUtf())
+                buf -> new GroupActionPayload(buf.readByte(), buf.readUtf(), buf.readUtf(), buf.readUtf(), buf.readShort())
         );
 
         @Override
@@ -149,11 +151,14 @@ public final class AtomPayloads {
         }
     }
 
-    public record GroupEntry(String id, String name, boolean passwordProtected, int memberCount) {}
+    public record GroupEntry(String id, String name, boolean passwordProtected, int memberCount, short groupType) {}
 
     public record GroupSyncPayload(
             List<GroupEntry> groups,
-            String activeGroupId
+            String activeGroupId,
+            boolean groupsEnabled,
+            boolean wrongPassword,
+            List<UUID> activeGroupMembers
     ) implements CustomPacketPayload {
         public static final Type<GroupSyncPayload> TYPE =
                 new Type<>(Identifier.fromNamespaceAndPath("atom", "group_sync"));
@@ -165,17 +170,32 @@ public final class AtomPayloads {
                         buf.writeUtf(g.name());
                         buf.writeBoolean(g.passwordProtected());
                         buf.writeVarInt(g.memberCount());
+                        buf.writeShort(g.groupType());
                     }
                     buf.writeUtf(p.activeGroupId() == null ? "" : p.activeGroupId());
+                    buf.writeBoolean(p.groupsEnabled());
+                    buf.writeBoolean(p.wrongPassword());
+                    List<UUID> members = p.activeGroupMembers() == null ? List.of() : p.activeGroupMembers();
+                    buf.writeVarInt(members.size());
+                    for (UUID u : members) {
+                        buf.writeUUID(u);
+                    }
                 },
                 buf -> {
                     int n = buf.readVarInt();
                     List<GroupEntry> list = new ArrayList<>(Math.min(n, 256));
                     for (int i = 0; i < n; i++) {
-                        list.add(new GroupEntry(buf.readUtf(), buf.readUtf(), buf.readBoolean(), buf.readVarInt()));
+                        list.add(new GroupEntry(buf.readUtf(), buf.readUtf(), buf.readBoolean(), buf.readVarInt(), buf.readShort()));
                     }
                     String active = buf.readUtf();
-                    return new GroupSyncPayload(list, active);
+                    boolean enabled = buf.readBoolean();
+                    boolean wrongPw = buf.readBoolean();
+                    int m = buf.readVarInt();
+                    List<UUID> members = new ArrayList<>(Math.min(m, 1024));
+                    for (int i = 0; i < m; i++) {
+                        members.add(buf.readUUID());
+                    }
+                    return new GroupSyncPayload(list, active, enabled, wrongPw, members);
                 }
         );
 

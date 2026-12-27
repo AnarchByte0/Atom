@@ -55,8 +55,12 @@ public final class AtomPaperServerPlugin extends JavaPlugin implements PluginMes
                 handleHello(player, hello);
             } else if (AtomWireCodec.CH_GROUP_ACTION.equals(channel)) {
                 AtomWireCodec.GroupAction action = AtomWireCodec.decodeGroupAction(message);
-                sessions.onGroupAction(player.getUniqueId(), action.op(), action.groupId(), action.name(), action.password());
-                broadcastGroups();
+                boolean ok = sessions.onGroupAction(player.getUniqueId(), action.op(), action.groupId(), action.name(), action.password(), action.groupType());
+                if (!ok) {
+                    player.sendPluginMessage(this, AtomWireCodec.CH_GROUP_SYNC, AtomWireCodec.encodeGroupSync(sessions.groupSyncFor(player.getUniqueId(), true)));
+                } else {
+                    broadcastGroups();
+                }
             }
         } catch (IOException e) {
             getLogger().warning("Malformed Atom packet on " + channel + ": " + e.getMessage());

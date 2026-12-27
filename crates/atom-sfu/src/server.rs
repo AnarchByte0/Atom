@@ -65,6 +65,10 @@ struct PeerState {
     last_audio_ms: std::sync::atomic::AtomicU64,
     /// Whether this sender is server-muted (`/atom mute`).
     muted: bool,
+    /// Active voice group numeric ID (`0` = not in any group).
+    group_id: u32,
+    /// Active voice group type (`0 = Normal`, `1 = Open`, `2 = Isolated`).
+    group_type: u8,
     /// Pending sealed audio packets to coalesce and flush to this viewer (per-peer lock).
     pending_audio: parking_lot::Mutex<Vec<Vec<u8>>>,
 }
@@ -263,6 +267,8 @@ impl SfuServer {
                 target_video_mode: 2,
                 last_audio_ms: std::sync::atomic::AtomicU64::new(0),
                 muted: false,
+                group_id: 0,
+                group_type: 0,
                 pending_audio: parking_lot::Mutex::new(Vec::new()),
             },
         );
@@ -279,6 +285,15 @@ impl SfuServer {
     pub fn set_peer_muted(&self, sender_id: u16, muted: bool) {
         if let Some(peer) = self.inner.peers.write().get_mut(&sender_id) {
             peer.muted = muted;
+        }
+    }
+
+    /// Updates a peer's active voice group (`group_id = 0` means none;
+    /// `group_type`: `0 = Normal`, `1 = Open`, `2 = Isolated`).
+    pub fn set_peer_group(&self, sender_id: u16, group_id: u32, group_type: u8) {
+        if let Some(peer) = self.inner.peers.write().get_mut(&sender_id) {
+            peer.group_id = group_id;
+            peer.group_type = group_type;
         }
     }
 
@@ -419,7 +434,13 @@ impl SfuServer {
                     if *id == header.sender_id || viewer.addr.is_none() {
                         continue;
                     }
-                    if !audio_within_range(viewer.visibility.get(&header.sender_id)) {
+                    if !should_forward_audio(
+                        sender.group_id,
+                        sender.group_type,
+                        viewer.group_id,
+                        viewer.group_type,
+                        viewer.visibility.get(&header.sender_id),
+                    ) {
                         continue;
                     }
                     let mut pending = viewer.pending_audio.lock();
@@ -434,18 +455,27 @@ impl SfuServer {
 
         if needs_bind {
             let mut peers = self.inner.peers.write();
-            if let Some(sender) = peers.get_mut(&header.sender_id) {
+            let (sender_group_id, sender_group_type) = if let Some(sender) = peers.get_mut(&header.sender_id) {
                 sender.addr = Some(src);
                 sender
                     .last_audio_ms
                     .store(now_ms, std::sync::atomic::Ordering::Relaxed);
-            }
+                (sender.group_id, sender.group_type)
+            } else {
+                (0, 0)
+            };
             let mut pool = self.inner.pool.lock();
             for (id, viewer) in peers.iter() {
                 if *id == header.sender_id || viewer.addr.is_none() {
                     continue;
                 }
-                if !audio_within_range(viewer.visibility.get(&header.sender_id)) {
+                if !should_forward_audio(
+                    sender_group_id,
+                    sender_group_type,
+                    viewer.group_id,
+                    viewer.group_type,
+                    viewer.visibility.get(&header.sender_id),
+                ) {
                     continue;
                 }
                 let mut pending = viewer.pending_audio.lock();
@@ -756,6 +786,30 @@ impl SfuServer {
     }
 }
 
+/// SVC-parity audio routing rule:
+/// - Same non-zero group always forwards (ignores distance cutoff).
+/// - Sender in a non-Open group (`Normal` = 0, `Isolated` = 2) is not heard by outsiders.
+/// - Viewer in an `Isolated` group (2) does not hear outsiders.
+/// - Otherwise fall back to conservative proximity check.
+fn should_forward_audio(
+    sender_group_id: u32,
+    sender_group_type: u8,
+    viewer_group_id: u32,
+    viewer_group_type: u8,
+    vis: Option<&VisibilityEntry>,
+) -> bool {
+    if sender_group_id != 0 && sender_group_id == viewer_group_id {
+        return true;
+    }
+    if sender_group_id != 0 && sender_group_type != 1 {
+        return false;
+    }
+    if viewer_group_id != 0 && viewer_group_type == 2 {
+        return false;
+    }
+    audio_within_range(vis)
+}
+
 /// Whether audio from a sender should be forwarded to a viewer given the
 /// viewer's last visibility report for that sender. Conservative by design:
 /// unknown distance data always forwards, so filtering can never silence
@@ -936,5 +990,88 @@ mod tests {
         sfu.set_peer_muted(1, false);
         sfu.handle_audio(hdr, &raw, src1);
         assert_eq!(sfu.inner.peers.read().get(&2).unwrap().pending_audio.lock().len(), 1);
+    }
+
+    #[test]
+    fn group_audio_routing_matches_svc_rules() {
+        let far = Some(entry(200_000, 80_000));
+        let near = Some(entry(10_000, 80_000));
+
+        // Same group bypasses distance cutoff for all group types.
+        assert!(should_forward_audio(1, 0, 1, 0, far.as_ref()));
+        assert!(should_forward_audio(1, 1, 1, 1, far.as_ref()));
+        assert!(should_forward_audio(1, 2, 1, 2, far.as_ref()));
+
+        // Normal (0): outsiders cannot hear group member; group member hears nearby outsiders.
+        assert!(!should_forward_audio(1, 0, 0, 0, near.as_ref()));
+        assert!(should_forward_audio(0, 0, 1, 0, near.as_ref()));
+        assert!(!should_forward_audio(0, 0, 1, 0, far.as_ref()));
+
+        // Open (1): proximity works in both directions with outsiders.
+        assert!(should_forward_audio(1, 1, 0, 0, near.as_ref()));
+        assert!(should_forward_audio(0, 0, 1, 1, near.as_ref()));
+        assert!(!should_forward_audio(1, 1, 0, 0, far.as_ref()));
+
+        // Isolated (2): blocks both directions with outsiders.
+        assert!(!should_forward_audio(1, 2, 0, 0, near.as_ref()));
+        assert!(!should_forward_audio(0, 0, 1, 2, near.as_ref()));
+        assert!(!should_forward_audio(2, 1, 1, 2, near.as_ref()));
+    }
+
+    #[tokio::test]
+    async fn sfu_set_peer_group_routes_and_isolates_audio() {
+        let sfu = SfuServer::bind(SfuConfig {
+            bind_addr: "127.0.0.1:0".parse().unwrap(),
+            ..SfuConfig::default()
+        })
+        .await
+        .unwrap();
+        sfu.register_peer(1, [1u8; 32], 0, CodecCaps(CodecCaps::UNIVERSAL_BASELINE));
+        sfu.register_peer(2, [2u8; 32], 0, CodecCaps(CodecCaps::UNIVERSAL_BASELINE));
+        sfu.register_peer(3, [3u8; 32], 0, CodecCaps(CodecCaps::UNIVERSAL_BASELINE));
+        let src1: SocketAddr = "127.0.0.1:41001".parse().unwrap();
+        let src2: SocketAddr = "127.0.0.1:41002".parse().unwrap();
+        let src3: SocketAddr = "127.0.0.1:41003".parse().unwrap();
+        {
+            let mut peers = sfu.inner.peers.write();
+            peers.get_mut(&1).unwrap().addr = Some(src1);
+            peers.get_mut(&2).unwrap().addr = Some(src2);
+            peers.get_mut(&3).unwrap().addr = Some(src3);
+            // Peer 2 is far beyond audio cutoff from peer 1.
+            peers.get_mut(&2).unwrap().visibility.insert(1, entry(200_000, 80_000));
+            // Peer 3 is near peer 1.
+            peers.get_mut(&3).unwrap().visibility.insert(1, entry(5_000, 80_000));
+            peers.get_mut(&1).unwrap().visibility.insert(3, entry(5_000, 80_000));
+        }
+
+        // Put peers 1 & 2 in Isolated group 42; peer 3 is an outsider.
+        sfu.set_peer_group(1, 42, 2);
+        sfu.set_peer_group(2, 42, 2);
+
+        let hdr1 = PacketHeader {
+            version: PROTOCOL_VERSION,
+            packet_type: PacketType::Audio,
+            flags: 0,
+            sender_id: 1,
+            seq: 1,
+            media_meta: MediaMeta::Raw(0),
+        };
+        let raw1 = hdr1.encode();
+        sfu.handle_audio(hdr1, &raw1, src1);
+        assert_eq!(sfu.inner.peers.read().get(&2).unwrap().pending_audio.lock().len(), 1);
+        assert!(sfu.inner.peers.read().get(&3).unwrap().pending_audio.lock().is_empty());
+
+        // Outsider 3 audio must be dropped for isolated member 1.
+        let hdr3 = PacketHeader {
+            version: PROTOCOL_VERSION,
+            packet_type: PacketType::Audio,
+            flags: 0,
+            sender_id: 3,
+            seq: 1,
+            media_meta: MediaMeta::Raw(0),
+        };
+        let raw3 = hdr3.encode();
+        sfu.handle_audio(hdr3, &raw3, src3);
+        assert!(sfu.inner.peers.read().get(&1).unwrap().pending_audio.lock().is_empty());
     }
 }

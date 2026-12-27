@@ -221,9 +221,9 @@ public final class AtomSmokeTest {
                 throw new AssertionError("PeerKey wire roundtrip failed");
             }
 
-            byte[] gaBytes = AtomWireCodec.encodeGroupAction(new AtomWireCodec.GroupAction(AtomWireCodec.GROUP_OP_CREATE, "", "Raid", "pw"));
+            byte[] gaBytes = AtomWireCodec.encodeGroupAction(new AtomWireCodec.GroupAction(AtomWireCodec.GROUP_OP_CREATE, "", "Raid", "pw", (short) 2));
             var gaDec = AtomWireCodec.decodeGroupAction(gaBytes);
-            if (gaDec.op() != AtomWireCodec.GROUP_OP_CREATE || !"Raid".equals(gaDec.name()) || !"pw".equals(gaDec.password())) {
+            if (gaDec.op() != AtomWireCodec.GROUP_OP_CREATE || !"Raid".equals(gaDec.name()) || !"pw".equals(gaDec.password()) || gaDec.groupType() != 2) {
                 throw new AssertionError("GroupAction wire roundtrip failed");
             }
 
@@ -233,19 +233,24 @@ public final class AtomSmokeTest {
             if (r1 == null || r2 == null || r2.existingPeersForJoiner().size() != 1) {
                 throw new AssertionError("AtomServerSessionManager peer exchange failed");
             }
-            mgrSrv.onGroupAction(u1, AtomWireCodec.GROUP_OP_CREATE, "", "Team", "secret");
+            mgrSrv.onGroupAction(u1, AtomWireCodec.GROUP_OP_CREATE, "", "Team", "secret", (short) 2);
             String gid = mgrSrv.groupSyncFor(u1).activeGroupId();
-            mgrSrv.onGroupAction(u2, AtomWireCodec.GROUP_OP_JOIN, gid, "", "wrong");
-            if (!mgrSrv.groupSyncFor(u2).activeGroupId().isEmpty()) {
+            boolean wrongOk = mgrSrv.onGroupAction(u2, AtomWireCodec.GROUP_OP_JOIN, gid, "", "wrong", (short) 0);
+            if (wrongOk || !mgrSrv.groupSyncFor(u2).activeGroupId().isEmpty()) {
                 throw new AssertionError("Expected wrong group password to be rejected");
             }
-            mgrSrv.onGroupAction(u2, AtomWireCodec.GROUP_OP_JOIN, gid, "", "secret");
-            if (!gid.equals(mgrSrv.groupSyncFor(u2).activeGroupId())) {
+            boolean rightOk = mgrSrv.onGroupAction(u2, AtomWireCodec.GROUP_OP_JOIN, gid, "", "secret", (short) 0);
+            if (!rightOk || !gid.equals(mgrSrv.groupSyncFor(u2).activeGroupId())) {
                 throw new AssertionError("Expected correct group password to join");
             }
             byte[] gsBytes = AtomWireCodec.encodeGroupSync(mgrSrv.groupSyncFor(u2));
             var gsDec = AtomWireCodec.decodeGroupSync(gsBytes);
-            if (gsDec.groups().size() != 1 || gsDec.groups().get(0).memberCount() != 2) {
+            if (gsDec.groups().size() != 1
+                    || gsDec.groups().get(0).memberCount() != 2
+                    || gsDec.groups().get(0).groupType() != 2
+                    || gsDec.activeGroupMembers().size() != 2
+                    || !gsDec.groupsEnabled()
+                    || gsDec.wrongPassword()) {
                 throw new AssertionError("GroupSync wire roundtrip failed");
             }
             if (mgrSrv.onPlayerDisconnect(u1, "Steve") == null) {

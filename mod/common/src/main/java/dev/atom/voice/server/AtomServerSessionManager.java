@@ -31,14 +31,18 @@ public final class AtomServerSessionManager {
 
     private static final class ServerGroup {
         final String id;
+        final int numericId;
         final String name;
         final String password;
+        final short type;
         final List<UUID> members = new ArrayList<>();
 
-        ServerGroup(String id, String name, String password) {
+        ServerGroup(String id, int numericId, String name, String password, short type) {
             this.id = id;
+            this.numericId = numericId;
             this.name = name;
             this.password = password;
+            this.type = type;
         }
     }
 
@@ -56,6 +60,7 @@ public final class AtomServerSessionManager {
     private final java.util.Set<UUID> mutedPlayers = ConcurrentHashMap.newKeySet();
     private final Map<String, BroadcastZone> broadcastZones = new ConcurrentHashMap<>();
     private final AtomicInteger nextSenderId = new AtomicInteger(1);
+    private final AtomicInteger nextGroupNumericId = new AtomicInteger(1);
 
     public record BroadcastZone(String name, double x, double y, double z, double radiusBlocks) {}
 
@@ -155,6 +160,15 @@ public final class AtomServerSessionManager {
         MemorySegment h = this.sfuHandle;
         if (session != null && api != null && !h.equals(MemorySegment.NULL)) {
             api.sfuSetPeerMuted(h, session.senderId(), muted);
+        }
+    }
+
+    private void syncPeerGroupToSfu(UUID uuid, int groupNumericId, byte groupType) {
+        PeerSession session = sessions.get(uuid);
+        AtomNative api = this.nativeApi;
+        MemorySegment h = this.sfuHandle;
+        if (session != null && api != null && !h.equals(MemorySegment.NULL)) {
+            api.sfuSetPeerGroup(h, session.senderId(), groupNumericId, groupType);
         }
     }
 
@@ -286,11 +300,14 @@ public final class AtomServerSessionManager {
         return new PeerKey(removed.senderId(), uuid, name, new byte[0], (byte) 0, true);
     }
 
-    /** Applies an authoritative group action (`CREATE`, `JOIN`, `LEAVE`). */
-    public void onGroupAction(UUID uuid, byte op, String groupId, String name, String password) {
-        if (!config.allowGroups) return;
+    /**
+     * Applies an authoritative group action (`CREATE`, `JOIN`, `LEAVE`).
+     * Returns `false` when `JOIN` fails due to a wrong password.
+     */
+    public boolean onGroupAction(UUID uuid, byte op, String groupId, String name, String password, short groupType) {
+        if (!config.allowGroups) return true;
         if (op != AtomWireCodec.GROUP_OP_LEAVE && !hasPermission(uuid, AtomPermissionProvider.PERM_GROUPS, true)) {
-            return;
+            return true;
         }
         switch (op) {
             case AtomWireCodec.GROUP_OP_CREATE -> {
@@ -299,33 +316,48 @@ public final class AtomServerSessionManager {
                 if (trimmed.isEmpty()) trimmed = "Group " + (groups.size() + 1);
                 String pw = password == null ? "" : password.trim();
                 String id = UUID.randomUUID().toString().substring(0, 8);
-                ServerGroup g = new ServerGroup(id, trimmed, pw);
+                int numericId = nextGroupNumericId.getAndIncrement();
+                if (numericId == 0) numericId = nextGroupNumericId.getAndIncrement();
+                short clampedType = (groupType >= 0 && groupType <= 2) ? groupType : 0;
+                ServerGroup g = new ServerGroup(id, numericId, trimmed, pw, clampedType);
                 g.members.add(uuid);
                 groups.put(id, g);
                 playerGroup.put(uuid, id);
+                syncPeerGroupToSfu(uuid, g.numericId, (byte) g.type);
+                return true;
             }
             case AtomWireCodec.GROUP_OP_JOIN -> {
                 ServerGroup target = groups.get(groupId);
                 if (target != null) {
                     if (config.maxGroupSize > 0 && !target.members.contains(uuid) && target.members.size() >= config.maxGroupSize) {
-                        return;
+                        return true;
                     }
                     String given = password == null ? "" : password.trim();
-                    if (target.password.isEmpty() || target.password.equals(given)) {
-                        removePlayerFromGroup(uuid);
-                        if (!target.members.contains(uuid)) target.members.add(uuid);
-                        playerGroup.put(uuid, target.id);
+                    if (!target.password.isEmpty() && !target.password.equals(given)) {
+                        return false;
                     }
+                    removePlayerFromGroup(uuid);
+                    if (!target.members.contains(uuid)) target.members.add(uuid);
+                    playerGroup.put(uuid, target.id);
+                    syncPeerGroupToSfu(uuid, target.numericId, (byte) target.type);
                 }
+                return true;
             }
-            case AtomWireCodec.GROUP_OP_LEAVE -> removePlayerFromGroup(uuid);
-            default -> {}
+            case AtomWireCodec.GROUP_OP_LEAVE -> {
+                removePlayerFromGroup(uuid);
+                syncPeerGroupToSfu(uuid, 0, (byte) 0);
+                return true;
+            }
+            default -> {
+                return true;
+            }
         }
     }
 
     private void removePlayerFromGroup(UUID uuid) {
         String gid = playerGroup.remove(uuid);
         if (gid == null) return;
+        syncPeerGroupToSfu(uuid, 0, (byte) 0);
         ServerGroup g = groups.get(gid);
         if (g == null) return;
         g.members.remove(uuid);
@@ -337,12 +369,24 @@ public final class AtomServerSessionManager {
     public List<GroupEntry> snapshotGroups() {
         List<GroupEntry> out = new ArrayList<>(groups.size());
         for (ServerGroup g : groups.values()) {
-            out.add(new GroupEntry(g.id, g.name, !g.password.isEmpty(), g.members.size()));
+            out.add(new GroupEntry(g.id, g.name, !g.password.isEmpty(), g.members.size(), g.type));
         }
         return out;
     }
 
     public GroupSync groupSyncFor(UUID uuid) {
-        return new GroupSync(snapshotGroups(), playerGroup.getOrDefault(uuid, ""));
+        return groupSyncFor(uuid, false);
+    }
+
+    public GroupSync groupSyncFor(UUID uuid, boolean wrongPassword) {
+        String activeId = playerGroup.getOrDefault(uuid, "");
+        List<UUID> members = List.of();
+        if (!activeId.isEmpty()) {
+            ServerGroup g = groups.get(activeId);
+            if (g != null) {
+                members = new ArrayList<>(g.members);
+            }
+        }
+        return new GroupSync(snapshotGroups(), activeId, config.allowGroups, wrongPassword, members);
     }
 }

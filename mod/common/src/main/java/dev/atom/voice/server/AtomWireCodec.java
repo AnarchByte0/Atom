@@ -47,11 +47,17 @@ public final class AtomWireCodec {
             boolean removed
     ) {}
 
-    public record GroupAction(byte op, String groupId, String name, String password) {}
+    public record GroupAction(byte op, String groupId, String name, String password, short groupType) {}
 
-    public record GroupEntry(String id, String name, boolean passwordProtected, int memberCount) {}
+    public record GroupEntry(String id, String name, boolean passwordProtected, int memberCount, short groupType) {}
 
-    public record GroupSync(List<GroupEntry> groups, String activeGroupId) {}
+    public record GroupSync(
+            List<GroupEntry> groups,
+            String activeGroupId,
+            boolean groupsEnabled,
+            boolean wrongPassword,
+            List<UUID> activeGroupMembers
+    ) {}
 
     public static byte[] encodeClientHello(ClientHello p) {
         ByteArrayOutputStream baos = new ByteArrayOutputStream(16);
@@ -129,18 +135,24 @@ public final class AtomWireCodec {
             writeUtf(out, p.groupId() == null ? "" : p.groupId());
             writeUtf(out, p.name() == null ? "" : p.name());
             writeUtf(out, p.password() == null ? "" : p.password());
+            out.writeShort(p.groupType());
         } catch (IOException ignored) {}
         return baos.toByteArray();
     }
 
     public static GroupAction decodeGroupAction(byte[] data) throws IOException {
         try (DataInputStream in = new DataInputStream(new ByteArrayInputStream(data))) {
-            return new GroupAction(in.readByte(), readUtf(in), readUtf(in), readUtf(in));
+            byte op = in.readByte();
+            String groupId = readUtf(in);
+            String name = readUtf(in);
+            String password = readUtf(in);
+            short groupType = in.available() >= 2 ? in.readShort() : 0;
+            return new GroupAction(op, groupId, name, password, groupType);
         }
     }
 
     public static byte[] encodeGroupSync(GroupSync p) {
-        ByteArrayOutputStream baos = new ByteArrayOutputStream(128);
+        ByteArrayOutputStream baos = new ByteArrayOutputStream(160);
         try (DataOutputStream out = new DataOutputStream(baos)) {
             writeVarInt(out, p.groups().size());
             for (GroupEntry g : p.groups()) {
@@ -148,8 +160,17 @@ public final class AtomWireCodec {
                 writeUtf(out, g.name());
                 out.writeBoolean(g.passwordProtected());
                 writeVarInt(out, g.memberCount());
+                out.writeShort(g.groupType());
             }
             writeUtf(out, p.activeGroupId() == null ? "" : p.activeGroupId());
+            out.writeBoolean(p.groupsEnabled());
+            out.writeBoolean(p.wrongPassword());
+            List<UUID> members = p.activeGroupMembers() == null ? List.of() : p.activeGroupMembers();
+            writeVarInt(out, members.size());
+            for (UUID u : members) {
+                out.writeLong(u.getMostSignificantBits());
+                out.writeLong(u.getLeastSignificantBits());
+            }
         } catch (IOException ignored) {}
         return baos.toByteArray();
     }
@@ -159,9 +180,20 @@ public final class AtomWireCodec {
             int n = readVarInt(in);
             List<GroupEntry> list = new ArrayList<>(Math.min(n, 256));
             for (int i = 0; i < n; i++) {
-                list.add(new GroupEntry(readUtf(in), readUtf(in), in.readBoolean(), readVarInt(in)));
+                list.add(new GroupEntry(readUtf(in), readUtf(in), in.readBoolean(), readVarInt(in), in.readShort()));
             }
-            return new GroupSync(list, readUtf(in));
+            String activeGroupId = readUtf(in);
+            boolean groupsEnabled = in.available() >= 1 ? in.readBoolean() : true;
+            boolean wrongPassword = in.available() >= 1 && in.readBoolean();
+            List<UUID> members = List.of();
+            if (in.available() >= 1) {
+                int m = readVarInt(in);
+                members = new ArrayList<>(Math.min(m, 1024));
+                for (int i = 0; i < m; i++) {
+                    members.add(new UUID(in.readLong(), in.readLong()));
+                }
+            }
+            return new GroupSync(list, activeGroupId, groupsEnabled, wrongPassword, members);
         }
     }
 

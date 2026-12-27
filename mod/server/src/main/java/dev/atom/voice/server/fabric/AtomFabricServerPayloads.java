@@ -88,7 +88,7 @@ public final class AtomFabricServerPayloads {
         }
     }
 
-    public record GroupActionPayload(byte op, String groupId, String name, String password) implements CustomPacketPayload {
+    public record GroupActionPayload(byte op, String groupId, String name, String password, short groupType) implements CustomPacketPayload {
         public static final Type<GroupActionPayload> TYPE =
                 new Type<>(Identifier.fromNamespaceAndPath("atom", "group_action"));
         public static final StreamCodec<RegistryFriendlyByteBuf, GroupActionPayload> CODEC = StreamCodec.of(
@@ -97,15 +97,22 @@ public final class AtomFabricServerPayloads {
                     buf.writeUtf(p.groupId() == null ? "" : p.groupId());
                     buf.writeUtf(p.name() == null ? "" : p.name());
                     buf.writeUtf(p.password() == null ? "" : p.password());
+                    buf.writeShort(p.groupType());
                 },
-                buf -> new GroupActionPayload(buf.readByte(), buf.readUtf(), buf.readUtf(), buf.readUtf())
+                buf -> new GroupActionPayload(buf.readByte(), buf.readUtf(), buf.readUtf(), buf.readUtf(), buf.readShort())
         );
         @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
     }
 
-    public record GroupEntry(String id, String name, boolean passwordProtected, int memberCount) {}
+    public record GroupEntry(String id, String name, boolean passwordProtected, int memberCount, short groupType) {}
 
-    public record GroupSyncPayload(List<GroupEntry> groups, String activeGroupId) implements CustomPacketPayload {
+    public record GroupSyncPayload(
+            List<GroupEntry> groups,
+            String activeGroupId,
+            boolean groupsEnabled,
+            boolean wrongPassword,
+            List<UUID> activeGroupMembers
+    ) implements CustomPacketPayload {
         public static final Type<GroupSyncPayload> TYPE =
                 new Type<>(Identifier.fromNamespaceAndPath("atom", "group_sync"));
         public static final StreamCodec<RegistryFriendlyByteBuf, GroupSyncPayload> CODEC = StreamCodec.of(
@@ -116,25 +123,42 @@ public final class AtomFabricServerPayloads {
                         buf.writeUtf(g.name());
                         buf.writeBoolean(g.passwordProtected());
                         buf.writeVarInt(g.memberCount());
+                        buf.writeShort(g.groupType());
                     }
                     buf.writeUtf(p.activeGroupId() == null ? "" : p.activeGroupId());
+                    buf.writeBoolean(p.groupsEnabled());
+                    buf.writeBoolean(p.wrongPassword());
+                    List<UUID> members = p.activeGroupMembers() == null ? List.of() : p.activeGroupMembers();
+                    buf.writeVarInt(members.size());
+                    for (UUID u : members) {
+                        buf.writeUUID(u);
+                    }
                 },
                 buf -> {
                     int n = buf.readVarInt();
                     List<GroupEntry> list = new ArrayList<>(Math.min(n, 256));
                     for (int i = 0; i < n; i++) {
-                        list.add(new GroupEntry(buf.readUtf(), buf.readUtf(), buf.readBoolean(), buf.readVarInt()));
+                        list.add(new GroupEntry(buf.readUtf(), buf.readUtf(), buf.readBoolean(), buf.readVarInt(), buf.readShort()));
                     }
-                    return new GroupSyncPayload(list, buf.readUtf());
+                    String active = buf.readUtf();
+                    boolean enabled = buf.readBoolean();
+                    boolean wrongPw = buf.readBoolean();
+                    int m = buf.readVarInt();
+                    List<UUID> members = new ArrayList<>(Math.min(m, 1024));
+                    for (int i = 0; i < m; i++) {
+                        members.add(buf.readUUID());
+                    }
+                    return new GroupSyncPayload(list, active, enabled, wrongPw, members);
                 }
         );
         @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
         public static GroupSyncPayload fromCore(AtomWireCodec.GroupSync sync) {
             List<GroupEntry> list = new ArrayList<>(sync.groups().size());
             for (AtomWireCodec.GroupEntry g : sync.groups()) {
-                list.add(new GroupEntry(g.id(), g.name(), g.passwordProtected(), g.memberCount()));
+                list.add(new GroupEntry(g.id(), g.name(), g.passwordProtected(), g.memberCount(), g.groupType()));
             }
-            return new GroupSyncPayload(list, sync.activeGroupId());
+            return new GroupSyncPayload(list, sync.activeGroupId(), sync.groupsEnabled(), sync.wrongPassword(),
+                    sync.activeGroupMembers() == null ? List.of() : sync.activeGroupMembers());
         }
     }
 }

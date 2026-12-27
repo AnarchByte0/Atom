@@ -140,8 +140,14 @@ public final class AtomFabricServerMod implements ModInitializer {
             ServerPlayer player = context.player();
             MinecraftServer server = context.server();
             server.execute(() -> {
-                sessions.onGroupAction(player.getUUID(), payload.op(), payload.groupId(), payload.name(), payload.password());
-                broadcastGroups(server);
+                boolean ok = sessions.onGroupAction(player.getUUID(), payload.op(), payload.groupId(), payload.name(), payload.password(), payload.groupType());
+                if (!ok) {
+                    if (ServerPlayNetworking.canSend(player, GroupSyncPayload.TYPE)) {
+                        ServerPlayNetworking.send(player, GroupSyncPayload.fromCore(sessions.groupSyncFor(player.getUUID(), true)));
+                    }
+                } else {
+                    broadcastGroups(server);
+                }
             });
         });
 
