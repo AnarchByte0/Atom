@@ -44,7 +44,7 @@ public final class AtomNeoForgeServerMod {
         PayloadRegistrar registrar = event.registrar("1").optional();
         registrar.playToServer(ClientHelloPayload.TYPE, ClientHelloPayload.CODEC, (hello, ctx) -> ctx.enqueueWork(() -> {
             if (!(ctx.player() instanceof ServerPlayer sp) || !sessions.isRunning()) return;
-            MinecraftServer server = sp.server;
+            MinecraftServer server = sp.level().getServer();
             UUID uuid = sp.getUUID();
             var res = sessions.onClientHello(uuid, sp.getName().getString(), hello.protocolVersion(), hello.codecCaps());
             if (res == null) return;
@@ -64,7 +64,7 @@ public final class AtomNeoForgeServerMod {
         registrar.playToServer(GroupActionPayload.TYPE, GroupActionPayload.CODEC, (action, ctx) -> ctx.enqueueWork(() -> {
             if (!(ctx.player() instanceof ServerPlayer sp)) return;
             sessions.onGroupAction(sp.getUUID(), action.op(), action.groupId(), action.name(), action.password());
-            broadcastGroups(sp.server);
+            broadcastGroups(sp.level().getServer());
         }));
         registrar.playToClient(SessionInitPayload.TYPE, SessionInitPayload.CODEC, (p, ctx) -> {});
         registrar.playToClient(PeerKeyPayload.TYPE, PeerKeyPayload.CODEC, (p, ctx) -> {});
@@ -77,11 +77,11 @@ public final class AtomNeoForgeServerMod {
         AtomWireCodec.PeerKey bye = sessions.onPlayerDisconnect(uuid, sp.getName().getString());
         if (bye != null) {
             PeerKeyPayload pkt = PeerKeyPayload.fromCore(bye);
-            for (ServerPlayer p : sp.server.getPlayerList().getPlayers()) {
+            for (ServerPlayer p : sp.level().getServer().getPlayerList().getPlayers()) {
                 if (!p.getUUID().equals(uuid)) PacketDistributor.sendToPlayer(p, pkt);
             }
         }
-        broadcastGroups(sp.server);
+        broadcastGroups(sp.level().getServer());
     }
 
     private void broadcastGroups(MinecraftServer server) {

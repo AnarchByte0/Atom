@@ -46,6 +46,10 @@ NEOFORGE_BUS_URL = (
     "https://maven.neoforged.net/releases/net/neoforged/bus/"
     "8.0.5/bus-8.0.5.jar"
 )
+NEOFORGE_MERGETOOL_API_URL = (
+    "https://maven.neoforged.net/releases/net/neoforged/mergetool/"
+    "2.0.0/mergetool-2.0.0-api.jar"
+)
 
 
 def fetch_text(url: str) -> str:
@@ -178,11 +182,12 @@ def fetch_server_apis(cache_dir: pathlib.Path) -> dict[str, list[pathlib.Path]]:
     nf_universal = download_file(NEOFORGE_UNIVERSAL_URL, srv / "neoforge-26.4.1.7-beta-universal.jar")
     nf_loader = download_file(NEOFORGE_LOADER_URL, srv / "fml-loader-13.0.5.jar")
     nf_bus = download_file(NEOFORGE_BUS_URL, srv / "neoforge-bus-8.0.5.jar")
+    nf_mergetool_api = download_file(NEOFORGE_MERGETOOL_API_URL, srv / "mergetool-2.0.0-api.jar")
 
     return {
         "paper": [paper_jar, adv_api_jar, adv_key_jar, exam_api_jar, jb_ann_jar],
         "velocity": [vel_jar, guice_jar, jakarta_jar, javax_jar, adv_api_jar, adv_key_jar, exam_api_jar, jb_ann_jar],
-        "neoforge": [nf_universal, nf_loader, nf_bus, jb_ann_jar],
+        "neoforge": [nf_universal, nf_loader, nf_bus, nf_mergetool_api, jb_ann_jar],
     }
 
 
