@@ -21,6 +21,7 @@ import dev.atom.voice.fabric.render.HeadVideoRenderLayer;
 import dev.atom.voice.fabric.render.RemoteVideoManager;
 import dev.atom.voice.fabric.render.WebcamTextureManager;
 import dev.atom.voice.fabric.ui.AtomHudOverlay;
+import dev.atom.voice.fabric.ui.AtomOnboardingScreen;
 import dev.atom.voice.fabric.ui.AtomScreen;
 import dev.atom.voice.nativeapi.AtomNative;
 import dev.atom.voice.net.AtomHandshake;
@@ -254,7 +255,11 @@ public final class AtomFabricMod implements ClientModInitializer {
             }
             boolean noScreen = (mc.gui.screen() == null);
             if (consumeAction(KeyAction.OPEN_UI, noScreen)) {
-                mc.setScreenAndShow(new AtomScreen(null));
+                if (!config.onboardingCompleted) {
+                    mc.setScreenAndShow(new AtomOnboardingScreen(null));
+                } else {
+                    mc.setScreenAndShow(new AtomScreen(null));
+                }
             }
             if (consumeAction(KeyAction.TOGGLE_MUTE, noScreen)) {
                 toggleMicMute();

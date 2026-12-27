@@ -169,6 +169,7 @@ public final class AtomConfig {
      * the client sends legacy zeroed distance fields and is never server-filtered.
      */
     public boolean sendDistanceData = true;
+    public boolean onboardingCompleted = false;
 
     public final Set<UUID> mutedPlayers = new HashSet<>();
     public final Set<UUID> hiddenVideoPlayers = new HashSet<>();
@@ -327,6 +328,7 @@ public final class AtomConfig {
             autoCompatSvc = true;
             autoCompatPlasmo = true;
             sendDistanceData = Boolean.parseBoolean(p.getProperty("sendDistanceData", String.valueOf(sendDistanceData)));
+            onboardingCompleted = Boolean.parseBoolean(p.getProperty("onboardingCompleted", String.valueOf(onboardingCompleted)));
             try {
                 denoiserMode = AtomHudState.DenoiserMode.valueOf(p.getProperty("denoiserMode", denoiserMode.name()));
             } catch (IllegalArgumentException ignored) {}
@@ -415,6 +417,7 @@ public final class AtomConfig {
         p.setProperty("autoCompatSvc", String.valueOf(autoCompatSvc));
         p.setProperty("autoCompatPlasmo", String.valueOf(autoCompatPlasmo));
         p.setProperty("sendDistanceData", String.valueOf(sendDistanceData));
+        p.setProperty("onboardingCompleted", String.valueOf(onboardingCompleted));
         p.setProperty("mutedPlayers", joinUuids(mutedPlayers));
         p.setProperty("hiddenVideoPlayers", joinUuids(hiddenVideoPlayers));
         StringBuilder vb = new StringBuilder();
