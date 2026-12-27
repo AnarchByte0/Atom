@@ -173,5 +173,7 @@
     "Клавіша (PTT)":  "Push-to-Talk",
     "Клавіші: V Меню · M Мут · H Звук · N Камера · Alt Шепіт":  "Taste: V Meniu · M Mut · H Audio · N Cameră · Alt Șoaptă",
     "Пропустити":  "Omite",
-    "Налаштування":  "Setări"
+    "Налаштування":  "Setări",
+    "● Підключення (":  "● Conectare (",
+    "○ Не підключено":  "○ Neconectat"
 }

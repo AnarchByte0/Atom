@@ -173,5 +173,7 @@
     "Клавіша (PTT)":  "Trykk-for-å-snakke",
     "Клавіші: V Меню · M Мут · H Звук · N Камера · Alt Шепіт":  "Taster: V Meny · M Demp · H Lyd av · N Kamera · Alt Hviske",
     "Пропустити":  "Hopp over",
-    "Налаштування":  "Innstillinger"
+    "Налаштування":  "Innstillinger",
+    "● Підключення (":  "● Kobler til (",
+    "○ Не підключено":  "○ Ikke tilkoblet"
 }

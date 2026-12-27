@@ -173,5 +173,7 @@
     "Клавіша (PTT)":  "Push-to-Talk",
     "Клавіші: V Меню · M Мут · H Звук · N Камера · Alt Шепіт":  "Billentyűk: V Menü · M Némít · H Hang · N Kamera · Alt Suttogás",
     "Пропустити":  "Kihagyás",
-    "Налаштування":  "Beállítások"
+    "Налаштування":  "Beállítások",
+    "● Підключення (":  "● Csatlakozás (",
+    "○ Не підключено":  "○ Nincs csatlakoztatva"
 }

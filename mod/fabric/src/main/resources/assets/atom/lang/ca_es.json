@@ -173,5 +173,7 @@
     "Клавіша (PTT)":  "Prem per parlar (PTT)",
     "Клавіші: V Меню · M Мут · H Звук · N Камера · Alt Шепіт":  "Tecles: V Menú · M Silencia · H Àudio · N Càmera · Alt Xiuxiueig",
     "Пропустити":  "Omet",
-    "Налаштування":  "Configuració"
+    "Налаштування":  "Configuració",
+    "● Підключення (":  "● Connectant (",
+    "○ Не підключено":  "○ No connectat"
 }

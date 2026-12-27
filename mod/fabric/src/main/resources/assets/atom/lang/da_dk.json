@@ -173,5 +173,7 @@
     "Клавіша (PTT)":  "Tryk-for-tale (PTT)",
     "Клавіші: V Меню · M Мут · H Звук · N Камера · Alt Шепіт":  "Taster: V Menu · M Mute · H Lyd fra · N Kamera · Alt Hvisk",
     "Пропустити":  "Spring over",
-    "Налаштування":  "Indstillinger"
+    "Налаштування":  "Indstillinger",
+    "● Підключення (":  "● Forbinder (",
+    "○ Не підключено":  "○ Ikke forbundet"
 }

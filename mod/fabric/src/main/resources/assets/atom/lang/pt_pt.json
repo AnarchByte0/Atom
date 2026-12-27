@@ -173,5 +173,7 @@
     "Клавіша (PTT)":  "Premir para falar",
     "Клавіші: V Меню · M Мут · H Звук · N Камера · Alt Шепіт":  "Teclas: V Menu · M Silenciar · H Áudio · N Câmara · Alt Sussurro",
     "Пропустити":  "Ignorar",
-    "Налаштування":  "Definições"
+    "Налаштування":  "Definições",
+    "● Підключення (":  "● A ligar (",
+    "○ Не підключено":  "○ Não ligado"
 }

@@ -173,5 +173,7 @@
     "Клавіша (PTT)":  "Push-to-Talk",
     "Клавіші: V Меню · M Мут · H Звук · N Камера · Alt Шепіт":  "Toetsen: V Menu · M Dempen · H Doof · N Camera · Alt Fluisteren",
     "Пропустити":  "Overslaan",
-    "Налаштування":  "Instellingen"
+    "Налаштування":  "Instellingen",
+    "● Підключення (":  "● Verbinden (",
+    "○ Не підключено":  "○ Niet verbonden"
 }

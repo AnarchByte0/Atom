@@ -173,5 +173,7 @@
     "Клавіша (PTT)":  "Bas-Konuş (PTT)",
     "Клавіші: V Меню · M Мут · H Звук · N Камера · Alt Шепіт":  "Tuşlar: V Menü · M Sessiz · H Sağır · N Kamera · Alt Fısılda",
     "Пропустити":  "Atla",
-    "Налаштування":  "Ayarlar"
+    "Налаштування":  "Ayarlar",
+    "● Підключення (":  "● Bağlanıyor (",
+    "○ Не підключено":  "○ Bağlı değil"
 }

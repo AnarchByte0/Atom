@@ -173,5 +173,7 @@
     "Клавіша (PTT)":  "Push-to-Talk",
     "Клавіші: V Меню · M Мут · H Звук · N Камера · Alt Шепіт":  "Tombol: V Menu · M Bisu · H Tuli · N Kamera · Alt Bisik",
     "Пропустити":  "Lewati",
-    "Налаштування":  "Pengaturan"
+    "Налаштування":  "Pengaturan",
+    "● Підключення (":  "● Menghubungkan (",
+    "○ Не підключено":  "○ Tidak terhubung"
 }

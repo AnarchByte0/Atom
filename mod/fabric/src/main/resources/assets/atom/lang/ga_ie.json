@@ -173,5 +173,7 @@
     "Клавіша (PTT)":  "Brúigh le Labhairt",
     "Клавіші: V Меню · M Мут · H Звук · N Камера · Alt Шепіт":  "Eochracha: V Roghchlár · M Balbhaigh · H Fuaim · N Ceamara · Alt Cogar",
     "Пропустити":  "Scipeáil",
-    "Налаштування":  "Socruithe"
+    "Налаштування":  "Socruithe",
+    "● Підключення (":  "● Ag ceangal (",
+    "○ Не підключено":  "○ Gan cheangal"
 }

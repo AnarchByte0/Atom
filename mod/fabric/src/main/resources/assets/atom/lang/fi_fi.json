@@ -173,5 +173,7 @@
     "Клавіша (PTT)":  "Push-to-Talk",
     "Клавіші: V Меню · M Мут · H Звук · N Камера · Alt Шепіт":  "Näppäimet: V Valikko · M Mykistä · H Äänet · N Kamera · Alt Kuiskaus",
     "Пропустити":  "Ohita",
-    "Налаштування":  "Asetukset"
+    "Налаштування":  "Asetukset",
+    "● Підключення (":  "● Yhdistetään (",
+    "○ Не підключено":  "○ Ei yhdistetty"
 }

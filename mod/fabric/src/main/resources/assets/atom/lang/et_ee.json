@@ -173,5 +173,7 @@
     "Клавіша (PTT)":  "Rääkimisnupp (PTT)",
     "Клавіші: V Меню · M Мут · H Звук · N Камера · Alt Шепіт":  "Klahvid: V Menüü · M Vaigista · H Heli · N Kaamera · Alt Sosin",
     "Пропустити":  "Jäta vahele",
-    "Налаштування":  "Seaded"
+    "Налаштування":  "Seaded",
+    "● Підключення (":  "● Ühendamine (",
+    "○ Не підключено":  "○ Pole ühendatud"
 }

@@ -173,5 +173,7 @@
     "Клавіша (PTT)":  "Push-to-Talk",
     "Клавіші: V Меню · M Мут · H Звук · N Камера · Alt Шепіт":  "Taustiņi: V Izvēlne · M Klusināt · H Skaņa · N Kamera · Alt Čuksts",
     "Пропустити":  "Izlaist",
-    "Налаштування":  "Iestatījumi"
+    "Налаштування":  "Iestatījumi",
+    "● Підключення (":  "● Savienojas (",
+    "○ Не підключено":  "○ Nav savienots"
 }
