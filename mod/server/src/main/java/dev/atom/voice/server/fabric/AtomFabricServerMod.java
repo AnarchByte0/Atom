@@ -8,10 +8,13 @@ import dev.atom.voice.server.fabric.AtomFabricServerPayloads.GroupSyncPayload;
 import dev.atom.voice.server.fabric.AtomFabricServerPayloads.PeerKeyPayload;
 import dev.atom.voice.server.fabric.AtomFabricServerPayloads.SessionInitPayload;
 import net.fabricmc.api.ModInitializer;
+import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.fabricmc.loader.api.FabricLoader;
+import net.minecraft.commands.Commands;
+import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 
@@ -31,6 +34,20 @@ public final class AtomFabricServerMod implements ModInitializer {
                 sessions.start(FabricLoader.getInstance().getGameDir()));
         ServerLifecycleEvents.SERVER_STOPPED.register(server ->
                 sessions.stop());
+
+        CommandRegistrationCallback.EVENT.register((dispatcher, registryAccess, environment) ->
+                dispatcher.register(Commands.literal("atom")
+                        .then(Commands.literal("reload")
+                                .executes(ctx -> {
+                                    boolean ok = sessions.reloadConfig();
+                                    ctx.getSource().sendSuccess(
+                                            () -> Component.literal(ok
+                                                    ? "[Atom] Reloaded atom-server.properties and applied SFU limits."
+                                                    : "[Atom] Config reload unavailable."),
+                                            true
+                                    );
+                                    return ok ? 1 : 0;
+                                }))));
 
         ServerPlayNetworking.registerGlobalReceiver(ClientHelloPayload.TYPE, (payload, context) -> {
             ServerPlayer player = context.player();

@@ -229,20 +229,47 @@ fn probe_vulkan_queues(candidates: &[&str]) -> HwProbeResult {
     res
 }
 
+/// Runtime Vulkan Video session readiness handle (zero build-time SDK dependency).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct VulkanVideoSession {
+    probe: HwProbeResult,
+}
+
+impl VulkanVideoSession {
+    pub fn try_open() -> Self {
+        Self {
+            probe: probe_hw_video(),
+        }
+    }
+
+    pub fn probe(&self) -> HwProbeResult {
+        self.probe
+    }
+
+    pub fn is_decode_ready(&self) -> bool {
+        self.probe.vulkan_video_decode_queue || self.probe.videotoolbox_present
+    }
+
+    pub fn is_encode_ready(&self) -> bool {
+        self.probe.vulkan_video_encode_queue
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn hw_video_probe_does_not_panic() {
-        let res = probe_hw_video();
+        let session = VulkanVideoSession::try_open();
+        let res = session.probe();
         #[cfg(not(target_os = "macos"))]
         assert!(!res.videotoolbox_present);
         #[cfg(target_os = "macos")]
         assert!(!res.vulkan_loader_present);
-        // Video queue flags imply the Vulkan loader itself was found.
         if res.vulkan_video_decode_queue || res.vulkan_video_encode_queue {
             assert!(res.vulkan_loader_present);
         }
+        assert_eq!(session.is_encode_ready(), res.vulkan_video_encode_queue);
     }
 }

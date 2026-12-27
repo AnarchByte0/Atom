@@ -55,6 +55,7 @@ public final class AtomServerSessionManager {
     private volatile AtomNative nativeApi;
     private volatile MemorySegment sfuHandle = MemorySegment.NULL;
     private volatile int sfuPort = 0;
+    private volatile Path configFile;
 
     public AtomServerConfig config() {
         return config;
@@ -70,7 +71,8 @@ public final class AtomServerSessionManager {
 
     /** Starts the embedded Rust SFU and loads `config/atom-server.properties`. */
     public boolean start(Path serverDir) {
-        config.load(serverDir.resolve("config").resolve("atom-server.properties"));
+        this.configFile = serverDir.resolve("config").resolve("atom-server.properties");
+        config.load(this.configFile);
         try {
             AtomClientCore core = new AtomClientCore(serverDir);
             core.initLocalOrDownload();
@@ -91,11 +93,35 @@ public final class AtomServerSessionManager {
             this.nativeApi = api;
             this.sfuHandle = h;
             this.sfuPort = api.sfuLocalPort(h);
-            System.out.println("[Atom Server] Rust SFU started on UDP port " + this.sfuPort);
+            applySfuLimits();
+            System.out.println("[Atom Server] Rust SFU started on UDP port " + this.sfuPort
+                    + " (maxSpeakers=" + config.maxSpeakersPerViewer
+                    + ", playerCap=" + config.maxPlayerBitrateKbps + "kbps"
+                    + ", serverCap=" + config.maxServerBitrateMbps + "Mbps)");
             return true;
         } catch (Throwable t) {
             System.out.println("[Atom Server] SFU init error: " + t.getClass().getSimpleName() + ": " + t.getMessage());
             return false;
+        }
+    }
+
+    /** Reloads `atom-server.properties` and pushes updated limits into the running Rust SFU. */
+    public boolean reloadConfig() {
+        if (this.configFile == null) return false;
+        config.load(this.configFile);
+        applySfuLimits();
+        System.out.println("[Atom Server] Reloaded atom-server.properties"
+                + " (maxSpeakers=" + config.maxSpeakersPerViewer
+                + ", playerCap=" + config.maxPlayerBitrateKbps + "kbps"
+                + ", serverCap=" + config.maxServerBitrateMbps + "Mbps)");
+        return true;
+    }
+
+    private void applySfuLimits() {
+        AtomNative api = this.nativeApi;
+        MemorySegment h = this.sfuHandle;
+        if (api != null && !h.equals(MemorySegment.NULL)) {
+            api.sfuSetLimits(h, config.maxSpeakersPerViewer, config.maxPlayerBitrateKbps, config.maxServerBitrateMbps);
         }
     }
 
