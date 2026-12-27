@@ -89,10 +89,10 @@ public final class AtomHudOverlay implements HudElement {
         };
         int baseY = switch (cfg.hudPosition) {
             case HOTBAR_DOCKED -> hotbarTop + (HOTBAR_H - h) / 2;
-            // With camera: above the held-item name text; mic only: closer to the hotbar with room for VU %.
+            // With camera: above the held-item name text; mic only: closer to the hotbar.
             case ABOVE_HOTBAR, HOTBAR_ONLY -> showCamIcon
                     ? g.guiHeight() - 66 - h
-                    : g.guiHeight() - 36 - h;
+                    : g.guiHeight() - 28 - h;
             case TOP_LEFT, TOP_RIGHT -> MARGIN;
             default -> g.guiHeight() - h - MARGIN;
         };
@@ -117,16 +117,6 @@ public final class AtomHudOverlay implements HudElement {
 
         if (count > 0) {
             drawIcons(g, x, y, size, gap, cfg, showCamIcon, micMutedOnly, deafened, camOn, speakAnim, muteAnim, deafenAnim, now);
-
-            // Digital mic level under the icon (hotbar-only mode), so the icon never covers the digits
-            if (cfg.hudPosition == AtomConfig.HudPosition.HOTBAR_ONLY && cfg.hudShowMic && mcRef.font != null) {
-                float vu = mod.pollLiveVuLevel();
-                String vuStr = Math.round(vu * 100) + "%";
-                int tw = mcRef.font.width(vuStr);
-                int vx = x + Math.max(0, (w - tw) / 2);
-                int vy = y + size + 2;
-                g.text(mcRef.font, vuStr, vx, vy, AtomUiDraw.TEXT_MUTED, true);
-            }
         }
 
         drawStatusWarningBadges(g, hotbarLeft, hotbarTop, hud, mcRef.getCurrentServer() != null, now);
