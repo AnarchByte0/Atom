@@ -47,6 +47,7 @@ public final class AtomNeoForgeClient {
     private final MemorySegment yuvScratch = netArena.allocate(MAX_DECODE_YUV);
     private final float[] uiAnimState = new float[4];
 
+    private KeyMapping keyOpenUi;
     private KeyMapping keyMute;
     private KeyMapping keyDeafen;
     private KeyMapping keyCamera;
@@ -57,6 +58,7 @@ public final class AtomNeoForgeClient {
     private volatile boolean speaking = false;
     private volatile boolean whispering = false;
     private volatile MemorySegment udpClient = MemorySegment.NULL;
+    private volatile MemorySegment compatClient = MemorySegment.NULL;
     private volatile MemorySegment loopback = MemorySegment.NULL;
     private int tickCounter = 0;
 
@@ -82,11 +84,13 @@ public final class AtomNeoForgeClient {
     public void registerKeys(Consumer<KeyMapping> registrar) {
         KeyMapping.Category category = KeyMapping.Category.register(
                 Identifier.fromNamespaceAndPath(AtomNeoForgeMod.MOD_ID, "category"));
+        this.keyOpenUi = new KeyMapping("key.atom.open_ui", InputConstants.KEY_V, category);
         this.keyMute = new KeyMapping("key.atom.toggle_mute", InputConstants.KEY_M, category);
         this.keyDeafen = new KeyMapping("key.atom.toggle_deafen", InputConstants.KEY_H, category);
         this.keyCamera = new KeyMapping("key.atom.toggle_camera", InputConstants.KEY_N, category);
         this.keyPtt = new KeyMapping("key.atom.push_to_talk", InputConstants.KEY_CAPSLOCK, category);
         this.keyWhisper = new KeyMapping("key.atom.whisper", InputConstants.KEY_LALT, category);
+        registrar.accept(keyOpenUi);
         registrar.accept(keyMute);
         registrar.accept(keyDeafen);
         registrar.accept(keyCamera);
@@ -107,6 +111,7 @@ public final class AtomNeoForgeClient {
 
     private void onLeaveServer(ClientPlayerNetworkEvent.LoggingOut event) {
         disconnectUdp();
+        disconnectSvc();
         stopLoopback();
     }
 
@@ -181,24 +186,57 @@ public final class AtomNeoForgeClient {
         groups.replaceFromServer(list, sync.activeGroupId());
     }
 
+    public void toggleMute() {
+        core.hud.micMuted = !core.hud.micMuted;
+        syncLoopbackParams();
+    }
+
+    public void toggleDeafen() {
+        core.hud.deafened = !core.hud.deafened;
+        syncLoopbackParams();
+    }
+
+    public void toggleCamera() {
+        config.videoEnabled = !config.videoEnabled;
+        core.hud.cameraEnabled = config.videoEnabled;
+        config.save(configFile);
+    }
+
+    public void toggleRnnoise() {
+        config.denoiserMode = (config.denoiserMode == AtomHudState.DenoiserMode.OFF)
+                ? AtomHudState.DenoiserMode.RNNOISE
+                : AtomHudState.DenoiserMode.OFF;
+        core.hud.denoiserMode = config.denoiserMode;
+        syncLoopbackParams();
+        config.save(configFile);
+    }
+
+    public void toggleAgc() {
+        config.agcEnabled = !config.agcEnabled;
+        syncLoopbackParams();
+        config.save(configFile);
+    }
+
     private void handleKeybinds() {
+        if (keyOpenUi != null) {
+            while (keyOpenUi.consumeClick()) {
+                Minecraft mc = Minecraft.getInstance();
+                mc.setScreen(new AtomNeoForgeScreen(this, mc.screen));
+            }
+        }
         if (keyMute != null) {
             while (keyMute.consumeClick()) {
-                core.hud.micMuted = !core.hud.micMuted;
-                syncLoopbackParams();
+                toggleMute();
             }
         }
         if (keyDeafen != null) {
             while (keyDeafen.consumeClick()) {
-                core.hud.deafened = !core.hud.deafened;
-                syncLoopbackParams();
+                toggleDeafen();
             }
         }
         if (keyCamera != null) {
             while (keyCamera.consumeClick()) {
-                config.videoEnabled = !config.videoEnabled;
-                core.hud.cameraEnabled = config.videoEnabled;
-                config.save(configFile);
+                toggleCamera();
             }
         }
         whispering = keyWhisper != null && keyWhisper.isDown();
@@ -283,6 +321,53 @@ public final class AtomNeoForgeClient {
         }
         udpClient = MemorySegment.NULL;
         core.hud.activeProtocol = "NONE";
+    }
+
+    /** Connects standalone SVC 2.6.x (AES-128-GCM + Opus) compatibility backend via Rust FFI. */
+    public boolean connectSvc(String host, int port, byte[] playerUuid, byte[] secretUuid) {
+        disconnectSvc();
+        if (!nativeReady || core.nativeApi() == null) return false;
+        ensureLoopback();
+        try {
+            MemorySegment h = core.nativeApi().compatCreate(0, host, port, playerUuid, secretUuid);
+            if (!h.equals(MemorySegment.NULL)) {
+                this.compatClient = h;
+                core.hud.activeProtocol = "SVC";
+                core.nativeApi().compatSendKeepalive(h);
+                return true;
+            }
+        } catch (Throwable t) {
+            System.out.println("[Atom NeoForge] SVC connect failed: " + t.getMessage());
+        }
+        return false;
+    }
+
+    public void disconnectSvc() {
+        if (core.nativeApi() != null && !compatClient.equals(MemorySegment.NULL)) {
+            try { core.nativeApi().compatDestroy(compatClient); } catch (Throwable ignored) {}
+        }
+        compatClient = MemorySegment.NULL;
+        if ("SVC".equals(core.hud.activeProtocol)) {
+            core.hud.activeProtocol = "NONE";
+        }
+    }
+
+    public int sendSvcTxAudio(boolean isWhispering, byte[] payload) {
+        if (!nativeReady || core.nativeApi() == null || compatClient.equals(MemorySegment.NULL)) return -1;
+        try {
+            return core.nativeApi().compatSendAudio(compatClient, isWhispering, payload);
+        } catch (Throwable t) {
+            return -1;
+        }
+    }
+
+    public AtomNative.PolledCompatAudio pollSvcRxAudio() {
+        if (!nativeReady || core.nativeApi() == null || compatClient.equals(MemorySegment.NULL)) return null;
+        try {
+            return core.nativeApi().compatPollAudio(compatClient, 4096);
+        } catch (Throwable t) {
+            return null;
+        }
     }
 
     /** Decodes a remote peer video frame into the reusable YUV420p off-heap buffer. */

@@ -56,6 +56,11 @@ public final class McCompat {
         return RenderTypes.entityTranslucentCull(tex);
     }
 
+    /** Multi-sampler YUV420p hook matching `atom_video_yuv.{vsh,fsh}` (falls back to RGBA entity layer). */
+    public static RenderType entityVideoYuvRenderType(Identifier texY, Identifier texU, Identifier texV) {
+        return entityVideoRenderType(texY);
+    }
+
     public static void rotateAxis(PoseStack poseStack, Axis axis, float degrees) {
         poseStack.rotateDegrees(axis, degrees);
     }

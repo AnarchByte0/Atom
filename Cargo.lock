@@ -180,6 +180,7 @@ name = "atom-video"
 version = "1.0.1"
 dependencies = [
  "atom-protocol",
+ "libloading",
  "nokhwa",
  "openh264",
  "parking_lot",
