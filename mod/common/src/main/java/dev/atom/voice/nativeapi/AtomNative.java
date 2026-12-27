@@ -26,6 +26,9 @@ public final class AtomNative {
     private final MethodHandle loopbackStopRecording;
     private final MethodHandle loopbackIsRecording;
     private final MethodHandle videoLipsyncCheck;
+    private final MethodHandle videoHwBackend;
+    private final MethodHandle screenDecodeRgba;
+    private final MethodHandle screenRemove;
     private final MethodHandle uiPollState;
     private final MemorySegment uiStateBuf = Arena.ofAuto().allocate(16);
     private final MethodHandle loopbackLevel;
@@ -121,6 +124,13 @@ public final class AtomNative {
                 FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS));
         this.videoLipsyncCheck = optionalDowncall("atom_video_lipsync_check",
                 FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.JAVA_SHORT, ValueLayout.JAVA_LONG, ValueLayout.JAVA_LONG));
+        this.videoHwBackend = optionalDowncall("atom_video_hw_backend",
+                FunctionDescriptor.of(ValueLayout.JAVA_INT));
+        this.screenDecodeRgba = optionalDowncall("atom_screen_decode_rgba",
+                FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG,
+                        ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG));
+        this.screenRemove = optionalDowncall("atom_screen_remove",
+                FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.JAVA_INT));
         this.uiPollState = optionalDowncall("atom_ui_poll_state",
                 FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_FLOAT, ValueLayout.JAVA_FLOAT, ValueLayout.JAVA_BYTE, ValueLayout.JAVA_BYTE, ValueLayout.ADDRESS));
         this.loopbackLevel = downcall("atom_loopback_level",
@@ -346,6 +356,34 @@ public final class AtomNative {
         } catch (Throwable t) {
             return 0;
         }
+    }
+
+    /** Returns the active native video backend ID (0=CompactYUV, 1=OpenH264, 2=Vulkan, 3=VideoToolbox, 4=AV1). */
+    public int videoHwBackend() {
+        if (videoHwBackend == null) return 0;
+        try {
+            return (int) videoHwBackend.invokeExact();
+        } catch (Throwable t) {
+            return 0;
+        }
+    }
+
+    /** Decodes an In-World screen frame into RGBA8888 bytes for `screenId`. */
+    public int screenDecodeRgba(int screenId, MemorySegment data, long dataLen, MemorySegment outW, MemorySegment outH, MemorySegment outRgba, long outCap) {
+        if (screenDecodeRgba == null) return STATUS_INTERNAL_PANIC;
+        try {
+            return (int) screenDecodeRgba.invokeExact(screenId, data, dataLen, outW, outH, outRgba, outCap);
+        } catch (Throwable t) {
+            return STATUS_INTERNAL_PANIC;
+        }
+    }
+
+    /** Frees the decoder for an In-World screen. */
+    public void screenRemove(int screenId) {
+        if (screenRemove == null) return;
+        try {
+            int ignored = (int) screenRemove.invokeExact(screenId);
+        } catch (Throwable ignored) {}
     }
 
     /**

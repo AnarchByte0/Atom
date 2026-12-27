@@ -1,7 +1,7 @@
 use crate::status::{AtomStatus, ffi_guard, ffi_guard_ptr, ffi_guard_void};
 use atom_video::{
-    AvLipSync, CameraCapture, CompactYuvCodec, DynamicFpsController, LipSyncAction,
-    OpenH264Codec, list_camera_devices,
+    AvLipSync, CameraCapture, CompactYuvCodec, DynamicFpsController, InWorldScreenManager,
+    LipSyncAction, OpenH264Codec, detect_hw_backend, list_camera_devices,
 };
 use std::collections::HashMap;
 use std::ptr;
@@ -22,6 +22,11 @@ fn peer_h264_decoders() -> &'static Mutex<HashMap<u16, OpenH264Codec>> {
 fn peer_lipsync_map() -> &'static Mutex<HashMap<u16, AvLipSync>> {
     static LS: OnceLock<Mutex<HashMap<u16, AvLipSync>>> = OnceLock::new();
     LS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn in_world_screens() -> &'static Mutex<InWorldScreenManager> {
+    static SCR: OnceLock<Mutex<InWorldScreenManager>> = OnceLock::new();
+    SCR.get_or_init(|| Mutex::new(InWorldScreenManager::new()))
 }
 
 #[unsafe(no_mangle)]
@@ -383,6 +388,62 @@ pub extern "C" fn atom_video_lipsync_check(
     })
 }
 
+/// Returns the detected hardware/software video backend ID (`HwVideoBackend as i32`).
+#[unsafe(no_mangle)]
+pub extern "C" fn atom_video_hw_backend() -> i32 {
+    ffi_guard(|| detect_hw_backend() as i32)
+}
+
+/// Decodes a video frame into RGBA8888 pixels for an In-World screen keyed by `screen_id`.
+/// Returns bytes written `>0` or `<0` on error.
+///
+/// # Safety
+/// All pointers must be valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn atom_screen_decode_rgba(
+    screen_id: u32,
+    data_ptr: *const u8,
+    data_len: usize,
+    out_w: *mut u32,
+    out_h: *mut u32,
+    out_rgba: *mut u8,
+    out_cap: usize,
+) -> i32 {
+    ffi_guard(|| {
+        if data_ptr.is_null() || out_w.is_null() || out_h.is_null() || out_rgba.is_null() {
+            return AtomStatus::NullPtr as i32;
+        }
+        let data = unsafe { std::slice::from_raw_parts(data_ptr, data_len) };
+        let decoded = in_world_screens()
+            .lock()
+            .ok()
+            .and_then(|mut mgr| mgr.decode_screen_rgba(screen_id, data));
+        let Some((w, h, rgba)) = decoded else {
+            return AtomStatus::InvalidArg as i32;
+        };
+        if rgba.len() > out_cap {
+            return AtomStatus::BufferTooSmall as i32;
+        }
+        unsafe {
+            *out_w = w;
+            *out_h = h;
+            ptr::copy_nonoverlapping(rgba.as_ptr(), out_rgba, rgba.len());
+        }
+        rgba.len() as i32
+    })
+}
+
+/// Removes and frees the decoder associated with `screen_id`.
+#[unsafe(no_mangle)]
+pub extern "C" fn atom_screen_remove(screen_id: u32) -> i32 {
+    ffi_guard(|| {
+        if let Ok(mut mgr) = in_world_screens().lock() {
+            mgr.remove_screen(screen_id);
+        }
+        AtomStatus::Ok as i32
+    })
+}
+
 /// Removes and frees the cached H.264 decoder for `sender_id`.
 #[unsafe(no_mangle)]
 pub extern "C" fn atom_video_remove_decoder(sender_id: u16) -> i32 {
@@ -504,5 +565,33 @@ mod tests {
         assert_eq!(atom_video_lipsync_check(42, 1_090_000, 1_000_000), 1);
         assert_eq!(atom_video_lipsync_check(42, 900_000, 1_000_000), -1);
         assert_eq!(atom_video_remove_decoder(42), AtomStatus::Ok as i32);
+    }
+
+    #[test]
+    fn hw_backend_and_in_world_screen_ffi_roundtrip() {
+        let backend = atom_video_hw_backend();
+        assert!((0..=4).contains(&backend));
+
+        let (w, h) = (16u32, 16u32);
+        let rgba = vec![128u8; (w * h * 4) as usize];
+        let mut enc = CompactYuvCodec::new();
+        let pkt = enc.encode_rgba(w, h, &rgba).expect("encode");
+
+        let mut out = vec![0u8; rgba.len()];
+        let (mut ow, mut oh) = (0u32, 0u32);
+        let n = unsafe {
+            atom_screen_decode_rgba(
+                9,
+                pkt.as_ptr(),
+                pkt.len(),
+                &mut ow,
+                &mut oh,
+                out.as_mut_ptr(),
+                out.len(),
+            )
+        };
+        assert_eq!(n, out.len() as i32);
+        assert_eq!((ow, oh), (w, h));
+        assert_eq!(atom_screen_remove(9), AtomStatus::Ok as i32);
     }
 }

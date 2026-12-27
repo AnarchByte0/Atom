@@ -1,9 +1,11 @@
 pub mod camera;
 pub mod codec;
 pub mod fragment;
+pub mod hw_codec;
 pub mod lipsync;
 pub mod motion;
 pub mod pipeline;
+pub mod screen;
 pub mod simulcast;
 #[cfg(target_os = "windows")]
 mod win_shared_camera;
@@ -14,9 +16,11 @@ pub use codec::{
     select_best_codec,
 };
 pub use fragment::{VideoFragment, VideoFragmenter, VideoReassembler};
+pub use hw_codec::{HwVideoBackend, VideoCodecPipeline, detect_hw_backend};
 pub use lipsync::{AvLipSync, LipSyncAction};
 pub use motion::DynamicFpsController;
 pub use pipeline::{Yuv420Frame, apply_circular_face_mask_and_blur};
+pub use screen::InWorldScreenManager;
 pub use simulcast::{SimulcastEncoder, apply_background_blur_rgba};
 
 use thiserror::Error;
