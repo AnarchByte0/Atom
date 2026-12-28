@@ -1,6 +1,19 @@
 use crate::av1::Av1Decoder;
 use crate::codec::{CompactYuvCodec, OpenH264Codec, detect_platform_codec_caps};
 use atom_protocol::CodecCaps;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+static HW_ENCODE_ENABLED: AtomicBool = AtomicBool::new(true);
+
+/// Enables or disables GPU hardware video encoding globally (falls back to CPU OpenH264 / CompactYUV when false).
+pub fn set_hw_encode_enabled(enabled: bool) {
+    HW_ENCODE_ENABLED.store(enabled, Ordering::Relaxed);
+}
+
+/// Returns whether GPU hardware video encoding is currently enabled.
+pub fn is_hw_encode_enabled() -> bool {
+    HW_ENCODE_ENABLED.load(Ordering::Relaxed)
+}
 
 /// Active video encoding/decoding backend selected for the current platform.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -299,47 +312,49 @@ impl VideoCodecPipeline {
     }
 
     pub fn encode_rgba(&mut self, w: u32, h: u32, rgba: &[u8]) -> Option<Vec<u8>> {
-        #[cfg(target_os = "windows")]
-        if let Some(enc) = self.nvenc.as_mut()
-            && let Some(pkt) = enc.encode_rgba(w, h, rgba)
-        {
-            return Some(pkt);
-        }
-        #[cfg(target_os = "windows")]
-        if let Some(enc) = self.amf_enc.as_mut()
-            && let Some(pkt) = enc.encode_rgba(w, h, rgba)
-        {
-            return Some(pkt);
-        }
-        #[cfg(target_os = "windows")]
-        if let Some(enc) = self.qsv_enc.as_mut()
-            && let Some(pkt) = enc.encode_rgba(w, h, rgba)
-        {
-            return Some(pkt);
-        }
-        #[cfg(target_os = "windows")]
-        if let Some(enc) = self.mf_enc.as_mut()
-            && let Some(pkt) = enc.encode_rgba(w, h, rgba)
-        {
-            return Some(pkt);
-        }
-        #[cfg(target_os = "linux")]
-        if let Some(enc) = self.linux_nvenc.as_mut()
-            && let Some(pkt) = enc.encode_rgba(w, h, rgba)
-        {
-            return Some(pkt);
-        }
-        #[cfg(target_os = "linux")]
-        if let Some(enc) = self.vaapi_enc.as_mut()
-            && let Some(pkt) = enc.encode_rgba(w, h, rgba)
-        {
-            return Some(pkt);
-        }
-        #[cfg(target_os = "macos")]
-        if let Some(enc) = self.vt_enc.as_mut()
-            && let Some(pkt) = enc.encode_rgba(w, h, rgba)
-        {
-            return Some(pkt);
+        if is_hw_encode_enabled() {
+            #[cfg(target_os = "windows")]
+            if let Some(enc) = self.nvenc.as_mut()
+                && let Some(pkt) = enc.encode_rgba(w, h, rgba)
+            {
+                return Some(pkt);
+            }
+            #[cfg(target_os = "windows")]
+            if let Some(enc) = self.amf_enc.as_mut()
+                && let Some(pkt) = enc.encode_rgba(w, h, rgba)
+            {
+                return Some(pkt);
+            }
+            #[cfg(target_os = "windows")]
+            if let Some(enc) = self.qsv_enc.as_mut()
+                && let Some(pkt) = enc.encode_rgba(w, h, rgba)
+            {
+                return Some(pkt);
+            }
+            #[cfg(target_os = "windows")]
+            if let Some(enc) = self.mf_enc.as_mut()
+                && let Some(pkt) = enc.encode_rgba(w, h, rgba)
+            {
+                return Some(pkt);
+            }
+            #[cfg(target_os = "linux")]
+            if let Some(enc) = self.linux_nvenc.as_mut()
+                && let Some(pkt) = enc.encode_rgba(w, h, rgba)
+            {
+                return Some(pkt);
+            }
+            #[cfg(target_os = "linux")]
+            if let Some(enc) = self.vaapi_enc.as_mut()
+                && let Some(pkt) = enc.encode_rgba(w, h, rgba)
+            {
+                return Some(pkt);
+            }
+            #[cfg(target_os = "macos")]
+            if let Some(enc) = self.vt_enc.as_mut()
+                && let Some(pkt) = enc.encode_rgba(w, h, rgba)
+            {
+                return Some(pkt);
+            }
         }
         if self.h264.is_encoder_available()
             && let Some(pkt) = self.h264.encode_rgba(w, h, rgba)

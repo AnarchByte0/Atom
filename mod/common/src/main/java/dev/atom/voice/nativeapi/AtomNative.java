@@ -27,6 +27,7 @@ public final class AtomNative {
     private final MethodHandle loopbackIsRecording;
     private final MethodHandle videoLipsyncCheck;
     private final MethodHandle videoHwBackend;
+    private final MethodHandle videoSetHwEncode;
     private final MethodHandle screenDecodeRgba;
     private final MethodHandle screenRemove;
     private final MethodHandle uiPollState;
@@ -134,6 +135,8 @@ public final class AtomNative {
                 FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.JAVA_SHORT, ValueLayout.JAVA_LONG, ValueLayout.JAVA_LONG));
         this.videoHwBackend = optionalDowncall("atom_video_hw_backend",
                 FunctionDescriptor.of(ValueLayout.JAVA_INT));
+        this.videoSetHwEncode = optionalDowncall("atom_video_set_hw_encode",
+                FunctionDescriptor.ofVoid(ValueLayout.JAVA_BYTE));
         this.screenDecodeRgba = optionalDowncall("atom_screen_decode_rgba",
                 FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG,
                         ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG));
@@ -390,6 +393,13 @@ public final class AtomNative {
         } catch (Throwable t) {
             return 0;
         }
+    }
+
+    public void videoSetHwEncode(boolean enabled) {
+        if (videoSetHwEncode == null) return;
+        try {
+            videoSetHwEncode.invokeExact((byte) (enabled ? 1 : 0));
+        } catch (Throwable ignored) {}
     }
 
     /** Decodes an In-World screen frame into RGBA8888 bytes for `screenId`. */

@@ -33,7 +33,10 @@ pub use codec::{
     select_best_codec,
 };
 pub use fragment::{VideoFragment, VideoFragmenter, VideoReassembler};
-pub use hw_codec::{HwVideoBackend, VideoCodecPipeline, detect_hw_backend};
+pub use hw_codec::{
+    HwVideoBackend, VideoCodecPipeline, detect_hw_backend, is_hw_encode_enabled,
+    set_hw_encode_enabled,
+};
 pub use lipsync::{AvLipSync, LipSyncAction};
 pub use motion::DynamicFpsController;
 pub use pipeline::{Yuv420Frame, apply_circular_face_mask_and_blur};

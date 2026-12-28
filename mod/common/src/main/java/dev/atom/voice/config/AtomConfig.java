@@ -162,6 +162,7 @@ public final class AtomConfig {
     public boolean showOverheadVoiceIcons = true;
     public boolean hudShowGroupMembers = true;
     public boolean showDebugTelemetry = false;
+    public boolean hardwareVideoEncode = true;
 
     public boolean autoCompatSvc = true;
     public boolean autoCompatPlasmo = true;
@@ -290,6 +291,7 @@ public final class AtomConfig {
         showOverheadVoiceIcons = true;
         hudShowGroupMembers = true;
         showDebugTelemetry = false;
+        hardwareVideoEncode = true;
         autoCompatSvc = true;
         autoCompatPlasmo = true;
         sendDistanceData = true;
@@ -328,6 +330,7 @@ public final class AtomConfig {
             backgroundFaceMask = false;
             dataSaverMode = Boolean.parseBoolean(p.getProperty("dataSaverMode", String.valueOf(dataSaverMode)));
             showDebugTelemetry = Boolean.parseBoolean(p.getProperty("showDebugTelemetry", String.valueOf(showDebugTelemetry)));
+            hardwareVideoEncode = Boolean.parseBoolean(p.getProperty("hardwareVideoEncode", String.valueOf(hardwareVideoEncode)));
             hudDockRight = Boolean.parseBoolean(p.getProperty("hudDockRight", String.valueOf(hudDockRight)));
             hudOffsetX = parseInt(p, "hudOffsetX", hudOffsetX);
             hudOffsetY = parseInt(p, "hudOffsetY", hudOffsetY);
@@ -452,6 +455,7 @@ public final class AtomConfig {
         p.setProperty("keyPushToTalk", keyPushToTalk == null ? "" : keyPushToTalk);
         p.setProperty("keyWhisper", keyWhisper == null ? "" : keyWhisper);
         p.setProperty("showDebugTelemetry", String.valueOf(showDebugTelemetry));
+        p.setProperty("hardwareVideoEncode", String.valueOf(hardwareVideoEncode));
         p.setProperty("autoCompatSvc", String.valueOf(autoCompatSvc));
         p.setProperty("autoCompatPlasmo", String.valueOf(autoCompatPlasmo));
         p.setProperty("sendDistanceData", String.valueOf(sendDistanceData));

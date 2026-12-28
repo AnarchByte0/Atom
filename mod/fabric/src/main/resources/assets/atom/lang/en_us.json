@@ -211,5 +211,7 @@
     "Аддони":  "Addons",
     "Вигляд":  "Look",
     "Група":  "Group",
-    "Група: —":  "Group: —"
+    "Група: —":  "Group: —",
+    "Кодер: GPU (HW)": "Encoder: GPU (HW)",
+    "Кодер: CPU (SW)": "Encoder: CPU (SW)"
 }

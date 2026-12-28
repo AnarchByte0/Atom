@@ -334,6 +334,7 @@ public final class AtomFabricMod implements ClientModInitializer {
         try {
             boolean fromCache = client.initLocalOrDownload();
             AtomNative api = client.nativeApi();
+            api.videoSetHwEncode(config.hardwareVideoEncode);
             int proto = api.protocolVersion();
             this.abiVersion = api.abiVersion();
             refreshDevices();

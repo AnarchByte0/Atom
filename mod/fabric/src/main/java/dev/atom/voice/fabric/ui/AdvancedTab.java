@@ -63,20 +63,30 @@ public final class AdvancedTab implements AtomTab {
                 })
                 .withEnabled(() -> mod.isRecording() || mod.isRecordingAllowed()));
 
-        // Row 2: 1-click migration from SVC / Plasmo Voice (only shown if config files exist)
+        // Row 2: Video encoder mode (Hardware GPU vs Software CPU) + optional 1-click migration
         Path gameDir = FabricLoader.getInstance().getGameDir();
         boolean hasSvc = AtomMigration.hasSvcConfig(gameDir);
         boolean hasPlasmo = AtomMigration.hasPlasmoConfig(gameDir);
         int row2Y = y + 30;
+        Runnable toggleHw = () -> {
+            cfg.hardwareVideoEncode = !cfg.hardwareVideoEncode;
+            mod.saveConfig();
+            if (mod.isNativeReady() && mod.client().nativeApi() != null) {
+                mod.client().nativeApi().videoSetHwEncode(cfg.hardwareVideoEncode);
+            }
+        };
         if (hasSvc && hasPlasmo) {
-            ctx.addWidget().accept(AtomButton.textPill(x, row2Y, halfW, 20,
+            ctx.addWidget().accept(AtomButton.toggleDot(x, row2Y, btnW, 20,
+                    () -> cfg.hardwareVideoEncode ? I18n.tr("Кодер: GPU (HW)") : I18n.tr("Кодер: CPU (SW)"),
+                    () -> cfg.hardwareVideoEncode, toggleHw));
+            ctx.addWidget().accept(AtomButton.textPill(x + btnW + gap, row2Y, btnW, 20,
                     () -> I18n.tr("Імпорт із SVC"), false, () -> {
                         var res = mod.importFromSvc();
                         migrationFeedback = res.success()
                                 ? (I18n.tr("Імпортовано!") + " (SVC" + (res.importedVolumes() > 0 ? ", " + res.importedVolumes() : "") + ")")
                                 : I18n.tr("Конфіг не знайдено");
                     }));
-            ctx.addWidget().accept(AtomButton.textPill(x + halfW + gap, row2Y, w - halfW - gap, 20,
+            ctx.addWidget().accept(AtomButton.textPill(x + (btnW + gap) * 2, row2Y, w - (btnW + gap) * 2, 20,
                     () -> I18n.tr("Імпорт із Plasmo"), false, () -> {
                         var res = mod.importFromPlasmo();
                         migrationFeedback = res.success()
@@ -84,7 +94,10 @@ public final class AdvancedTab implements AtomTab {
                                 : I18n.tr("Конфіг не знайдено");
                     }));
         } else if (hasSvc) {
-            ctx.addWidget().accept(AtomButton.textPill(x, row2Y, w, 20,
+            ctx.addWidget().accept(AtomButton.toggleDot(x, row2Y, halfW, 20,
+                    () -> cfg.hardwareVideoEncode ? I18n.tr("Кодер: GPU (HW)") : I18n.tr("Кодер: CPU (SW)"),
+                    () -> cfg.hardwareVideoEncode, toggleHw));
+            ctx.addWidget().accept(AtomButton.textPill(x + halfW + gap, row2Y, w - halfW - gap, 20,
                     () -> I18n.tr("Імпорт із SVC"), false, () -> {
                         var res = mod.importFromSvc();
                         migrationFeedback = res.success()
@@ -92,23 +105,28 @@ public final class AdvancedTab implements AtomTab {
                                 : I18n.tr("Конфіг не знайдено");
                     }));
         } else if (hasPlasmo) {
-            ctx.addWidget().accept(AtomButton.textPill(x, row2Y, w, 20,
+            ctx.addWidget().accept(AtomButton.toggleDot(x, row2Y, halfW, 20,
+                    () -> cfg.hardwareVideoEncode ? I18n.tr("Кодер: GPU (HW)") : I18n.tr("Кодер: CPU (SW)"),
+                    () -> cfg.hardwareVideoEncode, toggleHw));
+            ctx.addWidget().accept(AtomButton.textPill(x + halfW + gap, row2Y, w - halfW - gap, 20,
                     () -> I18n.tr("Імпорт із Plasmo"), false, () -> {
                         var res = mod.importFromPlasmo();
                         migrationFeedback = res.success()
                                 ? (I18n.tr("Імпортовано!") + " (Plasmo)")
                                 : I18n.tr("Конфіг не знайдено");
                     }));
+        } else {
+            ctx.addWidget().accept(AtomButton.toggleDot(x, row2Y, w, 20,
+                    () -> cfg.hardwareVideoEncode ? I18n.tr("Кодер: GPU (HW)") : I18n.tr("Кодер: CPU (SW)"),
+                    () -> cfg.hardwareVideoEncode, toggleHw));
         }
     }
 
     @Override
     public void render(GuiGraphicsExtractor g, Font font, AtomFabricMod mod, int x, int y, int w, int h, int mouseX, int mouseY) {
         var hud = mod.client().hud;
-        Path gameDir = FabricLoader.getInstance().getGameDir();
-        boolean showMigration = AtomMigration.hasSvcConfig(gameDir) || AtomMigration.hasPlasmoConfig(gameDir);
-        int boxY = showMigration ? (y + 56) : (y + 32);
-        int boxH = showMigration ? 134 : 158;
+        int boxY = y + 56;
+        int boxH = 134;
         AtomUiDraw.drawMcSlot(g, x, boxY, w, boxH);
 
         int tx = x + 8;
@@ -144,7 +162,9 @@ public final class AdvancedTab implements AtomTab {
         ty += line;
         g.text(font, I18n.tr("Трафік (RX / TX): ") + hud.rxBitrateKbps + " / " + hud.txBitrateKbps + I18n.tr(" кб/с"), tx, ty, AtomUiDraw.TEXT_MUTED, true);
         ty += line;
-        String hwLabel = switch (mod.isNativeReady() ? mod.client().nativeApi().videoHwBackend() : 0) {
+        String hwLabel = !mod.config().hardwareVideoEncode
+                ? "CPU (Software)"
+                : switch (mod.isNativeReady() ? mod.client().nativeApi().videoHwBackend() : 0) {
             case 1 -> "OpenH264 (CPU)";
             case 2 -> "Vulkan Video";
             case 3 -> "VideoToolbox";

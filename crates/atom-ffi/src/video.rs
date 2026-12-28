@@ -388,6 +388,14 @@ pub extern "C" fn atom_video_lipsync_check(
     })
 }
 
+/// Enables or disables GPU hardware video encoding (`0` = force CPU software OpenH264/CompactYUV).
+#[unsafe(no_mangle)]
+pub extern "C" fn atom_video_set_hw_encode(enabled: u8) {
+    ffi_guard_void(|| {
+        atom_video::set_hw_encode_enabled(enabled != 0);
+    });
+}
+
 /// Returns the detected hardware/software video backend ID (`HwVideoBackend as i32`).
 #[unsafe(no_mangle)]
 pub extern "C" fn atom_video_hw_backend() -> i32 {
