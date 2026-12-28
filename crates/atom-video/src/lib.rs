@@ -4,6 +4,8 @@ pub mod codec;
 pub mod fragment;
 pub mod hw_codec;
 pub mod lipsync;
+#[cfg(target_os = "windows")]
+pub mod mf_hw;
 pub mod motion;
 pub mod pipeline;
 pub mod screen;

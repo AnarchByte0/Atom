@@ -11,6 +11,7 @@ pub enum HwVideoBackend {
     VulkanVideo = 2,
     VideoToolbox = 3,
     Av1Software = 4,
+    MediaFoundation = 5,
 }
 
 /// Detects the best available video backend from platform codec capabilities.
@@ -79,10 +80,14 @@ pub fn rgba_to_yuv420_fast(w: u32, h: u32, rgba: &[u8], out_yuv: &mut Vec<u8>) {
 }
 
 /// Unified video codec pipeline with automatic fallback:
-/// Hardware / AV1 (`Av1Decoder`) -> H.264 (`OpenH264Codec`) -> pure-Rust `CompactYuvCodec`.
+/// Hardware (`MediaFoundation` NVENC/NVDEC/AMF/QSV on Windows) -> AV1 (`Av1Decoder`) -> H.264 (`OpenH264Codec`) -> pure-Rust `CompactYuvCodec`.
 pub struct VideoCodecPipeline {
     backend: HwVideoBackend,
     detected_hw: HwVideoBackend,
+    #[cfg(target_os = "windows")]
+    mf_enc: Option<crate::mf_hw::MfHwH264Encoder>,
+    #[cfg(target_os = "windows")]
+    mf_dec: Option<crate::mf_hw::MfHwH264Decoder>,
     av1: Av1Decoder,
     h264: OpenH264Codec,
     compact: CompactYuvCodec,
@@ -100,7 +105,18 @@ impl VideoCodecPipeline {
         let detected_hw = detect_hw_backend();
         let av1 = Av1Decoder::new();
         let h264 = OpenH264Codec::new();
-        let backend = if h264.is_encoder_available() {
+        #[cfg(target_os = "windows")]
+        let (mf_enc, mf_dec) = (
+            crate::mf_hw::MfHwH264Encoder::new(192, 144, 15, 240_000),
+            crate::mf_hw::MfHwH264Decoder::new(),
+        );
+        #[cfg(target_os = "windows")]
+        let has_mf = mf_enc.is_some();
+        #[cfg(not(target_os = "windows"))]
+        let has_mf = false;
+        let backend = if has_mf {
+            HwVideoBackend::MediaFoundation
+        } else if h264.is_encoder_available() {
             HwVideoBackend::OpenH264Cpu
         } else {
             HwVideoBackend::CompactYuv
@@ -108,6 +124,10 @@ impl VideoCodecPipeline {
         Self {
             backend,
             detected_hw,
+            #[cfg(target_os = "windows")]
+            mf_enc,
+            #[cfg(target_os = "windows")]
+            mf_dec,
             av1,
             h264,
             compact: CompactYuvCodec::new(),
@@ -125,6 +145,9 @@ impl VideoCodecPipeline {
 
     pub fn is_hw_capable(&self) -> bool {
         matches!(
+            self.backend,
+            HwVideoBackend::MediaFoundation | HwVideoBackend::VulkanVideo | HwVideoBackend::VideoToolbox
+        ) || matches!(
             self.detected_hw,
             HwVideoBackend::VulkanVideo | HwVideoBackend::VideoToolbox
         )
@@ -139,6 +162,12 @@ impl VideoCodecPipeline {
     }
 
     pub fn encode_rgba(&mut self, w: u32, h: u32, rgba: &[u8]) -> Option<Vec<u8>> {
+        #[cfg(target_os = "windows")]
+        if let Some(enc) = self.mf_enc.as_mut()
+            && let Some(pkt) = enc.encode_rgba(w, h, rgba)
+        {
+            return Some(pkt);
+        }
         if self.h264.is_encoder_available()
             && let Some(pkt) = self.h264.encode_rgba(w, h, rgba)
         {
@@ -150,6 +179,12 @@ impl VideoCodecPipeline {
     pub fn decode_to_rgba(&mut self, packet: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
         if packet.first() == Some(&CompactYuvCodec::MAGIC) {
             return CompactYuvCodec::decode_to_rgba(packet);
+        }
+        #[cfg(target_os = "windows")]
+        if let Some(dec) = self.mf_dec.as_mut()
+            && let Some(frame) = dec.decode_to_rgba(packet)
+        {
+            return Some(frame);
         }
         if self.av1.is_available()
             && let Some(frame) = self.av1.decode_to_rgba(packet)
