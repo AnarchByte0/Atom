@@ -76,6 +76,22 @@ mod vk_abi {
         pub min_image_transfer_granularity: VkExtent3D,
     }
 
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    pub struct VkExtensionProperties {
+        pub extension_name: [c_char; 256],
+        pub spec_version: u32,
+    }
+
+    impl Default for VkExtensionProperties {
+        fn default() -> Self {
+            Self {
+                extension_name: [0; 256],
+                spec_version: 0,
+            }
+        }
+    }
+
     pub type PfnVkCreateInstance =
         unsafe extern "C" fn(*const VkInstanceCreateInfo, *const c_void, *mut VkInstance) -> VkResult;
     pub type PfnVkDestroyInstance = unsafe extern "C" fn(VkInstance, *const c_void);
@@ -83,6 +99,12 @@ mod vk_abi {
         unsafe extern "C" fn(VkInstance, *mut u32, *mut VkPhysicalDevice) -> VkResult;
     pub type PfnVkGetPhysicalDeviceQueueFamilyProperties =
         unsafe extern "C" fn(VkPhysicalDevice, *mut u32, *mut VkQueueFamilyProperties);
+    pub type PfnVkEnumerateDeviceExtensionProperties = unsafe extern "C" fn(
+        VkPhysicalDevice,
+        *const c_char,
+        *mut u32,
+        *mut VkExtensionProperties,
+    ) -> VkResult;
 }
 
 /// Probes host hardware video APIs and dynamically inspects Vulkan Video queue flags.
@@ -156,6 +178,11 @@ fn probe_vulkan_queues(candidates: &[&str]) -> HwProbeResult {
         ) else {
             return res;
         };
+        let vk_enum_exts = lib
+            .get::<vk_abi::PfnVkEnumerateDeviceExtensionProperties>(
+                b"vkEnumerateDeviceExtensionProperties\0",
+            )
+            .ok();
 
         let app_name = c"Atom";
         let app_info = vk_abi::VkApplicationInfo {
@@ -217,6 +244,34 @@ fn probe_vulkan_queues(candidates: &[&str]) -> HwProbeResult {
                         }
                         if (q.queue_flags & vk_abi::VK_QUEUE_VIDEO_ENCODE_BIT_KHR) != 0 {
                             res.vulkan_video_encode_queue = true;
+                        }
+                    }
+
+                    if let Some(ref enum_exts) = vk_enum_exts {
+                        let mut ext_count: u32 = 0;
+                        if enum_exts(dev, std::ptr::null(), &mut ext_count, std::ptr::null_mut())
+                            == vk_abi::VK_SUCCESS
+                            && ext_count > 0
+                        {
+                            let mut exts = vec![
+                                vk_abi::VkExtensionProperties::default();
+                                ext_count.min(1024) as usize
+                            ];
+                            let mut fetched_exts = exts.len() as u32;
+                            if enum_exts(dev, std::ptr::null(), &mut fetched_exts, exts.as_mut_ptr())
+                                == vk_abi::VK_SUCCESS
+                            {
+                                for ext in exts.into_iter().take(fetched_exts as usize) {
+                                    let name = std::ffi::CStr::from_ptr(ext.extension_name.as_ptr());
+                                    match name.to_bytes() {
+                                        b"VK_KHR_video_encode_h264" => res.h264_hw_enc = true,
+                                        b"VK_KHR_video_decode_h264" => res.h264_hw_dec = true,
+                                        b"VK_KHR_video_encode_av1" => res.av1_hw_enc = true,
+                                        b"VK_KHR_video_decode_av1" => res.av1_hw_dec = true,
+                                        _ => {}
+                                    }
+                                }
+                            }
                         }
                     }
                 }

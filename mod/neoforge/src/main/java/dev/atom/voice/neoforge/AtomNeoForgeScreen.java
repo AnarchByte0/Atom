@@ -139,6 +139,37 @@ public final class AtomNeoForgeScreen extends Screen {
                     btn.setMessage(Component.literal("Master Volume: " + Math.round(next * 100) + "%"));
                 }
         ).bounds(cx - bw / 2, y, bw, bh).build());
+        y += gap;
+
+        int half = (bw - 6) / 2;
+        addRenderableWidget(Button.builder(
+                Component.literal("In: " + shortLabel(client.currentInputDeviceLabel())),
+                btn -> {
+                    client.cycleInputDevice();
+                    btn.setMessage(Component.literal("In: " + shortLabel(client.currentInputDeviceLabel())));
+                }
+        ).bounds(cx - bw / 2, y, half, bh).build());
+        addRenderableWidget(Button.builder(
+                Component.literal("Out: " + shortLabel(client.currentOutputDeviceLabel())),
+                btn -> {
+                    client.cycleOutputDevice();
+                    btn.setMessage(Component.literal("Out: " + shortLabel(client.currentOutputDeviceLabel())));
+                }
+        ).bounds(cx - bw / 2 + half + 6, y, bw - half - 6, bh).build());
+        y += gap;
+
+        addRenderableWidget(Button.builder(
+                Component.literal(client.isMicTesting() ? "Stop Mic Test" : "Test Microphone"),
+                btn -> {
+                    client.toggleMicTest();
+                    btn.setMessage(Component.literal(client.isMicTesting() ? "Stop Mic Test" : "Test Microphone"));
+                }
+        ).bounds(cx - bw / 2, y, bw, bh).build());
+    }
+
+    private static String shortLabel(String s) {
+        if (s == null) return "Default";
+        return s.length() > 11 ? s.substring(0, 10) + ".." : s;
     }
 
     private void initCamera(int cx, int y, int bw, int bh, int gap) {
@@ -219,6 +250,23 @@ public final class AtomNeoForgeScreen extends Screen {
                 Component.literal("Available Groups: " + client.groupState().listGroups().size()),
                 btn -> {}
         ).bounds(cx - bw / 2, y, bw, bh).build());
+        y += gap;
+
+        int half = (bw - 6) / 2;
+        addRenderableWidget(Button.builder(
+                Component.literal("Create Squad"),
+                btn -> {
+                    client.createQuickGroup();
+                    this.init();
+                }
+        ).bounds(cx - bw / 2, y, half, bh).build());
+        addRenderableWidget(Button.builder(
+                Component.literal("Leave Group"),
+                btn -> {
+                    client.leaveGroup();
+                    this.init();
+                }
+        ).bounds(cx - bw / 2 + half + 6, y, bw - half - 6, bh).build());
     }
 
     private void initAdvanced(int cx, int y, int bw, int bh, int gap) {
@@ -237,6 +285,12 @@ public final class AtomNeoForgeScreen extends Screen {
 
         addRenderableWidget(Button.builder(
                 Component.literal("TX: " + hud.txBitrateKbps + " kbps | RX: " + hud.rxBitrateKbps + " kbps"),
+                btn -> {}
+        ).bounds(cx - bw / 2, y, bw, bh).build());
+        y += gap;
+
+        addRenderableWidget(Button.builder(
+                Component.literal("HW Backend: " + client.hwBackendLabel()),
                 btn -> {}
         ).bounds(cx - bw / 2, y, bw, bh).build());
         y += gap;

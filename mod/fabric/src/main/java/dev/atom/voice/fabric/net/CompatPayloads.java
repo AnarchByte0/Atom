@@ -55,6 +55,14 @@ public final class CompatPayloads {
         } catch (Throwable ignored) {}
     }
 
+    public static void sendPlasmoPlayerInfo() {
+        if (!canSendPlasmo()) return;
+        try {
+            // Minimal Plasmo Voice v2 client info handshake frame on `plasmo:voice/v2`
+            ClientPlayNetworking.send(new PlasmoV2Payload(new byte[]{0x01, 0x00, 0x02}));
+        } catch (Throwable ignored) {}
+    }
+
     public static void sendSvcCreateGroup(String name, String password) {
         sendSvcCreateGroup(name, password, (short) 0);
     }

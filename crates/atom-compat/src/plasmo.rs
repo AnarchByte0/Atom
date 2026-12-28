@@ -205,6 +205,43 @@ impl PlasmoTcpHandshake {
             },
         ))
     }
+
+    /// Parses either Plasmo v2 `ConnectionPacket` (`[id(1B) | secret(16B) | ip_len(u16 BE) | ip_utf8 | port(i32 BE)]`)
+    /// or the compact 34-byte `[port(u16 BE) | secret(16B) | player_uuid(16B)]` format.
+    pub fn decode_connection_packet(
+        raw: &[u8],
+        fallback_player_uuid: [u8; 16],
+    ) -> Result<(String, u16, PlasmoSessionConfig), CompatError> {
+        // Plasmo ConnectionPacket: 1 (id) + 16 (secret) + 2 (ipLen) + ipBytes + 4 (port)
+        if raw.len() >= 23 {
+            let ip_len = u16::from_be_bytes([raw[17], raw[18]]) as usize;
+            if 19 + ip_len + 4 == raw.len()
+                && let Ok(ip) = std::str::from_utf8(&raw[19..19 + ip_len])
+            {
+                let p_off = 19 + ip_len;
+                let port_i32 = i32::from_be_bytes([
+                    raw[p_off],
+                    raw[p_off + 1],
+                    raw[p_off + 2],
+                    raw[p_off + 3],
+                ]);
+                if (1..=65535).contains(&port_i32) {
+                    let mut secret_uuid = [0u8; 16];
+                    secret_uuid.copy_from_slice(&raw[1..17]);
+                    return Ok((
+                        ip.to_string(),
+                        port_i32 as u16,
+                        PlasmoSessionConfig {
+                            player_uuid: fallback_player_uuid,
+                            secret_uuid,
+                        },
+                    ));
+                }
+            }
+        }
+        let (port, cfg) = Self::decode_udp_secret_response(raw)?;
+        Ok((String::new(), port, cfg))
+    }
 }
 
 #[cfg(test)]
@@ -224,5 +261,23 @@ mod tests {
         assert_eq!(decoded.player_uuid, cfg.player_uuid);
         assert_eq!(decoded.secret_uuid, cfg.secret_uuid);
         assert!(PlasmoTcpHandshake::decode_udp_secret_response(&encoded[..10]).is_err());
+    }
+
+    #[test]
+    fn plasmo_connection_packet_roundtrip() {
+        let ip = b"127.0.0.1";
+        let mut raw = Vec::new();
+        raw.push(0x01); // ConnectionPacket ID
+        raw.extend_from_slice(&[0xAB; 16]); // secret UUID
+        raw.extend_from_slice(&(ip.len() as u16).to_be_bytes());
+        raw.extend_from_slice(ip);
+        raw.extend_from_slice(&24454i32.to_be_bytes());
+
+        let (host, port, cfg) =
+            PlasmoTcpHandshake::decode_connection_packet(&raw, [0xCD; 16]).expect("decode");
+        assert_eq!(host, "127.0.0.1");
+        assert_eq!(port, 24454);
+        assert_eq!(cfg.secret_uuid, [0xAB; 16]);
+        assert_eq!(cfg.player_uuid, [0xCD; 16]);
     }
 }

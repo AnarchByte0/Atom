@@ -19,6 +19,7 @@ import dev.atom.voice.fabric.net.CompatPayloads.SvcJoinedGroupPayload;
 import dev.atom.voice.fabric.net.CompatPayloads.SvcRemoveGroupPayload;
 import dev.atom.voice.fabric.net.CompatPayloads.SvcSecretPayload;
 import dev.atom.voice.fabric.render.HeadVideoRenderLayer;
+import dev.atom.voice.fabric.render.InWorldScreenRenderer;
 import dev.atom.voice.fabric.render.RemoteVideoManager;
 import dev.atom.voice.fabric.render.WebcamTextureManager;
 import dev.atom.voice.fabric.ui.AtomHudOverlay;
@@ -116,6 +117,7 @@ public final class AtomFabricMod implements ClientModInitializer {
     private int serverMaxVideoFps = 30;
     private volatile boolean serverSyncedGroups = false;
     private final RemoteVideoManager remoteVideo = new RemoteVideoManager();
+    private final InWorldScreenRenderer inWorldScreens = new InWorldScreenRenderer();
     private final SoundPhysicsBridge soundPhysics = new SoundPhysicsBridge();
     private final Arena netArena = Arena.ofShared();
     private final MemorySegment txAudioScratch = netArena.allocate(4096);
@@ -236,6 +238,8 @@ public final class AtomFabricMod implements ClientModInitializer {
                     detectCompatProtocol();
                     if (CompatPayloads.canSendSvcRequest()) {
                         CompatPayloads.sendSvcRequestSecret();
+                    } else if (CompatPayloads.canSendPlasmo()) {
+                        CompatPayloads.sendPlasmoPlayerInfo();
                     }
                 }
             } catch (Throwable ignored) {}
@@ -1016,6 +1020,7 @@ public final class AtomFabricMod implements ClientModInitializer {
     public int audioOutCount() { return outputDevices.size(); }
     public int cameraCount() { return cameraDevices.size(); }
     public RemoteVideoManager remoteVideo() { return remoteVideo; }
+    public InWorldScreenRenderer inWorldScreens() { return inWorldScreens; }
 
     public boolean isEntityVideoHidden(int entityId) {
         Minecraft mc = Minecraft.getInstance();
@@ -1372,33 +1377,60 @@ public final class AtomFabricMod implements ClientModInitializer {
         }
         if (compatClientHandle.equals(MemorySegment.NULL) && packet != null && packet.raw() != null) {
             byte[] raw = packet.raw();
-            int offset = (raw.length == 35) ? 1 : 0;
-            if (raw.length >= offset + 34) {
-                try {
-                    ByteBuffer bb = ByteBuffer.wrap(raw, offset, 34);
-                    int port = Short.toUnsignedInt(bb.getShort());
-                    byte[] secret = new byte[16];
-                    byte[] uuid = new byte[16];
-                    bb.get(secret);
-                    bb.get(uuid);
-                    String host = resolveServerHost(Minecraft.getInstance());
-                    if (port > 0 && port <= 65535) {
-                        MemorySegment h = client.nativeApi().compatCreate(1, host, port, uuid, secret);
-                        if (!h.equals(MemorySegment.NULL)) {
-                            this.compatClientHandle = h;
-                            this.client.hud.activeProtocol = "PLASMO";
-                            this.client.hud.udpEndpoint = host + ":" + port;
-                            this.client.hud.udpConnected = false;
-                            if (!loopbackHandle.equals(MemorySegment.NULL)) {
-                                client.nativeApi().loopbackSetOpusMode(loopbackHandle, true);
+            Minecraft mc = Minecraft.getInstance();
+            try {
+                String host = resolveServerHost(mc);
+                int port = 0;
+                byte[] secret = null;
+                byte[] uuid = (mc != null && mc.player != null) ? uuidToBytes(mc.player.getUUID()) : new byte[16];
+
+                // 1) Plasmo v2 ConnectionPacket: [id(1B) | secret(16B) | ipLen(u16 BE) | ip_utf8 | port(i32 BE)]
+                if (raw.length >= 23) {
+                    int ipLen = ((raw[17] & 0xFF) << 8) | (raw[18] & 0xFF);
+                    if (19 + ipLen + 4 == raw.length) {
+                        String parsedHost = new String(raw, 19, ipLen, java.nio.charset.StandardCharsets.UTF_8).trim();
+                        int pOff = 19 + ipLen;
+                        int parsedPort = ((raw[pOff] & 0xFF) << 24)
+                                | ((raw[pOff + 1] & 0xFF) << 16)
+                                | ((raw[pOff + 2] & 0xFF) << 8)
+                                | (raw[pOff + 3] & 0xFF);
+                        if (parsedPort > 0 && parsedPort <= 65535) {
+                            port = parsedPort;
+                            secret = java.util.Arrays.copyOfRange(raw, 1, 17);
+                            if (!parsedHost.isEmpty() && !"0.0.0.0".equals(parsedHost) && !"::".equals(parsedHost)) {
+                                host = parsedHost;
                             }
-                            client.nativeApi().compatSendKeepalive(h);
-                            System.out.println("[Atom] Connected standalone Plasmo Voice v2 to " + host + ":" + port);
                         }
                     }
-                } catch (Throwable t) {
-                    System.out.println("[Atom] Plasmo compat connect failed: " + t.getMessage());
                 }
+                // 2) Fallback compact format: [port(u16 BE) | secret(16B) | player_uuid(16B)]
+                if (secret == null) {
+                    int offset = (raw.length == 35) ? 1 : 0;
+                    if (raw.length >= offset + 34) {
+                        ByteBuffer bb = ByteBuffer.wrap(raw, offset, 34);
+                        port = Short.toUnsignedInt(bb.getShort());
+                        secret = new byte[16];
+                        uuid = new byte[16];
+                        bb.get(secret);
+                        bb.get(uuid);
+                    }
+                }
+                if (secret != null && port > 0 && port <= 65535) {
+                    MemorySegment h = client.nativeApi().compatCreate(1, host, port, uuid, secret);
+                    if (!h.equals(MemorySegment.NULL)) {
+                        this.compatClientHandle = h;
+                        this.client.hud.activeProtocol = "PLASMO";
+                        this.client.hud.udpEndpoint = host + ":" + port;
+                        this.client.hud.udpConnected = false;
+                        if (!loopbackHandle.equals(MemorySegment.NULL)) {
+                            client.nativeApi().loopbackSetOpusMode(loopbackHandle, true);
+                        }
+                        client.nativeApi().compatSendKeepalive(h);
+                        System.out.println("[Atom] Connected standalone Plasmo Voice v2 to " + host + ":" + port);
+                    }
+                }
+            } catch (Throwable t) {
+                System.out.println("[Atom] Plasmo compat connect failed: " + t.getMessage());
             }
         }
     }
@@ -1427,6 +1459,7 @@ public final class AtomFabricMod implements ClientModInitializer {
     private void disconnectMultiplayer() {
         serverSyncedGroups = false;
         remoteVideo.clear();
+        inWorldScreens.clear();
         compatPeerIds.clear();
         remoteVoiceConnected.clear();
         remoteSpeakingUntilMs.clear();

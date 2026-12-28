@@ -57,6 +57,9 @@ public final class AtomNeoForgeClient {
     private KeyMapping keyPtt;
     private KeyMapping keyWhisper;
 
+    private final List<String> inputDevices = new ArrayList<>();
+    private final List<String> outputDevices = new ArrayList<>();
+    private volatile boolean micTesting = false;
     private volatile boolean nativeReady = false;
     private volatile boolean speaking = false;
     private volatile boolean whispering = false;
@@ -75,6 +78,7 @@ public final class AtomNeoForgeClient {
             core.initLocalOrDownload();
             core.nativeApi().verifyAbiVersion();
             this.nativeReady = true;
+            refreshDevices();
         } catch (Throwable t) {
             System.out.println("[Atom NeoForge] Native engine unavailable: " + t.getMessage());
         }
@@ -219,6 +223,75 @@ public final class AtomNeoForgeClient {
             config.save(configFile);
         }
         return res;
+    }
+
+    public void refreshDevices() {
+        inputDevices.clear();
+        outputDevices.clear();
+        if (!nativeReady || core.nativeApi() == null) return;
+        try {
+            int inCount = core.nativeApi().audioInputDeviceCount();
+            for (int i = 0; i < inCount; i++) inputDevices.add(core.nativeApi().audioInputDeviceName(i));
+            int outCount = core.nativeApi().audioOutputDeviceCount();
+            for (int i = 0; i < outCount; i++) outputDevices.add(core.nativeApi().audioOutputDeviceName(i));
+        } catch (Throwable ignored) {}
+    }
+
+    public String currentInputDeviceLabel() {
+        if (config.inputDeviceIndex < 0 || config.inputDeviceIndex >= inputDevices.size()) return "Default";
+        return inputDevices.get(config.inputDeviceIndex);
+    }
+
+    public String currentOutputDeviceLabel() {
+        if (config.outputDeviceIndex < 0 || config.outputDeviceIndex >= outputDevices.size()) return "Default";
+        return outputDevices.get(config.outputDeviceIndex);
+    }
+
+    public void cycleInputDevice() {
+        int next = config.inputDeviceIndex + 1;
+        config.inputDeviceIndex = next >= inputDevices.size() ? -1 : next;
+        stopLoopback();
+        ensureLoopback();
+        config.save(configFile);
+    }
+
+    public void cycleOutputDevice() {
+        int next = config.outputDeviceIndex + 1;
+        config.outputDeviceIndex = next >= outputDevices.size() ? -1 : next;
+        stopLoopback();
+        ensureLoopback();
+        config.save(configFile);
+    }
+
+    public boolean isMicTesting() {
+        return micTesting;
+    }
+
+    public void toggleMicTest() {
+        ensureLoopback();
+        micTesting = !micTesting;
+        if (!loopback.equals(MemorySegment.NULL) && core.nativeApi() != null) {
+            try { core.nativeApi().loopbackSetMonitor(loopback, micTesting); } catch (Throwable ignored) {}
+        }
+    }
+
+    public void createQuickGroup() {
+        groups.createGroup("Squad", "", AtomGroupState.GroupType.NORMAL);
+    }
+
+    public void leaveGroup() {
+        groups.leaveGroup();
+    }
+
+    public String hwBackendLabel() {
+        if (!nativeReady || core.nativeApi() == null) return "Offline";
+        return switch (core.nativeApi().videoHwBackend()) {
+            case 2 -> "Vulkan Video";
+            case 3 -> "VideoToolbox";
+            case 4 -> "AV1 (SW)";
+            case 1 -> "OpenH264 (CPU)";
+            default -> "CompactYUV";
+        };
     }
 
     public void toggleMute() {

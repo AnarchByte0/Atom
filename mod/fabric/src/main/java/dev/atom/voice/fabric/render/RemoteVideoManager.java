@@ -152,7 +152,26 @@ public final class RemoteVideoManager {
         }
     }
 
-    /** Integer BT.601 YUV420p (I420) -> ABGR upload matching `atom_video_yuv.fsh`. */
+    // Precomputed BT.601 integer LUTs to eliminate per-pixel multiplications during YUV420p upload.
+    private static final int[] Y_LUT = new int[256];
+    private static final int[] RV_LUT = new int[256];
+    private static final int[] GU_LUT = new int[256];
+    private static final int[] GV_LUT = new int[256];
+    private static final int[] BU_LUT = new int[256];
+
+    static {
+        for (int i = 0; i < 256; i++) {
+            int y = Math.max(0, i - 16);
+            int c = i - 128;
+            Y_LUT[i] = y * 298 + 128;
+            RV_LUT[i] = 409 * c;
+            GU_LUT[i] = -100 * c;
+            GV_LUT[i] = -208 * c;
+            BU_LUT[i] = 516 * c;
+        }
+    }
+
+    /** LUT-accelerated BT.601 YUV420p (I420) -> ABGR upload matching `atom_video_yuv.fsh`. */
     private void uploadYuv420(PeerVideo pv, int senderId, int w, int h, int cw, int ch, byte[] yuv) {
         ensureTexture(pv, senderId, w, h);
         NativeImage img = pv.texture.pixels();
@@ -163,15 +182,13 @@ public final class RemoteVideoManager {
             int yRow = py * w;
             int cRow = (py >> 1) * cw;
             for (int px = 0; px < w; px++) {
-                int y = (yuv[yRow + px] & 0xFF) - 16;
-                if (y < 0) y = 0;
+                int c = Y_LUT[yuv[yRow + px] & 0xFF];
                 int cIdx = cRow + (px >> 1);
-                int u = (yuv[uOff + cIdx] & 0xFF) - 128;
-                int v = (yuv[vOff + cIdx] & 0xFF) - 128;
-                int c = y * 298;
-                int r = (c + 409 * v + 128) >> 8;
-                int g = (c - 100 * u - 208 * v + 128) >> 8;
-                int b = (c + 516 * u + 128) >> 8;
+                int u = yuv[uOff + cIdx] & 0xFF;
+                int v = yuv[vOff + cIdx] & 0xFF;
+                int r = (c + RV_LUT[v]) >> 8;
+                int g = (c + GU_LUT[u] + GV_LUT[v]) >> 8;
+                int b = (c + BU_LUT[u]) >> 8;
                 if (r < 0) r = 0; else if (r > 255) r = 255;
                 if (g < 0) g = 0; else if (g > 255) g = 255;
                 if (b < 0) b = 0; else if (b > 255) b = 255;
