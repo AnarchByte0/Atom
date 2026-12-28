@@ -40,6 +40,7 @@ struct PeerPlayback {
     reverb: CaveReverb,
     hrtf: BinauralHrtf,
     spatial: PeerSpatial,
+    smoothed_vol: f32,
     samples: VecDeque<f32>,
     last_seq: Option<u64>,
     /// Out-of-order sequenced packets held for reordering (SVC AudioPacketBuffer analogue).
@@ -58,6 +59,7 @@ impl PeerPlayback {
             reverb: CaveReverb::new(sample_rate),
             hrtf: BinauralHrtf::new(sample_rate),
             spatial: PeerSpatial::default(),
+            smoothed_vol: 1.0,
             samples: VecDeque::with_capacity(960 * 6),
             last_seq: None,
             pending: Vec::new(),
@@ -703,7 +705,8 @@ fn run_loopback_thread(
                 }
                 if let Some(ps) = peer.samples.pop_front() {
                     peer.starve_frames = 0;
-                    let v = peer.spatial.volume;
+                    peer.smoothed_vol += (peer.spatial.volume - peer.smoothed_vol) * 0.004;
+                    let v = peer.smoothed_vol;
                     let pan = peer.spatial.pan.clamp(-1.0, 1.0);
                     let (hl, hr) = peer.hrtf.process_sample(ps, pan, 1.0);
                     left += hl * v;

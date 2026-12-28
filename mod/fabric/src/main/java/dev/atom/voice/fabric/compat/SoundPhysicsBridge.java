@@ -135,7 +135,7 @@ public final class SoundPhysicsBridge {
                     if (state.isAir()) continue;
                     float blockOcc = getBlockValue(occCfg, state);
                     if (blockOcc > 0.0f) {
-                        occ += blockOcc * absorption * 0.35f;
+                        occ += blockOcc * absorption * 0.55f;
                         if (occ >= 1.0f) {
                             occ = 1.0f;
                             break;

@@ -107,6 +107,8 @@ public final class AtomFabricMod implements ClientModInitializer {
     private final Map<Integer, Float> compatRadiusByPeer = new HashMap<>();
     /** Peers heard via SVC GroupSoundPacket: always full volume, centered (like SVC). */
     private final java.util.Set<Integer> compatGroupPeers = new java.util.HashSet<>();
+    private final Map<Integer, Float> cachedOcclusionByPeer = new HashMap<>();
+    private volatile float cachedRoomSize = 0f;
     /** Server voiceChatDistance from the SVC secret payload (default 48). */
     private float svcVoiceChatDistance = 48f;
     private boolean svcAllowRecording = true;
@@ -1473,6 +1475,8 @@ public final class AtomFabricMod implements ClientModInitializer {
         compatUuidByPeer.clear();
         compatRadiusByPeer.clear();
         compatGroupPeers.clear();
+        cachedOcclusionByPeer.clear();
+        cachedRoomSize = 0f;
         svcGroups.clear();
         svcPlayerGroups.clear();
         atomGroupMembers.clear();
@@ -1744,11 +1748,18 @@ public final class AtomFabricMod implements ClientModInitializer {
                     }
                 }
             }
-            if (dist < 0) return; // unknown source position: keep previous/default spatial
+            if (dist < 0) {
+                // Unknown source position (out of tracking range and no LocationSound coords):
+                // silence instead of leaving a stale loud volume from an earlier close packet.
+                api.loopbackSetPeerSpatial(loopbackHandle, peerId, 0f, 0f, 0f, 0f);
+                return;
+            }
             float pan = AtomSpatialMath.computePan(dx, dz, dist, mc.player.getYRot());
             float radius = compatRadiusByPeer.getOrDefault(peerId, svcVoiceChatDistance);
-            float vol = AtomSpatialMath.computeLinearFalloff(dist, radius);
-            api.loopbackSetPeerSpatial(loopbackHandle, peerId, vol * playerVol, pan, 0f, 0f);
+            float vol = AtomSpatialMath.computeDistanceFalloff(dist, radius, soundPhysics.attenuationFactor());
+            float occ = cachedOcclusionByPeer.getOrDefault(peerId, 0f);
+            float room = cachedRoomSize;
+            api.loopbackSetPeerSpatial(loopbackHandle, peerId, vol * playerVol, pan, occ, room);
         } catch (Throwable ignored) {}
     }
 
@@ -1766,6 +1777,7 @@ public final class AtomFabricMod implements ClientModInitializer {
         if (roomSize < 0f) {
             roomSize = estimateCaveRoomSize(mc, mc.player.blockPosition());
         }
+        cachedRoomSize = roomSize;
 
         for (AbstractClientPlayer p : mc.level.players()) {
             if (p.getUUID().equals(mc.player.getUUID())) continue;
@@ -1788,12 +1800,12 @@ public final class AtomFabricMod implements ClientModInitializer {
                 baseVol = 1.0f;
                 pan = 0f;
             } else if (compatMode) {
-                // SVC proximity/whisper: linear falloff over the packet radius
-                // (voiceChatDistance, or the smaller whisperDistance on whisper packets).
+                // SVC proximity/whisper: perceptual falloff over the packet radius
+                // respecting Sound Physics Remastered's attenuationFactor.
                 float radius = compatRadiusByPeer.getOrDefault(senderId, svcVoiceChatDistance);
-                baseVol = AtomSpatialMath.computeLinearFalloff(dist, radius);
+                baseVol = AtomSpatialMath.computeDistanceFalloff(dist, radius, attenFactor);
             } else {
-                baseVol = AtomSpatialMath.computeAtomFalloff(dist, maxDist, attenFactor);
+                baseVol = AtomSpatialMath.computeDistanceFalloff(dist, maxDist, attenFactor);
             }
             float vol = config.mutedPlayers.contains(p.getUUID()) ? 0f : baseVol * config.playerVolume(p.getUUID());
 
@@ -1812,6 +1824,7 @@ public final class AtomFabricMod implements ClientModInitializer {
             int visFlags = config.hiddenVideoPlayers.contains(p.getUUID()) ? 1 : 0;
 
             try {
+                cachedOcclusionByPeer.put(senderId, occlusion);
                 if (!loopbackHandle.equals(MemorySegment.NULL)) {
                     api.loopbackSetPeerSpatial(loopbackHandle, senderId, vol, pan, occlusion, inAtomGroup ? 0f : roomSize);
                 }

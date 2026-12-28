@@ -23,9 +23,9 @@ impl OcclusionLowPass {
         if occ <= 0.001 {
             return;
         }
-        // alpha goes from 1.0 (bypass) down to 0.08 (heavily muffled)
-        let alpha = 1.0 - (occ * 0.92);
-        let gain = 1.0 - (occ * 0.55);
+        // alpha goes from 1.0 (bypass) down to 0.05 (heavily muffled behind solid walls)
+        let alpha = 1.0 - (occ * 0.95);
+        let gain = 1.0 - (occ * 0.80);
         for s in samples.iter_mut() {
             self.prev += alpha * (*s - self.prev);
             *s = self.prev * gain;
@@ -33,24 +33,26 @@ impl OcclusionLowPass {
     }
 }
 
-/// Lightweight Schroeder-inspired cave reverb (parallel delay feedback + wet mix).
+/// 4-comb damped Schroeder reverb for warm, spacious caves and rooms (matches SPR feel).
 #[derive(Debug, Clone)]
 pub struct CaveReverb {
-    buf_a: Vec<f32>,
-    buf_b: Vec<f32>,
-    idx_a: usize,
-    idx_b: usize,
+    bufs: [Vec<f32>; 4],
+    idxs: [usize; 4],
+    lp: [f32; 4],
 }
 
 impl CaveReverb {
     pub fn new(sample_rate: u32) -> Self {
-        let len_a = ((sample_rate as f32) * 0.0297) as usize;
-        let len_b = ((sample_rate as f32) * 0.0371) as usize;
+        let sr = sample_rate as f32;
         Self {
-            buf_a: vec![0.0; len_a.max(1)],
-            buf_b: vec![0.0; len_b.max(1)],
-            idx_a: 0,
-            idx_b: 0,
+            bufs: [
+                vec![0.0; (sr * 0.0297).max(1.0) as usize],
+                vec![0.0; (sr * 0.0371).max(1.0) as usize],
+                vec![0.0; (sr * 0.0411).max(1.0) as usize],
+                vec![0.0; (sr * 0.0437).max(1.0) as usize],
+            ],
+            idxs: [0; 4],
+            lp: [0.0; 4],
         }
     }
 
@@ -60,18 +62,23 @@ impl CaveReverb {
         if room <= 0.01 {
             return;
         }
-        let feedback = 0.25 + room * 0.5;
-        let wet = room * 0.35;
-        let dry = 1.0 - wet * 0.3;
+        let feedback = 0.28 + room * 0.48;
+        let damp = 0.32;
+        let wet = room * 0.36;
+        let dry = 1.0 - wet * 0.25;
+        let decays = [1.0f32, 0.96, 0.92, 0.88];
         for s in samples.iter_mut() {
             let dry_in = *s;
-            let da = self.buf_a[self.idx_a];
-            let db = self.buf_b[self.idx_b];
-            self.buf_a[self.idx_a] = dry_in + da * feedback;
-            self.buf_b[self.idx_b] = dry_in + db * (feedback * 0.92);
-            self.idx_a = (self.idx_a + 1) % self.buf_a.len();
-            self.idx_b = (self.idx_b + 1) % self.buf_b.len();
-            *s = dry_in * dry + (da + db) * 0.5 * wet;
+            let mut sum = 0.0f32;
+            for c in 0..4 {
+                let idx = self.idxs[c];
+                let out = self.bufs[c][idx];
+                self.lp[c] = out * (1.0 - damp) + self.lp[c] * damp;
+                self.bufs[c][idx] = dry_in + self.lp[c] * (feedback * decays[c]);
+                self.idxs[c] = (idx + 1) % self.bufs[c].len();
+                sum += out;
+            }
+            *s = dry_in * dry + (sum * 0.25) * wet;
         }
     }
 }
