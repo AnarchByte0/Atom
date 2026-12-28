@@ -4,7 +4,7 @@ license = "MIT OR Apache-2.0"
 
 [[mods]]
 modId = "atom"
-version = "2.1.1"
+version = "2.2.0"
 displayName = "Atom"
 logoFile = "icon.png"
 description = '''Crystal-clear 3D proximity voice chat and live overhead webcams for Minecraft, with built-in Simple Voice Chat compatibility.'''
