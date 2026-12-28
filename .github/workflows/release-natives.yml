@@ -77,15 +77,6 @@ jobs:
             use_zig: true
             rustflags: ""
             experimental: true
-          - platform: freebsd-x86_64
-            os: ubuntu-24.04
-            rust_target: x86_64-unknown-freebsd
-            build_target: x86_64-unknown-freebsd
-            artifact: libatom_ffi.so
-            out_name: libatom_core.so
-            use_zig: true
-            rustflags: ""
-            experimental: true
           - platform: macos-aarch64
             os: macos-latest
             rust_target: aarch64-apple-darwin
@@ -104,7 +95,7 @@ jobs:
             rustflags: ""
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
 
       - name: Install Linux audio dependencies
         if: runner.os == 'Linux'
@@ -148,30 +139,6 @@ jobs:
           echo "PKG_CONFIG_SYSROOT_DIR=/" >> "$GITHUB_ENV"
           echo "EXTRA_RUSTFLAGS=-L native=/usr/lib/riscv64-linux-gnu" >> "$GITHUB_ENV"
 
-      - name: Install FreeBSD 14 sysroot
-        if: matrix.platform == 'freebsd-x86_64'
-        shell: bash
-        run: |
-          mkdir -p /tmp/freebsd-sysroot
-          if ! curl -fsSL https://download.freebsd.org/releases/amd64/14.4-RELEASE/base.txz -o /tmp/freebsd-base.txz; then
-            if ! curl -fsSL https://download.freebsd.org/releases/amd64/14.5-RELEASE/base.txz -o /tmp/freebsd-base.txz; then
-              curl -fsSL https://download.freebsd.org/releases/amd64/15.1-RELEASE/base.txz -o /tmp/freebsd-base.txz
-            fi
-          fi
-          tar -xf /tmp/freebsd-base.txz -C /tmp/freebsd-sysroot ./usr/include ./usr/lib ./lib
-          rm -f /tmp/freebsd-base.txz
-          for f in /tmp/freebsd-sysroot/usr/lib/*.so; do
-            if [ -f "$f" ] && [ ! -L "$f" ] && head -c 64 "$f" | grep -q "GROUP"; then
-              sed -i 's|/lib/|/tmp/freebsd-sysroot/lib/|g; s|/usr/lib/|/tmp/freebsd-sysroot/usr/lib/|g' "$f"
-            fi
-          done
-          echo "CFLAGS_x86_64_unknown_freebsd=-isystem /tmp/freebsd-sysroot/usr/include" >> "$GITHUB_ENV"
-          echo "CXXFLAGS_x86_64_unknown_freebsd=-isystem /tmp/freebsd-sysroot/usr/include" >> "$GITHUB_ENV"
-          echo "CFLAGS=-isystem /tmp/freebsd-sysroot/usr/include" >> "$GITHUB_ENV"
-          echo "CXXFLAGS=-isystem /tmp/freebsd-sysroot/usr/include" >> "$GITHUB_ENV"
-          echo "TARGET_CFLAGS=-isystem /tmp/freebsd-sysroot/usr/include" >> "$GITHUB_ENV"
-          echo "EXTRA_RUSTFLAGS=-L native=/tmp/freebsd-sysroot/usr/lib -L native=/tmp/freebsd-sysroot/lib" >> "$GITHUB_ENV"
-
       - name: Build atom-core cdylib
         shell: bash
         env:
@@ -190,7 +157,7 @@ jobs:
         run: |
           sha256sum "${{ matrix.platform }}-${{ matrix.out_name }}" > "${{ matrix.platform }}-${{ matrix.out_name }}.sha256"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: native-${{ matrix.platform }}
           path: |
@@ -201,7 +168,7 @@ jobs:
     needs: [build-natives, build-mods]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           path: dist
           merge-multiple: true
@@ -272,7 +239,7 @@ jobs:
       MODRINTH_TOKEN: ${{ secrets.MODRINTH_TOKEN }}
       MODRINTH_PROJECT_ID: ${{ vars.MODRINTH_PROJECT_ID }}
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: java-mods-${{ matrix.mc_label }}
           path: mods-dist
@@ -317,7 +284,7 @@ jobs:
       MODRINTH_TOKEN: ${{ secrets.MODRINTH_TOKEN }}
       MODRINTH_PROJECT_ID: ${{ vars.MODRINTH_PROJECT_ID }}
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: java-mods-26.4.x
           path: server-dist
@@ -386,14 +353,14 @@ jobs:
             mc_version: "26.4.1"
             fabric_api: "0.170.1+26.4.1"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "25"
 
-      - uses: actions/cache@v4
+      - uses: actions/cache@v5
         with:
           path: .cache/atom-java-deps
           key: atom-java-deps-${{ matrix.mc_version }}-${{ matrix.fabric_api }}-srv2
@@ -412,7 +379,7 @@ jobs:
             --mc-label "${{ matrix.mc_label }}" \
             --out-dir mods-dist
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: java-mods-${{ matrix.mc_label }}
           path: mods-dist/*.jar
