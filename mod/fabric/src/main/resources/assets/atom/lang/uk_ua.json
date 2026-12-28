@@ -193,5 +193,19 @@
     "Інші групи":  "Інші групи",
     "Назад":  "Назад",
     "Учасники":  "Учасники",
-    "(ви)":  "(ви)"
+    "(ви)":  "(ви)",
+    "message.voicechat.invite_successful":  "Запрошення надіслано гравцю %s",
+    "message.voicechat.invite":  "%s запросив вас до групи %s. %s",
+    "message.voicechat.accept_invite":  "Натисніть, щоб прийняти",
+    "message.voicechat.group_does_not_exist":  "Цієї групи не існує",
+    "message.voicechat.not_in_group":  "Ви не в групі",
+    "message.voicechat.player_no_voicechat":  "У %s не встановлено голосовий чат",
+    "message.voicechat.player_not_connected":  "%s не підключено до голосового чату",
+    "message.voicechat.groups_disabled":  "Групи вимкнено на цьому сервері",
+    "message.voicechat.no_group_permission":  "Немає прав для використання груп",
+    "message.voicechat.group_incorrect_password":  "Невірний пароль",
+    "message.voicechat.invite_yourself":  "Не можна запросити самого себе",
+    "message.voicechat.already_in_group":  "Ви вже в цій групі",
+    "message.voicechat.player_already_in_group":  "%s уже в цій групі",
+    "message.voicechat.voice_chat_not_connected":  "Голосовий чат не підключено"
 }

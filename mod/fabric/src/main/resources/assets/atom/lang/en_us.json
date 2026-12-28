@@ -193,5 +193,19 @@
     "Інші групи":  "Other groups",
     "Назад":  "Back",
     "Учасники":  "Members",
-    "(ви)":  "(you)"
+    "(ви)":  "(you)",
+    "message.voicechat.invite_successful":  "Successfully invited %s",
+    "message.voicechat.invite":  "%s invited you to group %s. %s",
+    "message.voicechat.accept_invite":  "Click to accept",
+    "message.voicechat.group_does_not_exist":  "This group doesn't exist",
+    "message.voicechat.not_in_group":  "You are not in a group",
+    "message.voicechat.player_no_voicechat":  "%s doesn't have voice chat installed",
+    "message.voicechat.player_not_connected":  "%s is not connected to voice chat",
+    "message.voicechat.groups_disabled":  "Groups are disabled on this server",
+    "message.voicechat.no_group_permission":  "You don't have permission to use groups",
+    "message.voicechat.group_incorrect_password":  "Wrong password",
+    "message.voicechat.invite_yourself":  "You can't invite yourself",
+    "message.voicechat.already_in_group":  "You are already in this group",
+    "message.voicechat.player_already_in_group":  "%s is already in this group",
+    "message.voicechat.voice_chat_not_connected":  "Voice chat is not connected"
 }

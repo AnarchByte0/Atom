@@ -190,8 +190,9 @@ impl BinauralHrtf {
         let filtered = self.rear_lp;
 
         let max_d = (self.delay_l.len().saturating_sub(2)) as f32;
-        let dl = ((-az).max(0.0) * max_d).round() as usize;
-        let dr = (az.max(0.0) * max_d).round() as usize;
+        // Sound on the right (az > 0) arrives at the right ear first and delays the left ear (ITD).
+        let dl = (az.max(0.0) * max_d).round() as usize;
+        let dr = ((-az).max(0.0) * max_d).round() as usize;
 
         self.delay_l[self.idx_l] = filtered;
         self.delay_r[self.idx_r] = filtered;

@@ -10,6 +10,8 @@ import pathlib
 import re
 import shutil
 import subprocess
+import time
+import urllib.error
 import urllib.parse
 import urllib.request
 import zipfile
@@ -68,10 +70,27 @@ def download_file(url: str, dest: pathlib.Path) -> pathlib.Path:
         return dest
     dest.parent.mkdir(parents=True, exist_ok=True)
     tmp = dest.with_suffix(dest.suffix + ".part")
-    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-    with urllib.request.urlopen(req, timeout=120) as resp, tmp.open("wb") as f:
-        shutil.copyfileobj(resp, f)
-    tmp.replace(dest)
+    for attempt in range(4):
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+            with urllib.request.urlopen(req, timeout=120) as resp, tmp.open("wb") as f:
+                shutil.copyfileobj(resp, f)
+            tmp.replace(dest)
+            return dest
+        except urllib.error.HTTPError as e:
+            if e.code in (429, 500, 502, 503, 504) and attempt < 3:
+                wait = 2 ** (attempt + 1)
+                print(f"[deps] HTTP {e.code} for {url}, retrying in {wait}s...")
+                time.sleep(wait)
+                continue
+            raise
+        except urllib.error.URLError as e:
+            if attempt < 3:
+                wait = 2 ** (attempt + 1)
+                print(f"[deps] URLError ({e}) for {url}, retrying in {wait}s...")
+                time.sleep(wait)
+                continue
+            raise
     return dest
 
 
