@@ -235,8 +235,8 @@ public final class CameraTab implements AtomTab {
             g.text(font, badge, x + 7, sy + 6, badgeColor, true);
         }
 
-        // Compact numeric readout in bottom-left of stage
-        String coords = String.format("X:%+.2f Y:%.2f %.2fx", cfg.videoOffsetX, cfg.videoHeightOffset, cfg.videoScale);
+        // Compact scale readout in bottom-left of stage
+        String coords = String.format("%.2fx", cfg.videoScale);
         g.fill(x + 4, sy + STAGE_H - 18, x + 10 + font.width(coords), sy + STAGE_H - 5, 0xBB101010);
         g.text(font, coords, x + 7, sy + STAGE_H - 15, AtomUiDraw.BORDER_ACCENT, true);
     }
