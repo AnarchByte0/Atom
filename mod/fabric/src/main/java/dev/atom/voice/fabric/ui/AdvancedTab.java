@@ -144,7 +144,19 @@ public final class AdvancedTab implements AtomTab {
         ty += line;
         g.text(font, I18n.tr("Трафік (RX / TX): ") + hud.rxBitrateKbps + " / " + hud.txBitrateKbps + I18n.tr(" кб/с"), tx, ty, AtomUiDraw.TEXT_MUTED, true);
         ty += line;
-        g.text(font, I18n.tr("Кодек відео: ") + hud.activeVideoCodec, tx, ty, AtomUiDraw.TEXT_MUTED, true);
+        String hwLabel = switch (mod.isNativeReady() ? mod.client().nativeApi().videoHwBackend() : 0) {
+            case 1 -> "OpenH264 (CPU)";
+            case 2 -> "Vulkan Video";
+            case 3 -> "VideoToolbox";
+            case 4 -> "AV1 (dav1d)";
+            case 5 -> "MediaFoundation";
+            case 6 -> "NVIDIA NVENC";
+            case 7 -> "AMD AMF";
+            case 8 -> "Intel QSV";
+            case 9 -> "Linux VA-API";
+            default -> "CompactYUV";
+        };
+        g.text(font, AtomUiDraw.truncate(font, I18n.tr("Кодек відео: ") + hud.activeVideoCodec + " (" + hwLabel + ")", w - 16), tx, ty, AtomUiDraw.TEXT_MUTED, true);
         ty += line;
 
         // Live UDP connection status

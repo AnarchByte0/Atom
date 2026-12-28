@@ -241,6 +241,14 @@ pub struct NvEncPresetConfig {
 
 type FnGetPresetConfig =
     unsafe extern "system" fn(*mut c_void, NvEncGuid, NvEncGuid, *mut NvEncPresetConfig) -> u32;
+type FnGetPresetConfigEx = unsafe extern "system" fn(
+    *mut c_void,
+    NvEncGuid,
+    NvEncGuid,
+    u32,
+    *mut NvEncPresetConfig,
+) -> u32;
+type FnGetLastErrorString = unsafe extern "system" fn(*mut c_void) -> *const std::ffi::c_char;
 type FnInitEncoder = unsafe extern "system" fn(*mut c_void, *mut NvEncInitializeParams) -> u32;
 type FnCreateBitstream =
     unsafe extern "system" fn(*mut c_void, *mut NvEncCreateBitstreamBuffer) -> u32;
@@ -294,7 +302,16 @@ pub struct NvEncodeApiFunctionList {
     pub nv_enc_open_encode_session_ex: Option<FnOpenSessionEx>,
     pub nv_enc_register_resource: Option<FnRegisterResource>,
     pub nv_enc_unregister_resource: Option<FnUnregisterResource>,
-    pub reserved_ptrs: [*mut c_void; 251],
+    pub nv_enc_reconfigure_encoder: *mut c_void,
+    pub reserved1_fn: *mut c_void,
+    pub nv_enc_create_mv_buffer: *mut c_void,
+    pub nv_enc_destroy_mv_buffer: *mut c_void,
+    pub nv_enc_run_motion_estimation_only: *mut c_void,
+    pub nv_enc_get_last_error_string: Option<FnGetLastErrorString>,
+    pub nv_enc_set_io_cuda_streams: *mut c_void,
+    pub nv_enc_get_encode_preset_config_ex: Option<FnGetPresetConfigEx>,
+    pub nv_enc_get_sequence_param_ex: *mut c_void,
+    pub reserved_ptrs: [*mut c_void; 242],
 }
 
 impl NvEncodeApiFunctionList {
@@ -334,7 +351,16 @@ impl NvEncodeApiFunctionList {
             nv_enc_open_encode_session_ex: None,
             nv_enc_register_resource: None,
             nv_enc_unregister_resource: None,
-            reserved_ptrs: [ptr::null_mut(); 251],
+            nv_enc_reconfigure_encoder: ptr::null_mut(),
+            reserved1_fn: ptr::null_mut(),
+            nv_enc_create_mv_buffer: ptr::null_mut(),
+            nv_enc_destroy_mv_buffer: ptr::null_mut(),
+            nv_enc_run_motion_estimation_only: ptr::null_mut(),
+            nv_enc_get_last_error_string: None,
+            nv_enc_set_io_cuda_streams: ptr::null_mut(),
+            nv_enc_get_encode_preset_config_ex: None,
+            nv_enc_get_sequence_param_ex: ptr::null_mut(),
+            reserved_ptrs: [ptr::null_mut(); 242],
         }
     }
 }
@@ -476,13 +502,37 @@ impl NvencHardwareEncoder {
             fps,
         );
         let mut preset_cfg = NvEncPresetConfig {
-            version: nvencapi_struct_version(4, info.active_major, info.active_minor),
+            version: nvencapi_struct_version(5, info.active_major, info.active_minor),
             reserved: 0,
             preset_cfg: [0u8; 4096],
             reserved1: [0u32; 255],
             reserved2: [ptr::null_mut(); 64],
         };
-        if let Some(get_preset) = fns.nv_enc_get_encode_preset_config {
+        let mut got_preset = false;
+        if let Some(get_preset_ex) = fns.nv_enc_get_encode_preset_config_ex {
+            let cfg_ver = nvencapi_struct_version(8, info.active_major, info.active_minor);
+            for pv in [5u32, 4, 1] {
+                preset_cfg.version = nvencapi_struct_version(pv, info.active_major, info.active_minor);
+                preset_cfg.preset_cfg[0..4].copy_from_slice(&cfg_ver.to_ne_bytes());
+                let prc = unsafe {
+                    get_preset_ex(
+                        encoder,
+                        NV_ENC_CODEC_H264_GUID,
+                        NV_ENC_PRESET_P1_GUID,
+                        NV_ENC_TUNING_INFO_ULTRA_LOW_LATENCY,
+                        &mut preset_cfg,
+                    )
+                };
+                if prc == NV_ENC_SUCCESS {
+                    got_preset = true;
+                    init_params.encode_config = preset_cfg.preset_cfg.as_mut_ptr() as *mut c_void;
+                    break;
+                }
+            }
+        }
+        if !got_preset
+            && let Some(get_preset) = fns.nv_enc_get_encode_preset_config
+        {
             let prc = unsafe {
                 get_preset(
                     encoder,
