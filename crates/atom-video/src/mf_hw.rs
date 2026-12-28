@@ -16,14 +16,16 @@ use windows::Win32::Graphics::Direct3D::{
     D3D_DRIVER_TYPE_HARDWARE, D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_11_1,
 };
 use windows::Win32::Graphics::Direct3D11::{
-    D3D11CreateDevice, D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_CREATE_DEVICE_VIDEO_SUPPORT,
-    D3D11_SDK_VERSION, ID3D11Device, ID3D11Multithread,
+    D3D11CreateDevice, D3D11_BIND_SHADER_RESOURCE, D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+    D3D11_CREATE_DEVICE_VIDEO_SUPPORT, D3D11_SDK_VERSION, D3D11_SUBRESOURCE_DATA,
+    D3D11_TEXTURE2D_DESC, D3D11_USAGE_DEFAULT, ID3D11Device, ID3D11Multithread, ID3D11Texture2D,
 };
+use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_NV12, DXGI_SAMPLE_DESC};
 use windows::Win32::Media::MediaFoundation::{
     IMFActivate, IMFDXGIDeviceManager, IMFMediaBuffer, IMFMediaEventGenerator, IMFMediaType,
     IMFSample, IMFTransform, METransformHaveOutput, METransformNeedInput,
-    MFCreateDXGIDeviceManager, MFCreateMediaType, MFCreateMemoryBuffer, MFCreateSample,
-    MFMediaType_Video, MFStartup, MFTEnumEx, MFVideoFormat_H264, MFVideoFormat_NV12,
+    MFCreateDXGIDeviceManager, MFCreateDXGISurfaceBuffer, MFCreateMediaType, MFCreateMemoryBuffer,
+    MFCreateSample, MFMediaType_Video, MFStartup, MFTEnumEx, MFVideoFormat_H264, MFVideoFormat_NV12,
     MFVideoInterlace_Progressive, MFT_CATEGORY_VIDEO_DECODER, MFT_CATEGORY_VIDEO_ENCODER,
     MFT_ENUM_FLAG_ASYNCMFT, MFT_ENUM_FLAG_HARDWARE, MFT_ENUM_FLAG_SORTANDFILTER,
     MFT_ENUM_FLAG_SYNCMFT, MFT_MESSAGE_NOTIFY_BEGIN_STREAMING,
@@ -257,6 +259,90 @@ unsafe fn activate_first_hw_mft(
     }
 }
 
+unsafe fn create_d3d11_nv12_sample(
+    device: &ID3D11Device,
+    w: u32,
+    h: u32,
+    nv12: &[u8],
+    sample_time_100ns: i64,
+    duration_100ns: i64,
+) -> Option<IMFSample> {
+    if nv12.len() < (w * h * 3 / 2) as usize {
+        return None;
+    }
+    unsafe {
+        let desc = D3D11_TEXTURE2D_DESC {
+            Width: w,
+            Height: h,
+            MipLevels: 1,
+            ArraySize: 1,
+            Format: DXGI_FORMAT_NV12,
+            SampleDesc: DXGI_SAMPLE_DESC {
+                Count: 1,
+                Quality: 0,
+            },
+            Usage: D3D11_USAGE_DEFAULT,
+            BindFlags: D3D11_BIND_SHADER_RESOURCE.0 as u32,
+            CPUAccessFlags: 0,
+            MiscFlags: 0,
+        };
+        let init_data = D3D11_SUBRESOURCE_DATA {
+            pSysMem: nv12.as_ptr() as *const _,
+            SysMemPitch: w,
+            SysMemSlicePitch: 0,
+        };
+        let mut tex: Option<ID3D11Texture2D> = None;
+        device
+            .CreateTexture2D(&desc, Some(&init_data), Some(&mut tex))
+            .ok()?;
+        let tex = tex?;
+        let buf: IMFMediaBuffer =
+            MFCreateDXGISurfaceBuffer(&ID3D11Texture2D::IID, &tex, 0, false).ok()?;
+        let _ = buf.SetCurrentLength(nv12.len() as u32);
+        let sample = MFCreateSample().ok()?;
+        sample.AddBuffer(&buf).ok()?;
+        let _ = sample.SetSampleTime(sample_time_100ns);
+        let _ = sample.SetSampleDuration(duration_100ns);
+        Some(sample)
+    }
+}
+
+unsafe fn find_available_output_type(
+    mft: &IMFTransform,
+    subtype: &windows::core::GUID,
+) -> Option<IMFMediaType> {
+    unsafe {
+        let mut idx = 0u32;
+        while let Ok(mt) = mft.GetOutputAvailableType(0, idx) {
+            idx += 1;
+            if let Ok(sub) = mt.GetGUID(&MF_MT_SUBTYPE)
+                && &sub == subtype
+            {
+                return Some(mt);
+            }
+        }
+        None
+    }
+}
+
+unsafe fn find_available_input_type(
+    mft: &IMFTransform,
+    subtype: &windows::core::GUID,
+) -> Option<IMFMediaType> {
+    unsafe {
+        let mut idx = 0u32;
+        while let Ok(mt) = mft.GetInputAvailableType(0, idx) {
+            idx += 1;
+            if let Ok(sub) = mt.GetGUID(&MF_MT_SUBTYPE)
+                && &sub == subtype
+            {
+                return Some(mt);
+            }
+        }
+        None
+    }
+}
+
 unsafe fn create_sample_from_bytes(
     bytes: &[u8],
     sample_time_100ns: i64,
@@ -372,7 +458,8 @@ impl MfHwH264Encoder {
         unsafe {
             let act = activate_first_hw_mft(MFT_CATEGORY_VIDEO_ENCODER, None, Some(&h264_info))?;
             let mft = act.mft;
-            let out_type: IMFMediaType = MFCreateMediaType().ok()?;
+            let out_type: IMFMediaType = find_available_output_type(&mft, &MFVideoFormat_H264)
+                .or_else(|| MFCreateMediaType().ok())?;
             out_type.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video).ok()?;
             out_type.SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_H264).ok()?;
             out_type.SetUINT32(&MF_MT_AVG_BITRATE, bitrate_bps).ok()?;
@@ -396,7 +483,8 @@ impl MfHwH264Encoder {
                 }
             }
 
-            let in_type: IMFMediaType = MFCreateMediaType().ok()?;
+            let in_type: IMFMediaType = find_available_input_type(&mft, &MFVideoFormat_NV12)
+                .or_else(|| MFCreateMediaType().ok())?;
             in_type.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video).ok()?;
             in_type.SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_NV12).ok()?;
             in_type
@@ -457,7 +545,13 @@ impl MfHwH264Encoder {
         self.frame_idx += 1;
 
         unsafe {
-            let sample = create_sample_from_bytes(&self.nv12_scratch, pts, dur_100ns)?;
+            let sample = self
+                ._d3d_device
+                .as_ref()
+                .and_then(|dev| {
+                    create_d3d11_nv12_sample(dev, w, h, &self.nv12_scratch, pts, dur_100ns)
+                })
+                .or_else(|| create_sample_from_bytes(&self.nv12_scratch, pts, dur_100ns))?;
             if let Some(ref eg) = self.event_gen {
                 let mut fed = false;
                 for _ in 0..8 {
