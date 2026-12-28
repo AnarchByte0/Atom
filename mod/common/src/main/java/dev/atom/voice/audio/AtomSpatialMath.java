@@ -17,6 +17,28 @@ public final class AtomSpatialMath {
         return (float) ((dx * rightX + dz * rightZ) / dist);
     }
 
+    /**
+     * Dot product between listener's look direction and the vector toward the speaker:
+     * {@code +1.0} directly in front, {@code 0.0} to the side, {@code -1.0} directly behind.
+     */
+    public static float computeFrontDot(double dx, double dy, double dz, double dist, float yawDeg, float pitchDeg) {
+        if (dist <= 0.01) return 1.0f;
+        double yawRad = Math.toRadians(yawDeg);
+        double pitchRad = Math.toRadians(pitchDeg);
+        double cosPitch = Math.cos(pitchRad);
+        double lookX = -Math.sin(yawRad) * cosPitch;
+        double lookY = -Math.sin(pitchRad);
+        double lookZ = Math.cos(yawRad) * cosPitch;
+        double dot = (dx * lookX + dy * lookY + dz * lookZ) / dist;
+        return (float) Math.max(-1.0, Math.min(1.0, dot));
+    }
+
+    /** Normalized elevation of speaker relative to listener: {@code -1.0} below .. {@code +1.0} above. */
+    public static float computeElevDot(double dy, double dist) {
+        if (dist <= 0.01) return 0f;
+        return (float) Math.max(-1.0, Math.min(1.0, dy / dist));
+    }
+
     public static float computeLinearFalloff(double dist, float radius) {
         if (radius <= 0f) return 1.0f;
         return Math.max(0f, 1.0f - (float) Math.min(dist, radius) / radius);

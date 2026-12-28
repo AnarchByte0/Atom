@@ -1,7 +1,9 @@
 use crate::codec::{AudioCodec, ImaAdpcmVoiceCodec, OpusVoiceCodec};
 use crate::denoiser::{AudioDenoiser, RNNOISE_FRAME_SIZE, RnNoiseDenoiser};
 use crate::device::AudioDeviceManager;
-use crate::dsp::{AutomaticGainControl, BinauralHrtf, CaveReverb, CubicResampler, OcclusionLowPass};
+use crate::dsp::{
+    AutomaticGainControl, BinauralHrtf, CubicResampler, OcclusionLowPass, StereoCaveReverb,
+};
 use crate::recorder::MultiTrackRecorder;
 use cpal::SampleFormat;
 use cpal::traits::{DeviceTrait, StreamTrait};
@@ -18,6 +20,8 @@ use std::time::Duration;
 struct PeerSpatial {
     volume: f32,
     pan: f32,
+    front_dot: f32,
+    elev_dot: f32,
     occlusion: f32,
     room_size: f32,
 }
@@ -27,6 +31,8 @@ impl Default for PeerSpatial {
         Self {
             volume: 1.0,
             pan: 0.0,
+            front_dot: 1.0,
+            elev_dot: 0.0,
             occlusion: 0.0,
             room_size: 0.0,
         }
@@ -37,10 +43,13 @@ struct PeerPlayback {
     codec: ImaAdpcmVoiceCodec,
     opus_codec: OpusVoiceCodec,
     lowpass: OcclusionLowPass,
-    reverb: CaveReverb,
+    stereo_reverb: StereoCaveReverb,
     hrtf: BinauralHrtf,
     spatial: PeerSpatial,
     smoothed_vol: f32,
+    smoothed_pan: f32,
+    smoothed_front: f32,
+    air_lp: f32,
     samples: VecDeque<f32>,
     last_seq: Option<u64>,
     /// Out-of-order sequenced packets held for reordering (SVC AudioPacketBuffer analogue).
@@ -56,10 +65,13 @@ impl PeerPlayback {
             codec: ImaAdpcmVoiceCodec::new(),
             opus_codec: OpusVoiceCodec::new(),
             lowpass: OcclusionLowPass::new(),
-            reverb: CaveReverb::new(sample_rate),
+            stereo_reverb: StereoCaveReverb::new(sample_rate),
             hrtf: BinauralHrtf::new(sample_rate),
             spatial: PeerSpatial::default(),
             smoothed_vol: 1.0,
+            smoothed_pan: 0.0,
+            smoothed_front: 1.0,
+            air_lp: 0.0,
             samples: VecDeque::with_capacity(960 * 6),
             last_seq: None,
             pending: Vec::new(),
@@ -70,7 +82,6 @@ impl PeerPlayback {
 
     fn queue(&mut self, mut samples: Vec<f32>) {
         self.lowpass.process(&mut samples, self.spatial.occlusion);
-        self.reverb.process(&mut samples, self.spatial.room_size);
         for s in samples {
             if self.samples.len() >= 48_000 {
                 self.samples.pop_front();
@@ -149,13 +160,14 @@ struct SpeechGate {
 impl SpeechGate {
     fn update(&mut self, raw_vad_prob: f32) -> f32 {
         let vad = raw_vad_prob.clamp(0.0, 1.0);
-        if vad >= 0.50 {
+        if vad >= 0.35 {
             self.streak = self.streak.saturating_add(1);
-        } else if vad < 0.30 {
+        } else if vad < 0.20 {
             self.streak = 0;
         }
-        // Require >= 4 consecutive 10 ms frames (40 ms) to reject impulses/thumps
-        let target = if self.streak >= 4 { vad } else { 0.0 };
+        // Require >= 2 consecutive 10 ms frames (20 ms) to reject 1-frame clicks
+        // without swallowing words on pre-denoised mics (NVIDIA Broadcast / Krisp).
+        let target = if self.streak >= 2 { vad } else { 0.0 };
         if target > self.smoothed_prob {
             self.smoothed_prob = (self.smoothed_prob * 0.45 + target * 0.55).clamp(0.0, 1.0);
         } else {
@@ -416,6 +428,20 @@ impl AudioLoopback {
         occlusion: f32,
         room_size: f32,
     ) {
+        self.set_peer_spatial_3d(peer_id, volume, pan, 1.0, 0.0, occlusion, room_size);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn set_peer_spatial_3d(
+        &self,
+        peer_id: u16,
+        volume: f32,
+        pan: f32,
+        front_dot: f32,
+        elev_dot: f32,
+        occlusion: f32,
+        room_size: f32,
+    ) {
         let mut peers = self.peers.lock();
         let entry = peers
             .entry(peer_id)
@@ -423,6 +449,8 @@ impl AudioLoopback {
         entry.spatial = PeerSpatial {
             volume: volume.clamp(0.0, 2.5),
             pan: pan.clamp(-1.0, 1.0),
+            front_dot: front_dot.clamp(-1.0, 1.0),
+            elev_dot: elev_dot.clamp(-1.0, 1.0),
             occlusion: occlusion.clamp(0.0, 1.0),
             room_size: room_size.clamp(0.0, 1.0),
         };
@@ -569,15 +597,14 @@ fn run_loopback_thread(
                     .map(|&s| s.saturating_abs())
                     .max()
                     .unwrap_or(0);
-                let speech_prob = f32::from_bits(p_in.speech_prob_bits.load(Ordering::Relaxed));
-                // Smart Zero-Upload DTX: skip Opus encoding completely when neural SpeechGate
-                // sees no voice and peak is quiet for >12 consecutive 20 ms frames (~240 ms hangover).
-                if peak < 12 || (speech_prob < 0.20 && peak < 64) {
+                // Only drop dead digital silence so Java's PTT / Threshold / Auto VAD
+                // is the single authoritative TX gate (never swallow NVIDIA Broadcast voices).
+                if peak < 10 {
                     silent_frames = silent_frames.saturating_add(1);
                 } else {
                     silent_frames = 0;
                 }
-                if silent_frames <= 12
+                if silent_frames <= 15
                     && tx_opus.encode(&tx_acc[..960], &mut enc).is_ok()
                     && !enc.is_empty()
                 {
@@ -706,11 +733,22 @@ fn run_loopback_thread(
                 if let Some(ps) = peer.samples.pop_front() {
                     peer.starve_frames = 0;
                     peer.smoothed_vol += (peer.spatial.volume - peer.smoothed_vol) * 0.004;
+                    peer.smoothed_pan += (peer.spatial.pan - peer.smoothed_pan) * 0.004;
+                    peer.smoothed_front += (peer.spatial.front_dot - peer.smoothed_front) * 0.004;
                     let v = peer.smoothed_vol;
-                    let pan = peer.spatial.pan.clamp(-1.0, 1.0);
-                    let (hl, hr) = peer.hrtf.process_sample(ps, pan, 1.0);
-                    left += hl * v;
-                    right += hr * v;
+                    let pan = peer.smoothed_pan.clamp(-1.0, 1.0);
+                    let front = peer.smoothed_front.clamp(-1.0, 1.0);
+                    let elev = peer.spatial.elev_dot.clamp(-1.0, 1.0);
+                    // Distance air absorption: gentle high-frequency rolloff for far speakers
+                    let air_amt = (1.0 - v.clamp(0.0, 1.0)) * 0.45;
+                    peer.air_lp += (1.0 - air_amt) * (ps - peer.air_lp);
+                    let shaped = peer.air_lp;
+                    let (hl, hr) = peer.hrtf.process_sample_3d(shaped, pan, front, elev);
+                    let (rl, rr) = peer
+                        .stereo_reverb
+                        .process_stereo(shaped * (v.min(1.0) * 0.90 + 0.10 * peer.spatial.room_size), peer.spatial.room_size);
+                    left += hl * v + rl;
+                    right += hr * v + rr;
                 } else {
                     peer.starve_frames = peer.starve_frames.saturating_add(1);
                     if peer.starve_frames > starve_limit {
@@ -891,19 +929,15 @@ mod tests {
     #[test]
     fn speech_gate_rejects_short_impulses_and_accepts_sustained_speech() {
         let mut gate = SpeechGate::default();
-        // 3 consecutive high-VAD frames (30 ms knock/tap) must stay rejected at 0.0
-        for _ in 0..3 {
-            assert_eq!(gate.update(0.95), 0.0);
-        }
+        // 1-frame impulse (10 ms click/tap) must stay rejected at 0.0
+        assert_eq!(gate.update(0.95), 0.0);
         // Drop resets the streak
         assert_eq!(gate.update(0.10), 0.0);
         assert_eq!(gate.update(0.90), 0.0);
-        assert_eq!(gate.update(0.90), 0.0);
-        assert_eq!(gate.update(0.90), 0.0);
-        // 4th consecutive frame (40 ms sustained speech) begins ramping up
-        let p4 = gate.update(0.95);
-        assert!(p4 > 0.50, "expected p4 > 0.50, got {p4}");
-        let p5 = gate.update(0.95);
-        assert!(p5 > p4, "expected monotonic ramp: {p5} > {p4}");
+        // 2nd consecutive frame (20 ms sustained speech) begins ramping up
+        let p2 = gate.update(0.95);
+        assert!(p2 > 0.45, "expected p2 > 0.45, got {p2}");
+        let p3 = gate.update(0.95);
+        assert!(p3 > p2, "expected monotonic ramp: {p3} > {p2}");
     }
 }

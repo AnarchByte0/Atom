@@ -36,6 +36,7 @@ public final class AtomNative {
     private final MethodHandle loopbackPollTxAudio;
     private final MethodHandle loopbackPushRxAudio;
     private final MethodHandle loopbackSetPeerSpatial;
+    private final MethodHandle loopbackSetPeerSpatial3d;
     private final MethodHandle loopbackRemovePeer;
     private final MethodHandle loopbackStop;
 
@@ -148,6 +149,8 @@ public final class AtomNative {
                 FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_SHORT, ValueLayout.JAVA_LONG, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG));
         this.loopbackSetPeerSpatial = downcall("atom_loopback_set_peer_spatial",
                 FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_SHORT, ValueLayout.JAVA_FLOAT, ValueLayout.JAVA_FLOAT, ValueLayout.JAVA_FLOAT, ValueLayout.JAVA_FLOAT));
+        this.loopbackSetPeerSpatial3d = optionalDowncall("atom_loopback_set_peer_spatial_3d",
+                FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_SHORT, ValueLayout.JAVA_FLOAT, ValueLayout.JAVA_FLOAT, ValueLayout.JAVA_FLOAT, ValueLayout.JAVA_FLOAT, ValueLayout.JAVA_FLOAT, ValueLayout.JAVA_FLOAT));
         this.loopbackRemovePeer = downcall("atom_loopback_remove_peer",
                 FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_SHORT));
         this.loopbackStop = downcall("atom_loopback_stop",
@@ -687,6 +690,17 @@ public final class AtomNative {
 
     public int loopbackSetPeerSpatial(MemorySegment handle, int peerId, float volume, float pan, float occlusion, float roomSize) throws Throwable {
         return (int) loopbackSetPeerSpatial.invokeExact(handle, (short) peerId, volume, pan, occlusion, roomSize);
+    }
+
+    public int loopbackSetPeerSpatial3d(
+            MemorySegment handle, int peerId, float volume, float pan,
+            float frontDot, float elevDot, float occlusion, float roomSize
+    ) throws Throwable {
+        if (loopbackSetPeerSpatial3d != null) {
+            return (int) loopbackSetPeerSpatial3d.invokeExact(
+                    handle, (short) peerId, volume, pan, frontDot, elevDot, occlusion, roomSize);
+        }
+        return loopbackSetPeerSpatial(handle, peerId, volume, pan, occlusion, roomSize);
     }
 
     public int loopbackRemovePeer(MemorySegment handle, int peerId) throws Throwable {

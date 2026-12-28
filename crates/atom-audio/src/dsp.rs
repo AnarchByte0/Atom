@@ -83,6 +83,85 @@ impl CaveReverb {
     }
 }
 
+/// True stereo decorrelated 4-comb damped Schroeder reverb + early reflections
+/// for warm, wide 3D caves and rooms (matches Sound Physics Remastered ambience).
+#[derive(Debug, Clone)]
+pub struct StereoCaveReverb {
+    bufs_l: [Vec<f32>; 4],
+    bufs_r: [Vec<f32>; 4],
+    idxs_l: [usize; 4],
+    idxs_r: [usize; 4],
+    lp_l: [f32; 4],
+    lp_r: [f32; 4],
+    early_buf: Vec<f32>,
+    early_idx: usize,
+}
+
+impl StereoCaveReverb {
+    pub fn new(sample_rate: u32) -> Self {
+        let sr = sample_rate as f32;
+        Self {
+            bufs_l: [
+                vec![0.0; (sr * 0.0297).max(1.0) as usize],
+                vec![0.0; (sr * 0.0371).max(1.0) as usize],
+                vec![0.0; (sr * 0.0411).max(1.0) as usize],
+                vec![0.0; (sr * 0.0437).max(1.0) as usize],
+            ],
+            bufs_r: [
+                vec![0.0; (sr * 0.0313).max(1.0) as usize],
+                vec![0.0; (sr * 0.0389).max(1.0) as usize],
+                vec![0.0; (sr * 0.0427).max(1.0) as usize],
+                vec![0.0; (sr * 0.0461).max(1.0) as usize],
+            ],
+            idxs_l: [0; 4],
+            idxs_r: [0; 4],
+            lp_l: [0.0; 4],
+            lp_r: [0.0; 4],
+            early_buf: vec![0.0; (sr * 0.022).max(2.0) as usize],
+            early_idx: 0,
+        }
+    }
+
+    /// Processes a mono source sample into stereo reverb send `(wet_l, wet_r)`.
+    #[inline]
+    pub fn process_stereo(&mut self, input: f32, room_size: f32) -> (f32, f32) {
+        let room = room_size.clamp(0.0, 1.0);
+        if room <= 0.01 {
+            return (0.0, 0.0);
+        }
+        let elen = self.early_buf.len();
+        let tap_l = (elen / 2).max(1);
+        let tap_r = (elen * 3 / 4).max(1);
+        let er_l = self.early_buf[(self.early_idx + elen - tap_l) % elen] * 0.30;
+        let er_r = self.early_buf[(self.early_idx + elen - tap_r) % elen] * 0.30;
+        self.early_buf[self.early_idx] = input;
+        self.early_idx = (self.early_idx + 1) % elen;
+
+        let feedback = 0.30 + room * 0.50;
+        let damp = 0.34;
+        let decays = [1.0f32, 0.96, 0.92, 0.88];
+        let mut sum_l = 0.0f32;
+        let mut sum_r = 0.0f32;
+        for c in 0..4 {
+            let il = self.idxs_l[c];
+            let ol = self.bufs_l[c][il];
+            self.lp_l[c] = ol * (1.0 - damp) + self.lp_l[c] * damp;
+            self.bufs_l[c][il] = input + self.lp_l[c] * (feedback * decays[c]);
+            self.idxs_l[c] = (il + 1) % self.bufs_l[c].len();
+            sum_l += ol;
+
+            let ir = self.idxs_r[c];
+            let or_ = self.bufs_r[c][ir];
+            self.lp_r[c] = or_ * (1.0 - damp) + self.lp_r[c] * damp;
+            self.bufs_r[c][ir] = input + self.lp_r[c] * (feedback * decays[c]);
+            self.idxs_r[c] = (ir + 1) % self.bufs_r[c].len();
+            sum_r += or_;
+        }
+        let wet = room * 0.42;
+        ((sum_l * 0.25 + er_l) * wet, (sum_r * 0.25 + er_r) * wet)
+    }
+}
+
 /// Simple proximity attenuation and stereo panning.
 #[derive(Debug, Clone, Copy)]
 pub struct SpatialPanner;
@@ -156,7 +235,12 @@ impl Vad {
     }
 }
 
-/// Lightweight binaural 3D HRTF processor (ITD delay line ±0.65 ms + ILD + rear/elevation shelf).
+/// Full 3D binaural HRTF processor:
+/// - Interaural Time Difference (ITD delay line ±0.65 ms)
+/// - Interaural Level Difference (ILD equal-power pan)
+/// - Contralateral head-shadow low-pass on the far ear
+/// - Pinna front/back spectral notch/low-pass
+/// - Pinna vertical elevation brightness/warmth cue
 #[derive(Debug, Clone)]
 pub struct BinauralHrtf {
     delay_l: Vec<f32>,
@@ -164,6 +248,9 @@ pub struct BinauralHrtf {
     idx_l: usize,
     idx_r: usize,
     rear_lp: f32,
+    elev_lp: f32,
+    shadow_l: f32,
+    shadow_r: f32,
 }
 
 impl BinauralHrtf {
@@ -175,6 +262,9 @@ impl BinauralHrtf {
             idx_l: 0,
             idx_r: 0,
             rear_lp: 0.0,
+            elev_lp: 0.0,
+            shadow_l: 0.0,
+            shadow_r: 0.0,
         }
     }
 
@@ -182,29 +272,55 @@ impl BinauralHrtf {
     /// `azimuth`: `-1.0` (left) .. `0.0` (center) .. `+1.0` (right).
     /// `front_dot`: `+1.0` (in front) .. `-1.0` (behind listener).
     pub fn process_sample(&mut self, sample: f32, azimuth: f32, front_dot: f32) -> (f32, f32) {
+        self.process_sample_3d(sample, azimuth, front_dot, 0.0)
+    }
+
+    /// Full 3D HRTF with elevation cue (`elev_dot`: `-1.0` below .. `+1.0` above).
+    pub fn process_sample_3d(
+        &mut self,
+        sample: f32,
+        azimuth: f32,
+        front_dot: f32,
+        elev_dot: f32,
+    ) -> (f32, f32) {
         let az = azimuth.clamp(-1.0, 1.0);
-        // Subtle head-shadow low-pass when speaker is behind the listener
-        let rear_amt = ((1.0 - front_dot.clamp(-1.0, 1.0)) * 0.5) * 0.55;
-        let alpha = 1.0 - rear_amt;
-        self.rear_lp += alpha * (sample - self.rear_lp);
-        let filtered = self.rear_lp;
+        let front = front_dot.clamp(-1.0, 1.0);
+        let elev = elev_dot.clamp(-1.0, 1.0);
+
+        // 1) Pinna front/back cue: voices behind the head lose upper mids & highs
+        let rear_amt = ((1.0 - front) * 0.5) * 0.68;
+        let rear_alpha = 1.0 - rear_amt;
+        self.rear_lp += rear_alpha * (sample - self.rear_lp);
+        let mut shaped = self.rear_lp * (1.0 - ((1.0 - front) * 0.5) * 0.14);
+
+        // 2) Pinna elevation cue: slightly brighter above, warmer below
+        self.elev_lp += 0.35 * (shaped - self.elev_lp);
+        let high_band = shaped - self.elev_lp;
+        shaped = (shaped + high_band * (elev * 0.45)).clamp(-1.5, 1.5);
 
         let max_d = (self.delay_l.len().saturating_sub(2)) as f32;
-        // Sound on the right (az > 0) arrives at the right ear first and delays the left ear (ITD).
+        // 3) ITD: sound on the right (az > 0) arrives at the right ear first and delays the left ear.
         let dl = (az.max(0.0) * max_d).round() as usize;
         let dr = ((-az).max(0.0) * max_d).round() as usize;
 
-        self.delay_l[self.idx_l] = filtered;
-        self.delay_r[self.idx_r] = filtered;
+        self.delay_l[self.idx_l] = shaped;
+        self.delay_r[self.idx_r] = shaped;
 
         let read_l = (self.idx_l + self.delay_l.len() - dl) % self.delay_l.len();
         let read_r = (self.idx_r + self.delay_r.len() - dr) % self.delay_r.len();
         self.idx_l = (self.idx_l + 1) % self.delay_l.len();
         self.idx_r = (self.idx_r + 1) % self.delay_r.len();
 
+        // 4) Contralateral head-shadow low-pass on the far ear
+        let sh_l_alpha = 1.0 - (az.max(0.0) * 0.72);
+        let sh_r_alpha = 1.0 - ((-az).max(0.0) * 0.72);
+        self.shadow_l += sh_l_alpha * (self.delay_l[read_l] - self.shadow_l);
+        self.shadow_r += sh_r_alpha * (self.delay_r[read_r] - self.shadow_r);
+
+        // 5) Equal-power ILD
         let ild_l = ((1.0 - az) * 0.5).sqrt();
         let ild_r = ((1.0 + az) * 0.5).sqrt();
-        (self.delay_l[read_l] * ild_l, self.delay_r[read_r] * ild_r)
+        (self.shadow_l * ild_l, self.shadow_r * ild_r)
     }
 }
 

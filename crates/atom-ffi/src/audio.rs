@@ -385,6 +385,34 @@ pub unsafe extern "C" fn atom_loopback_set_peer_spatial(
     })
 }
 
+/// Updates full 3D HRTF spatial parameters (including front/back & elevation cues).
+///
+/// # Safety
+/// `handle` must be valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn atom_loopback_set_peer_spatial_3d(
+    handle: *mut LoopbackHandle,
+    peer_id: u16,
+    volume: f32,
+    pan: f32,
+    front_dot: f32,
+    elev_dot: f32,
+    occlusion: f32,
+    room_size: f32,
+) -> i32 {
+    ffi_guard(|| {
+        if handle.is_null() {
+            return AtomStatus::NullPtr as i32;
+        }
+        unsafe {
+            (*handle)
+                .0
+                .set_peer_spatial_3d(peer_id, volume, pan, front_dot, elev_dot, occlusion, room_size);
+        }
+        AtomStatus::Ok as i32
+    })
+}
+
 /// Removes a remote peer from the 3D spatial playback mixer.
 ///
 /// # Safety
