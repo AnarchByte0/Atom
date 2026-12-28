@@ -6,7 +6,6 @@ import com.mojang.math.Axis;
 import dev.atom.voice.config.AtomConfig;
 import dev.atom.voice.fabric.AtomFabricMod;
 import dev.atom.voice.fabric.compat.McCompat;
-import dev.atom.voice.fabric.ui.AtomUiDraw;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.model.player.PlayerModel;
 import net.minecraft.client.renderer.SubmitNodeCollector;
@@ -57,16 +56,10 @@ public final class HeadVideoRenderLayer extends RenderLayer<AvatarRenderState, P
         try {
             AtomFabricMod mod = AtomFabricMod.get();
             if (mod == null || mod.client() == null) return;
+            if (!inGuiPreview && !mod.isVideoSupportedOnServer()) return;
             AtomConfig cfg = mod.config();
             Minecraft mc = Minecraft.getInstance();
             boolean isSelf = mc.player != null && state.id == mc.player.getId();
-
-            // 1) Overhead 3D voice status icon (works on both SVC and Atom, even when video is off)
-            if (!isSelf && !inGuiPreview && cfg.showOverheadVoiceIcons) {
-                submitOverheadVoiceIcon(poseStack, collector, mc, mod, state);
-            }
-
-            if (!inGuiPreview && !mod.isVideoSupportedOnServer()) return;
             final Identifier videoTex;
             if (isSelf) {
                 if (!cfg.videoEnabled && !mod.client().hud.cameraEnabled) return;
@@ -212,60 +205,5 @@ public final class HeadVideoRenderLayer extends RenderLayer<AvatarRenderState, P
             poseStack.popPose();
         } catch (Throwable ignored) {
         }
-    }
-
-    private void submitOverheadVoiceIcon(
-            PoseStack poseStack,
-            SubmitNodeCollector collector,
-            Minecraft mc,
-            AtomFabricMod mod,
-            AvatarRenderState state
-    ) {
-        if (state.distanceToCameraSq > 48.0 * 48.0) return;
-        boolean muted = mod.isEntityMuted(state.id);
-        boolean disconnected = mod.isVoiceConnected() && !mod.isEntityVoiceConnected(state.id);
-
-        final int iconIdx;
-        final int tint;
-        if (muted) {
-            iconIdx = AtomUiDraw.ICON_MIC_OFF;
-            tint = 0xFFFF5555;
-        } else if (disconnected) {
-            iconIdx = AtomUiDraw.ICON_HEADPHONE_OFF;
-            tint = 0xFFFF5555;
-        } else {
-            return;
-        }
-
-        final float u0 = (iconIdx * AtomUiDraw.ICON_CELL) / (float) AtomUiDraw.ICON_TEX_W;
-        final float u1 = ((iconIdx + 1) * AtomUiDraw.ICON_CELL) / (float) AtomUiDraw.ICON_TEX_W;
-        final float v0 = 0.0f;
-        final float v1 = AtomUiDraw.ICON_CELL / (float) AtomUiDraw.ICON_TEX_H;
-
-        float hs = 0.11f;
-        float crouchShift = state.isCrouching ? 0.22f : 0.0f;
-        float halfNameW = (mod.entityNameWidthPx(state.id) * 0.5f) * 0.025f;
-        poseStack.pushPose();
-        // Vertical position aligned with the vanilla nametag row.
-        poseStack.translate(0.0f, -0.64f + crouchShift, 0.0f);
-        McCompat.rotateAxis(poseStack, Axis.YP, 180.0f - state.bodyRot);
-        if (mc.gameRenderer != null && mc.gameRenderer.mainCamera() != null) {
-            McCompat.rotateAxis(poseStack, Axis.YP, -mc.gameRenderer.mainCamera().yRot());
-            McCompat.rotateAxis(poseStack, Axis.XP, mc.gameRenderer.mainCamera().xRot());
-        }
-        McCompat.rotateAxis(poseStack, Axis.ZP, 180.0f);
-        // Always place directly to the left of the player's nametag in camera/billboard space.
-        poseStack.translate(-(halfNameW + hs + 0.05f), 0.0f, 0.0f);
-        collector.submitCustomGeometry(
-                poseStack,
-                McCompat.entityVideoRenderType(AtomUiDraw.ICONS_TEXTURE),
-                (pose, vc) -> {
-                    vc.addVertex(pose, -hs, -hs, 0.0f).setColor(tint).setUv(u0, v1).setOverlay(OverlayTexture.NO_OVERLAY).setLight(FULL_BRIGHT).setNormal(pose, 0.0f, 0.0f, 1.0f);
-                    vc.addVertex(pose,  hs, -hs, 0.0f).setColor(tint).setUv(u1, v1).setOverlay(OverlayTexture.NO_OVERLAY).setLight(FULL_BRIGHT).setNormal(pose, 0.0f, 0.0f, 1.0f);
-                    vc.addVertex(pose,  hs,  hs, 0.0f).setColor(tint).setUv(u1, v0).setOverlay(OverlayTexture.NO_OVERLAY).setLight(FULL_BRIGHT).setNormal(pose, 0.0f, 0.0f, 1.0f);
-                    vc.addVertex(pose, -hs,  hs, 0.0f).setColor(tint).setUv(u0, v0).setOverlay(OverlayTexture.NO_OVERLAY).setLight(FULL_BRIGHT).setNormal(pose, 0.0f, 0.0f, 1.0f);
-                }
-        );
-        poseStack.popPose();
     }
 }

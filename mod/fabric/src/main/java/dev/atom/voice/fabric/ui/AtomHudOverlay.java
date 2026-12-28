@@ -518,7 +518,7 @@ public final class AtomHudOverlay {
         int px = placeRight ? (g.guiWidth() - panelW - MARGIN) : MARGIN;
         int py = MARGIN;
 
-        AtomUiDraw.drawMcPanel(g, px, py, panelW, panelH, 0xBB16181A, AtomUiDraw.BORDER_HI, AtomUiDraw.BORDER_LO);
+        g.fill(px, py, px + panelW, py + panelH, 0x66000000);
         g.text(font, header, px + 6, py + 4, AtomUiDraw.ACCENT_GREEN, true);
         int ry = py + 15;
         for (int i = 0; i < maxShow; i++) {

@@ -3,11 +3,14 @@ package dev.atom.voice.fabric.ui;
 import dev.atom.voice.fabric.I18n;
 
 import dev.atom.voice.config.AtomConfig;
+import dev.atom.voice.config.AtomMigration;
 import dev.atom.voice.fabric.AtomFabricMod;
 import dev.atom.voice.fabric.ui.AtomWidgets.AtomButton;
+import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 
+import java.nio.file.Path;
 import java.util.Locale;
 
 /**
@@ -43,29 +46,52 @@ public final class AdvancedTab implements AtomTab {
                 () -> cfg.showDebugTelemetry,
                 () -> { cfg.showDebugTelemetry = !cfg.showDebugTelemetry; mod.saveConfig(); }));
 
-        // Row 2: 1-click migration from SVC / Plasmo Voice
+        // Row 2: 1-click migration from SVC / Plasmo Voice (only shown if config files exist)
+        Path gameDir = FabricLoader.getInstance().getGameDir();
+        boolean hasSvc = AtomMigration.hasSvcConfig(gameDir);
+        boolean hasPlasmo = AtomMigration.hasPlasmoConfig(gameDir);
         int row2Y = y + 30;
-        ctx.addWidget().accept(AtomButton.textPill(x, row2Y, btnW, 20,
-                () -> I18n.tr("Імпорт із SVC"), false, () -> {
-                    var res = mod.importFromSvc();
-                    migrationFeedback = res.success()
-                            ? (I18n.tr("Імпортовано!") + " (SVC" + (res.importedVolumes() > 0 ? ", " + res.importedVolumes() : "") + ")")
-                            : I18n.tr("Конфіг не знайдено");
-                }));
-        ctx.addWidget().accept(AtomButton.textPill(x + btnW + 6, row2Y, w - btnW - 6, 20,
-                () -> I18n.tr("Імпорт із Plasmo"), false, () -> {
-                    var res = mod.importFromPlasmo();
-                    migrationFeedback = res.success()
-                            ? (I18n.tr("Імпортовано!") + " (Plasmo)")
-                            : I18n.tr("Конфіг не знайдено");
-                }));
+        if (hasSvc && hasPlasmo) {
+            ctx.addWidget().accept(AtomButton.textPill(x, row2Y, btnW, 20,
+                    () -> I18n.tr("Імпорт із SVC"), false, () -> {
+                        var res = mod.importFromSvc();
+                        migrationFeedback = res.success()
+                                ? (I18n.tr("Імпортовано!") + " (SVC" + (res.importedVolumes() > 0 ? ", " + res.importedVolumes() : "") + ")")
+                                : I18n.tr("Конфіг не знайдено");
+                    }));
+            ctx.addWidget().accept(AtomButton.textPill(x + btnW + 6, row2Y, w - btnW - 6, 20,
+                    () -> I18n.tr("Імпорт із Plasmo"), false, () -> {
+                        var res = mod.importFromPlasmo();
+                        migrationFeedback = res.success()
+                                ? (I18n.tr("Імпортовано!") + " (Plasmo)")
+                                : I18n.tr("Конфіг не знайдено");
+                    }));
+        } else if (hasSvc) {
+            ctx.addWidget().accept(AtomButton.textPill(x, row2Y, w, 20,
+                    () -> I18n.tr("Імпорт із SVC"), false, () -> {
+                        var res = mod.importFromSvc();
+                        migrationFeedback = res.success()
+                                ? (I18n.tr("Імпортовано!") + " (SVC" + (res.importedVolumes() > 0 ? ", " + res.importedVolumes() : "") + ")")
+                                : I18n.tr("Конфіг не знайдено");
+                    }));
+        } else if (hasPlasmo) {
+            ctx.addWidget().accept(AtomButton.textPill(x, row2Y, w, 20,
+                    () -> I18n.tr("Імпорт із Plasmo"), false, () -> {
+                        var res = mod.importFromPlasmo();
+                        migrationFeedback = res.success()
+                                ? (I18n.tr("Імпортовано!") + " (Plasmo)")
+                                : I18n.tr("Конфіг не знайдено");
+                    }));
+        }
     }
 
     @Override
     public void render(GuiGraphicsExtractor g, Font font, AtomFabricMod mod, int x, int y, int w, int h, int mouseX, int mouseY) {
         var hud = mod.client().hud;
-        int boxY = y + 56;
-        int boxH = 134;
+        Path gameDir = FabricLoader.getInstance().getGameDir();
+        boolean showMigration = AtomMigration.hasSvcConfig(gameDir) || AtomMigration.hasPlasmoConfig(gameDir);
+        int boxY = showMigration ? (y + 56) : (y + 32);
+        int boxH = showMigration ? 134 : 158;
         AtomUiDraw.drawMcSlot(g, x, boxY, w, boxH);
 
         int tx = x + 8;
