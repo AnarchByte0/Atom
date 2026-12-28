@@ -22,11 +22,23 @@ const VA_BUFFER_TYPE_ENC_CODED_BUFFER: i32 = 21;
 type FnGetMaxVersion = unsafe extern "C" fn(*mut u32) -> u32;
 type FnCreateInstance = unsafe extern "C" fn(*mut c_void) -> u32;
 
-/// Probes the OS-installed NVIDIA driver NVENC runtime (`libnvidia-encode.so.1`).
+unsafe fn open_lib_any(candidates: &[&str]) -> Option<Library> {
+    for name in candidates {
+        if let Ok(lib) = unsafe { Library::new(*name) } {
+            return Some(lib);
+        }
+    }
+    None
+}
+
+/// Probes the OS-installed NVIDIA driver NVENC runtime (`libnvidia-encode.so.1`, including WSL2 path).
 /// Returns `Some((major, minor))` for the highest supported NVENC API version.
 pub fn probe_linux_nvenc() -> Option<(u32, u32)> {
     unsafe {
-        let lib = Library::new("libnvidia-encode.so.1").ok()?;
+        let lib = open_lib_any(&[
+            "libnvidia-encode.so.1",
+            "/usr/lib/wsl/lib/libnvidia-encode.so.1",
+        ])?;
         let get_max: libloading::Symbol<'_, FnGetMaxVersion> =
             lib.get(b"NvEncodeAPIGetMaxSupportedVersion\0").ok()?;
         let _create_inst: libloading::Symbol<'_, FnCreateInstance> =
@@ -644,7 +656,7 @@ impl LinuxNvencEncoder {
         let (max_maj, max_min) = probe_linux_nvenc()?;
         let (width, height, fps) = (192u32, 144u32, 15u32);
         unsafe {
-            let cu_lib = Library::new("libcuda.so.1").ok()?;
+            let cu_lib = open_lib_any(&["libcuda.so.1", "/usr/lib/wsl/lib/libcuda.so.1"])?;
             let cu_init: FnCuInit = *cu_lib.get(b"cuInit\0").ok()?;
             let cu_dev_get: FnCuDeviceGet = *cu_lib.get(b"cuDeviceGet\0").ok()?;
             let cu_ctx_create: FnCuCtxCreate = *cu_lib.get(b"cuCtxCreate_v2\0").ok()?;
@@ -665,7 +677,10 @@ impl LinuxNvencEncoder {
                 return None;
             }
 
-            let nv_lib = Library::new("libnvidia-encode.so.1").ok()?;
+            let nv_lib = open_lib_any(&[
+                "libnvidia-encode.so.1",
+                "/usr/lib/wsl/lib/libnvidia-encode.so.1",
+            ])?;
             let create_inst: FnCreateInstance = *nv_lib.get(b"NvEncodeAPICreateInstance\0").ok()?;
             let mut fns: NvEncodeApiFnList = std::mem::zeroed();
             fns.version = nvenc_struct_ver(2, max_maj, max_min);
@@ -896,7 +911,42 @@ mod tests {
 
     #[test]
     fn linux_hw_probes_do_not_panic() {
-        let _ = probe_linux_nvenc();
-        let _ = probe_linux_vaapi();
+        let nv = probe_linux_nvenc();
+        let va = probe_linux_vaapi();
+        eprintln!("[linux_hw] probes: NVENC={nv:?}, VA-API={va:?}");
+    }
+
+    #[test]
+    fn linux_nvenc_h264_encode_live() {
+        let Some(mut enc) = LinuxNvencEncoder::new() else {
+            eprintln!("[linux_hw] Linux NVENC CUDA encoder unavailable — skipping.");
+            return;
+        };
+        let mut rgba = vec![0u8; 192 * 144 * 4];
+        for px in rgba.as_chunks_mut::<4>().0 {
+            px.copy_from_slice(&[35, 165, 225, 255]);
+        }
+        let pkt = enc
+            .encode_rgba(192, 144, &rgba)
+            .expect("Linux NVENC must emit Annex-B H.264 bytes");
+        assert!(
+            pkt.starts_with(&[0, 0, 0, 1]) || pkt.starts_with(&[0, 0, 1]),
+            "expected Annex-B start code, got {:?}",
+            &pkt[..pkt.len().min(8)]
+        );
+        let mut dec = crate::codec::OpenH264Codec::new();
+        let (dw, dh, decoded_rgba) = dec
+            .decode_to_rgba(&pkt)
+            .expect("OpenH264 must decode Linux GPU NVENC H.264 IDR frame");
+        assert_eq!((dw, dh), (192, 144));
+        assert_eq!(decoded_rgba.len(), 192 * 144 * 4);
+        eprintln!(
+            "[linux_hw] REAL LINUX GPU NVENC ({}.{}) H.264 encoded 192x144: {} bytes -> decoded back to {}x{} RGBA!",
+            enc.api_version().0,
+            enc.api_version().1,
+            pkt.len(),
+            dw,
+            dh
+        );
     }
 }

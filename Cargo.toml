@@ -30,7 +30,7 @@ atom-client = { path = "crates/atom-client" }
 
 chacha20poly1305 = "0.10"
 aes-gcm = "0.11"
-socket2 = "0.6"
+socket2 = { version = "0.6", features = ["all"] }
 opus-pure = "0.2.7"
 openh264 = "0.9.10"
 getrandom = "0.3"
