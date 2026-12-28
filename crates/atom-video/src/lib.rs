@@ -35,7 +35,7 @@ pub use codec::{
 pub use fragment::{VideoFragment, VideoFragmenter, VideoReassembler};
 pub use hw_codec::{
     HwVideoBackend, VideoCodecPipeline, detect_hw_backend, is_hw_encode_enabled,
-    set_hw_encode_enabled,
+    rgba_to_abgr_in_place, set_hw_encode_enabled, yuv420_to_abgr_fast,
 };
 pub use lipsync::{AvLipSync, LipSyncAction};
 pub use motion::DynamicFpsController;

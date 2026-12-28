@@ -101,6 +101,30 @@ public final class RemoteVideoManager {
         if (pv == null || api == null || encoded == null || encoded.length == 0) return;
         this.lastApi = api;
         try {
+            // Fast path: Rust decodes straight to packed little-endian ABGR in off-heap MemorySegment
+            // (zero Java YUV420p->ABGR math, zero intermediate heap byte[] copy).
+            int abgrBytes = api.videoDecodeAbgrForPeer(senderId, encoded, outW, outH, rgbaBuf, MAX_DECODE_PIXELS);
+            if (abgrBytes > 0) {
+                int w = outW.get(ValueLayout.JAVA_INT, 0);
+                int h = outH.get(ValueLayout.JAVA_INT, 0);
+                if (w > 0 && h > 0 && w * h * 4 <= abgrBytes) {
+                    ensureTexture(pv, senderId, w, h);
+                    NativeImage img = pv.texture.pixels();
+                    if (img != null) {
+                        long off = 0L;
+                        for (int y = 0; y < h; y++) {
+                            for (int x = 0; x < w; x++) {
+                                img.setPixelABGR(x, y, rgbaBuf.get(ValueLayout.JAVA_INT_UNALIGNED, off));
+                                off += 4L;
+                            }
+                        }
+                        pv.texture.upload();
+                        pv.lastFrameMs = System.currentTimeMillis();
+                    }
+                    return;
+                }
+            }
+
             int yuvBytes = api.videoDecodeYuv420ForPeer(senderId, encoded, outW, outH, yuvBuf, MAX_DECODE_YUV);
             if (yuvBytes > 0) {
                 int w = outW.get(ValueLayout.JAVA_INT, 0);
@@ -115,25 +139,21 @@ public final class RemoteVideoManager {
                 }
             }
 
-            // Fallback to RGBA decoder if YUV420 is unavailable or frame format requires it.
+            // Fallback to RGBA decoder reading straight from off-heap MemorySegment (no heapScratch copy).
             int bytes = api.videoDecodeRgbaForPeer(senderId, encoded, outW, outH, rgbaBuf, MAX_DECODE_PIXELS);
             if (bytes <= 0) return;
             int w = outW.get(ValueLayout.JAVA_INT, 0);
             int h = outH.get(ValueLayout.JAVA_INT, 0);
             if (w <= 0 || h <= 0 || w * h * 4 > bytes) return;
-            MemorySegment.copy(rgbaBuf, ValueLayout.JAVA_BYTE, 0, heapScratch, 0, bytes);
 
             ensureTexture(pv, senderId, w, h);
             NativeImage img = pv.texture.pixels();
             if (img == null) return;
-            int i = 0;
+            long off = 0L;
             for (int y = 0; y < h; y++) {
                 for (int x = 0; x < w; x++) {
-                    int r = heapScratch[i++] & 0xFF;
-                    int g = heapScratch[i++] & 0xFF;
-                    int b = heapScratch[i++] & 0xFF;
-                    int a = heapScratch[i++] & 0xFF;
-                    img.setPixelABGR(x, y, (a << 24) | (b << 16) | (g << 8) | r);
+                    img.setPixelABGR(x, y, rgbaBuf.get(ValueLayout.JAVA_INT_UNALIGNED, off));
+                    off += 4L;
                 }
             }
             pv.texture.upload();

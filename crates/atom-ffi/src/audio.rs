@@ -433,6 +433,32 @@ pub unsafe extern "C" fn atom_loopback_remove_peer(
     })
 }
 
+/// Smooths per-peer acoustic occlusion and reverb targets using exponential attack/release curves.
+///
+/// # Safety
+/// `out_occ` and `out_rev` must be valid for writes of one `f32`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn atom_audio_smooth_acoustics(
+    prev_occ: f32,
+    target_occ: f32,
+    prev_rev: f32,
+    target_rev: f32,
+    dt_ms: f32,
+    out_occ: *mut f32,
+    out_rev: *mut f32,
+) {
+    ffi_guard_void(|| {
+        if out_occ.is_null() || out_rev.is_null() {
+            return;
+        }
+        let (occ, rev) = atom_audio::dsp::smooth_acoustics(prev_occ, target_occ, prev_rev, target_rev, dt_ms);
+        unsafe {
+            *out_occ = occ;
+            *out_rev = rev;
+        }
+    });
+}
+
 /// # Safety
 /// `handle` must be null or a valid pointer returned by `atom_loopback_start` (called once).
 #[unsafe(no_mangle)]

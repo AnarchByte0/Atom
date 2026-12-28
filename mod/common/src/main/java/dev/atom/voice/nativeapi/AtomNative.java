@@ -50,7 +50,9 @@ public final class AtomNative {
     private final MethodHandle videoEncodeScaledRgba;
     private final MethodHandle videoDecodeRgba;
     private final MethodHandle videoDecodeRgbaForPeer;
+    private final MethodHandle videoDecodeAbgrForPeer;
     private final MethodHandle videoDecodeYuv420ForPeer;
+    private final MethodHandle audioSmoothAcoustics;
     private final MethodHandle videoRemoveDecoder;
     private final MethodHandle cameraRequestKeyframe;
     private final MethodHandle cameraStop;
@@ -187,6 +189,12 @@ public final class AtomNative {
         this.videoDecodeRgbaForPeer = downcall("atom_video_decode_rgba_for_peer",
                 FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.JAVA_SHORT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG,
                         ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG));
+        this.videoDecodeAbgrForPeer = optionalDowncall("atom_video_decode_abgr_for_peer",
+                FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.JAVA_SHORT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG,
+                        ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG));
+        this.audioSmoothAcoustics = optionalDowncall("atom_audio_smooth_acoustics",
+                FunctionDescriptor.ofVoid(ValueLayout.JAVA_FLOAT, ValueLayout.JAVA_FLOAT, ValueLayout.JAVA_FLOAT,
+                        ValueLayout.JAVA_FLOAT, ValueLayout.JAVA_FLOAT, ValueLayout.ADDRESS, ValueLayout.ADDRESS));
         this.videoDecodeYuv420ForPeer = downcall("atom_video_decode_yuv420_for_peer",
                 FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.JAVA_SHORT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG,
                         ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG));
@@ -796,6 +804,39 @@ public final class AtomNative {
         try (Arena arena = Arena.ofConfined()) {
             MemorySegment in = arena.allocateFrom(ValueLayout.JAVA_BYTE, encoded);
             return (int) videoDecodeRgba.invokeExact(in, (long) encoded.length, outW, outH, outRgba, outCap);
+        }
+    }
+
+    public int videoDecodeAbgrForPeer(
+            int senderId,
+            byte[] encoded,
+            MemorySegment outW,
+            MemorySegment outH,
+            MemorySegment outAbgr,
+            long outCap
+    ) throws Throwable {
+        if (videoDecodeAbgrForPeer == null) return 0;
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment in = arena.allocateFrom(ValueLayout.JAVA_BYTE, encoded);
+            return (int) videoDecodeAbgrForPeer.invokeExact((short) senderId, in, (long) encoded.length, outW, outH, outAbgr, outCap);
+        }
+    }
+
+    public boolean smoothAcoustics(
+            float prevOcc,
+            float targetOcc,
+            float prevRev,
+            float targetRev,
+            float dtMs,
+            MemorySegment outOcc,
+            MemorySegment outRev
+    ) {
+        if (audioSmoothAcoustics == null) return false;
+        try {
+            audioSmoothAcoustics.invokeExact(prevOcc, targetOcc, prevRev, targetRev, dtMs, outOcc, outRev);
+            return true;
+        } catch (Throwable t) {
+            return false;
         }
     }
 

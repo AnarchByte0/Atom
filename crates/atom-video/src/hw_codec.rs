@@ -80,6 +80,56 @@ pub fn detect_hw_backend() -> HwVideoBackend {
     }
 }
 
+/// Converts RGBA8888 bytes to packed little-endian ABGR (`0xAABBGGRR`, native `NativeImage` order) in-place.
+/// Actually on little-endian hosts `R, G, B, A` bytes ALREADY represent `0xAABBGGRR` as a `u32`,
+/// so this helper normalizes alpha to opaque when needed and ensures 4-byte aligned copy semantics.
+pub fn rgba_to_abgr_in_place(buf: &mut [u8]) {
+    for px in buf.as_chunks_mut::<4>().0 {
+        if px[3] == 0 {
+            px[3] = 0xFF;
+        }
+    }
+}
+
+/// Fast fixed-point BT.601 planar YUV420p (I420) -> packed little-endian ABGR (`0xAABBGGRR` = `[R, G, B, 255]`).
+/// Returns total bytes written (`w * h * 4`), or `0` if buffers are too small.
+pub fn yuv420_to_abgr_fast(w: u32, h: u32, yuv: &[u8], out_abgr: &mut [u8]) -> usize {
+    let w = w as usize;
+    let h = h as usize;
+    let cw = w.div_ceil(2);
+    let ch = h.div_ceil(2);
+    let y_len = w * h;
+    let uv_len = cw * ch;
+    let out_len = y_len * 4;
+    if w == 0 || h == 0 || yuv.len() < y_len + uv_len * 2 || out_abgr.len() < out_len {
+        return 0;
+    }
+    let y_plane = &yuv[..y_len];
+    let u_plane = &yuv[y_len..y_len + uv_len];
+    let v_plane = &yuv[y_len + uv_len..y_len + uv_len * 2];
+
+    for py in 0..h {
+        let y_row = py * w;
+        let c_row = (py >> 1) * cw;
+        let out_row = py * w * 4;
+        for px in 0..w {
+            let y = (y_plane[y_row + px] as i32 - 16).max(0) * 298 + 128;
+            let c_idx = c_row + (px >> 1);
+            let u = u_plane[c_idx] as i32 - 128;
+            let v = v_plane[c_idx] as i32 - 128;
+            let r = ((y + 409 * v) >> 8).clamp(0, 255) as u8;
+            let g = ((y - 100 * u - 208 * v) >> 8).clamp(0, 255) as u8;
+            let b = ((y + 516 * u) >> 8).clamp(0, 255) as u8;
+            let o = out_row + px * 4;
+            out_abgr[o] = r;
+            out_abgr[o + 1] = g;
+            out_abgr[o + 2] = b;
+            out_abgr[o + 3] = 255;
+        }
+    }
+    out_len
+}
+
 /// Fast fixed-point BT.601 RGBA -> planar YUV420p converter (zero allocation when `out_yuv` is reused).
 pub fn rgba_to_yuv420_fast(w: u32, h: u32, rgba: &[u8], out_yuv: &mut Vec<u8>) {
     let w = (w & !1) as usize;
@@ -412,5 +462,13 @@ mod tests {
         assert_eq!(yuv.len(), (w * h * 3 / 2) as usize);
         let y_expected = ((66 * 30 + 129 * 180 + 25 * 90 + 128) >> 8) + 16;
         assert_eq!(yuv[0], y_expected as u8);
+
+        let mut abgr = vec![0u8; rgba.len()];
+        let written = yuv420_to_abgr_fast(w, h, &yuv, &mut abgr);
+        assert_eq!(written, rgba.len());
+        assert_eq!(abgr[3], 255);
+        assert!((abgr[0] as i32 - 30).abs() <= 4);
+        assert!((abgr[1] as i32 - 180).abs() <= 4);
+        assert!((abgr[2] as i32 - 90).abs() <= 4);
     }
 }

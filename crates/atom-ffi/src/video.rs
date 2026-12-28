@@ -271,6 +271,50 @@ pub unsafe extern "C" fn atom_video_encode_scaled_rgba(
 /// # Safety
 /// All pointers must be valid.
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn atom_video_decode_abgr_for_peer(
+    sender_id: u16,
+    data_ptr: *const u8,
+    data_len: usize,
+    out_w: *mut u32,
+    out_h: *mut u32,
+    out_abgr: *mut u8,
+    out_cap: usize,
+) -> i32 {
+    ffi_guard(|| {
+        if data_ptr.is_null() || out_w.is_null() || out_h.is_null() || out_abgr.is_null() {
+            return AtomStatus::NullPtr as i32;
+        }
+        let data = unsafe { std::slice::from_raw_parts(data_ptr, data_len) };
+        let decoded = if data.first() == Some(&CompactYuvCodec::MAGIC) {
+            CompactYuvCodec::decode_to_rgba(data)
+        } else {
+            peer_h264_decoders()
+                .lock()
+                .ok()
+                .and_then(|mut map| map.entry(sender_id).or_default().decode_to_rgba(data))
+        };
+        let Some((w, h, mut abgr)) = decoded else {
+            return AtomStatus::InvalidArg as i32;
+        };
+        if abgr.len() > out_cap {
+            return AtomStatus::BufferTooSmall as i32;
+        }
+        atom_video::rgba_to_abgr_in_place(&mut abgr);
+        unsafe {
+            *out_w = w;
+            *out_h = h;
+            ptr::copy_nonoverlapping(abgr.as_ptr(), out_abgr, abgr.len());
+        }
+        abgr.len() as i32
+    })
+}
+
+/// Decodes an incoming video packet using an independent per-sender decoder (prevents DPB corruption
+/// when multiple remote players stream H.264 concurrently).
+///
+/// # Safety
+/// All pointers must be non-null and valid for the specified lengths.
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn atom_video_decode_rgba_for_peer(
     sender_id: u16,
     data_ptr: *const u8,

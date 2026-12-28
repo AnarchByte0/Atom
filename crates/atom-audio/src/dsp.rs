@@ -585,6 +585,27 @@ impl UiAnimState {
     }
 }
 
+/// Exponentially smooths per-peer acoustic occlusion & reverb targets without zipper noise.
+/// `dt_ms` is clamped to `[0.0, 250.0]` ms so tab-switches never overshoot.
+pub fn smooth_acoustics(
+    prev_occ: f32,
+    target_occ: f32,
+    prev_rev: f32,
+    target_rev: f32,
+    dt_ms: f32,
+) -> (f32, f32) {
+    let dt = dt_ms.clamp(0.0, 250.0);
+    let t_occ = target_occ.clamp(0.0, 1.0);
+    let t_rev = target_rev.clamp(0.0, 1.0);
+    let tau_occ = if t_occ > prev_occ { 45.0 } else { 110.0 };
+    let tau_rev = if t_rev > prev_rev { 80.0 } else { 180.0 };
+    let a_occ = 1.0 - (-dt / tau_occ).exp();
+    let a_rev = 1.0 - (-dt / tau_rev).exp();
+    let occ = (prev_occ + (t_occ - prev_occ) * a_occ).clamp(0.0, 1.0);
+    let rev = (prev_rev + (t_rev - prev_rev) * a_rev).clamp(0.0, 1.0);
+    (occ, rev)
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
@@ -716,5 +737,15 @@ mod tests {
             max_delta < 0.12,
             "frame boundary had click jump: {max_delta} (boundary={boundary})"
         );
+    }
+
+    #[test]
+    fn smooth_acoustics_converges_without_overshoot() {
+        let (occ1, rev1) = super::smooth_acoustics(0.0, 1.0, 0.0, 0.8, 50.0);
+        assert!(occ1 > 0.5 && occ1 <= 1.0);
+        assert!(rev1 > 0.3 && rev1 <= 0.8);
+        let (occ2, rev2) = super::smooth_acoustics(occ1, 0.0, rev1, 0.0, 50.0);
+        assert!(occ2 >= 0.0 && occ2 < occ1);
+        assert!(rev2 >= 0.0 && rev2 < rev1);
     }
 }
