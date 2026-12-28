@@ -1,13 +1,11 @@
 use crate::{BackendKind, CompatError, IncomingVoice, OutgoingVoice, TransportBackend};
-use aes_gcm::aead::{Aead, KeyInit};
-use aes_gcm::{Aes128Gcm, Key, Nonce};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-/// Plasmo Voice v2 UDP magic (`0x4E9004E9`).
+/// Plasmo Voice v2 UDP magic (`1318061289` = `0x4E9004E9`).
 pub const PLASMO_MAGIC: u32 = 0x4E90_04E9;
-pub const MAX_PLASMO_OPUS_LEN: usize = 1024;
-const NONCE_LEN: usize = 12;
+pub const MAX_PLASMO_OPUS_LEN: usize = 2048;
+/// Plaintext header: `magic(4B BE) | type(u8) | secret(16B UUID) | timestamp_ms(i64 BE)`.
+pub const PLASMO_UDP_HEADER_LEN: usize = 4 + 1 + 16 + 8;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
@@ -38,69 +36,49 @@ pub struct PlasmoSessionConfig {
     pub secret_uuid: [u8; 16],
 }
 
-/// Plasmo Voice v2 AES-128-GCM UDP transport backend.
-/// Wire layout: `[MAGIC(4B BE)=0x4E9004E9 | nonce(12B) | AES128-GCM(type | payload)]`.
+/// Plasmo Voice 2.2.2 wire-accurate UDP transport backend matching
+/// `su.plo.voice.proto.packets.udp.PacketUdpCodec`:
+/// `[magic(4B BE)=0x4E9004E9 | type(u8) | secret(16B UUID) | timestamp_ms(i64 BE) | payload]`.
 pub struct PlasmoCompatBackend {
     pub config: PlasmoSessionConfig,
-    cipher: Aes128Gcm,
-    nonce_counter: AtomicU64,
 }
 
 impl PlasmoCompatBackend {
     pub fn new(config: PlasmoSessionConfig) -> Self {
-        let key = Key::<Aes128Gcm>::from(config.secret_uuid);
-        let cipher = Aes128Gcm::new(&key);
-        Self {
-            config,
-            cipher,
-            nonce_counter: AtomicU64::new(1),
-        }
+        Self { config }
     }
 
-    fn next_nonce(&self) -> [u8; NONCE_LEN] {
-        let ctr = self.nonce_counter.fetch_add(1, Ordering::Relaxed);
-        let nanos = SystemTime::now()
+    fn now_ms() -> i64 {
+        SystemTime::now()
             .duration_since(UNIX_EPOCH)
-            .map(|d| d.as_nanos() as u64)
-            .unwrap_or(0);
-        let mut iv = [0u8; NONCE_LEN];
-        iv[..4].copy_from_slice(&(nanos as u32).to_be_bytes());
-        iv[4..12].copy_from_slice(&ctr.to_be_bytes());
-        iv
+            .map(|d| d.as_millis() as i64)
+            .unwrap_or(0)
     }
 
-    fn encrypt(&self, plaintext: &[u8]) -> Result<Vec<u8>, CompatError> {
-        let iv = self.next_nonce();
-        let nonce = Nonce::from(iv);
-        let ct = self
-            .cipher
-            .encrypt(&nonce, plaintext)
-            .map_err(|_| CompatError::InvalidVersion(0xAE))?;
-        let mut out = Vec::with_capacity(4 + NONCE_LEN + ct.len());
+    fn write_header(&self, pkt_type: PlasmoPacketType, out: &mut Vec<u8>) {
         out.extend_from_slice(&PLASMO_MAGIC.to_be_bytes());
-        out.extend_from_slice(&iv);
-        out.extend_from_slice(&ct);
-        Ok(out)
+        out.push(pkt_type as u8);
+        out.extend_from_slice(&self.config.secret_uuid);
+        out.extend_from_slice(&Self::now_ms().to_be_bytes());
     }
 
-    fn decrypt(&self, raw: &[u8]) -> Result<Vec<u8>, CompatError> {
-        if raw.len() < 4 + NONCE_LEN + 16 {
-            return Err(CompatError::TooShort {
-                got: raw.len(),
-                min: 4 + NONCE_LEN + 16,
-            });
-        }
-        let magic = u32::from_be_bytes(raw[..4].try_into().unwrap());
-        if magic != PLASMO_MAGIC {
-            return Err(CompatError::InvalidVersion(raw[0]));
-        }
-        let nonce_arr: [u8; NONCE_LEN] = raw[4..4 + NONCE_LEN]
-            .try_into()
-            .map_err(|_| CompatError::InvalidVersion(0xAD))?;
-        let nonce = Nonce::from(nonce_arr);
-        self.cipher
-            .decrypt(&nonce, &raw[4 + NONCE_LEN..])
-            .map_err(|_| CompatError::InvalidVersion(0xAD))
+    /// Encodes a `SourceAudioPacket` (`type = 3`, S2C) for unit/integration testing.
+    pub fn encode_source_audio_for_test(
+        &self,
+        source_id: [u8; 16],
+        sequence: u64,
+        distance: i16,
+        opus_payload: &[u8],
+    ) -> Vec<u8> {
+        let mut out = Vec::with_capacity(PLASMO_UDP_HEADER_LEN + 8 + 4 + opus_payload.len() + 19);
+        self.write_header(PlasmoPacketType::SourceAudio, &mut out);
+        out.extend_from_slice(&(sequence as i64).to_be_bytes());
+        out.extend_from_slice(&(opus_payload.len() as i32).to_be_bytes());
+        out.extend_from_slice(opus_payload);
+        out.extend_from_slice(&source_id);
+        out.push(0); // sourceState
+        out.extend_from_slice(&distance.to_be_bytes());
+        out
     }
 }
 
@@ -116,58 +94,109 @@ impl TransportBackend for PlasmoCompatBackend {
                 max: MAX_PLASMO_OPUS_LEN,
             });
         }
-        let mut plain = Vec::with_capacity(27 + frame.opus_payload.len());
-        plain.push(PlasmoPacketType::PlayerAudio as u8);
-        plain.extend_from_slice(&self.config.player_uuid);
-        plain.extend_from_slice(&frame.sequence.to_be_bytes());
-        plain.extend_from_slice(&(frame.opus_payload.len() as u16).to_be_bytes());
-        plain.extend_from_slice(&frame.opus_payload);
-        self.encrypt(&plain)
+        // PlayerAudioPacket (type = 2, C2S):
+        // [seq(i64 BE) | data_len(i32 BE) | data | activation_id(16B UUID) | distance(i16 BE) | stereo(u8)]
+        let mut out = Vec::with_capacity(PLASMO_UDP_HEADER_LEN + 8 + 4 + frame.opus_payload.len() + 19);
+        self.write_header(PlasmoPacketType::PlayerAudio, &mut out);
+        out.extend_from_slice(&(frame.sequence as i64).to_be_bytes());
+        out.extend_from_slice(&(frame.opus_payload.len() as i32).to_be_bytes());
+        out.extend_from_slice(&frame.opus_payload);
+        out.extend_from_slice(&self.config.player_uuid); // proximity activation ID fallback
+        let distance: i16 = if frame.whispering { 16 } else { 48 };
+        out.extend_from_slice(&distance.to_be_bytes());
+        out.push(0); // mono
+        Ok(out)
     }
 
     fn decode_packet(&mut self, raw: &[u8]) -> Result<Option<IncomingVoice>, CompatError> {
-        let plain = self.decrypt(raw)?;
-        if plain.is_empty() {
-            return Err(CompatError::TooShort { got: 0, min: 1 });
+        if raw.len() < PLASMO_UDP_HEADER_LEN {
+            return Err(CompatError::TooShort {
+                got: raw.len(),
+                min: PLASMO_UDP_HEADER_LEN,
+            });
         }
-        let pkt_type = PlasmoPacketType::try_from(plain[0])?;
+        let magic = u32::from_be_bytes(raw[..4].try_into().unwrap());
+        if magic != PLASMO_MAGIC {
+            return Err(CompatError::InvalidVersion(raw[0]));
+        }
+        let pkt_type = PlasmoPacketType::try_from(raw[4])?;
+        let payload = &raw[PLASMO_UDP_HEADER_LEN..];
+
         match pkt_type {
             PlasmoPacketType::Ping | PlasmoPacketType::SelfAudioInfo => Ok(None),
-            PlasmoPacketType::PlayerAudio | PlasmoPacketType::SourceAudio => {
-                const HDR_LEN: usize = 27;
-                if plain.len() < HDR_LEN {
+            PlasmoPacketType::PlayerAudio => {
+                // [seq(i64 BE) | data_len(i32 BE) | data | activation_id(16B) | distance(i16 BE) | stereo(u8)]
+                if payload.len() < 12 {
                     return Err(CompatError::TooShort {
-                        got: plain.len(),
-                        min: HDR_LEN,
+                        got: payload.len(),
+                        min: 12,
                     });
                 }
-                let mut sender_uuid = [0u8; 16];
-                sender_uuid.copy_from_slice(&plain[1..17]);
-                let sequence = u64::from_be_bytes(plain[17..25].try_into().unwrap());
-                let opus_len = u16::from_be_bytes([plain[25], plain[26]]) as usize;
-                if plain.len() < HDR_LEN + opus_len {
+                let sequence = i64::from_be_bytes(payload[..8].try_into().unwrap()) as u64;
+                let data_len = i32::from_be_bytes(payload[8..12].try_into().unwrap()).max(0) as usize;
+                let min_len = 12 + data_len + 19;
+                if payload.len() < min_len {
                     return Err(CompatError::TooShort {
-                        got: plain.len(),
-                        min: HDR_LEN + opus_len,
+                        got: payload.len(),
+                        min: min_len,
                     });
                 }
+                let opus_payload = payload[12..12 + data_len].to_vec();
+                let mut activation_id = [0u8; 16];
+                activation_id.copy_from_slice(&payload[12 + data_len..12 + data_len + 16]);
+                let dist_off = 12 + data_len + 16;
+                let dist_raw = i16::from_be_bytes([payload[dist_off], payload[dist_off + 1]]);
+                let distance = (dist_raw > 0).then_some(dist_raw as f32);
                 Ok(Some(IncomingVoice {
-                    sender_uuid,
+                    sender_uuid: activation_id,
+                    sequence,
+                    whispering: dist_raw > 0 && dist_raw <= 16,
+                    distance,
+                    position: None,
+                    opus_payload,
+                }))
+            }
+            PlasmoPacketType::SourceAudio => {
+                // [seq(i64 BE) | data_len(i32 BE) | data | source_id(16B) | source_state(u8) | distance(i16 BE)]
+                if payload.len() < 12 {
+                    return Err(CompatError::TooShort {
+                        got: payload.len(),
+                        min: 12,
+                    });
+                }
+                let sequence = i64::from_be_bytes(payload[..8].try_into().unwrap()) as u64;
+                let data_len = i32::from_be_bytes(payload[8..12].try_into().unwrap()).max(0) as usize;
+                let min_len = 12 + data_len + 19;
+                if payload.len() < min_len {
+                    return Err(CompatError::TooShort {
+                        got: payload.len(),
+                        min: min_len,
+                    });
+                }
+                let opus_payload = payload[12..12 + data_len].to_vec();
+                let mut source_id = [0u8; 16];
+                source_id.copy_from_slice(&payload[12 + data_len..12 + data_len + 16]);
+                let dist_off = 12 + data_len + 17; // skip sourceState (1B)
+                let dist_raw = i16::from_be_bytes([payload[dist_off], payload[dist_off + 1]]);
+                let distance = (dist_raw > 0).then_some(dist_raw as f32);
+                Ok(Some(IncomingVoice {
+                    sender_uuid: source_id,
                     sequence,
                     whispering: false,
-                    distance: None,
+                    distance,
                     position: None,
-                    opus_payload: plain[HDR_LEN..HDR_LEN + opus_len].to_vec(),
+                    opus_payload,
                 }))
             }
         }
     }
 
     fn encode_keepalive(&mut self) -> Result<Vec<u8>, CompatError> {
-        let mut plain = Vec::with_capacity(17);
-        plain.push(PlasmoPacketType::Ping as u8);
-        plain.extend_from_slice(&self.config.secret_uuid);
-        self.encrypt(&plain)
+        // PingPacket (type = 1): [time_ms(i64 BE)]
+        let mut out = Vec::with_capacity(PLASMO_UDP_HEADER_LEN + 8);
+        self.write_header(PlasmoPacketType::Ping, &mut out);
+        out.extend_from_slice(&Self::now_ms().to_be_bytes());
+        Ok(out)
     }
 }
 

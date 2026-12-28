@@ -1426,6 +1426,11 @@ public final class AtomFabricMod implements ClientModInitializer {
         }
         if (compatClientHandle.equals(MemorySegment.NULL) && packet != null && packet.raw() != null) {
             byte[] raw = packet.raw();
+            // Reply to Plasmo Voice 2.2.2 PlayerInfoRequestPacket (PacketTcpCodec ID = 0x02)
+            if (raw.length >= 1 && raw[0] == 0x02) {
+                CompatPayloads.sendPlasmoPlayerInfo();
+                return;
+            }
             Minecraft mc = Minecraft.getInstance();
             try {
                 String host = resolveServerHost(mc);

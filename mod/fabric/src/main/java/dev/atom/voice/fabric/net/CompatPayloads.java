@@ -58,8 +58,8 @@ public final class CompatPayloads {
     public static void sendPlasmoPlayerInfo() {
         if (!canSendPlasmo()) return;
         try {
-            // Minimal Plasmo Voice v2 client info handshake frame on `plasmo:voice/v2`
-            ClientPlayNetworking.send(new PlasmoV2Payload(new byte[]{0x01, 0x00, 0x02}));
+            ClientPlayNetworking.send(new PlasmoV2Payload(
+                    dev.atom.voice.net.AtomHandshake.buildPlasmoPlayerInfoPacket("26.4.1")));
         } catch (Throwable ignored) {}
     }
 

@@ -188,19 +188,13 @@ fn compat_udp_client_plasmo_v2_live_loopback() {
     assert_eq!(rx_on_srv.sender_uuid, [0x11; 16]);
     assert_eq!(rx_on_srv.opus_payload, tx_opus);
 
-    // 3) Audio RX from server -> client polls exact sender + Opus payload
-    let mut other_srv = PlasmoCompatBackend::new(PlasmoSessionConfig {
+    // 3) SourceAudioPacket (type = 3, S2C) from server -> client polls exact source + Opus payload
+    let srv_backend_rx = PlasmoCompatBackend::new(PlasmoSessionConfig {
         player_uuid: [0x33; 16],
         secret_uuid: [0x22; 16],
     });
     let rx_opus = vec![0xAB, 0xCD, 0xEF];
-    let wire = other_srv
-        .encode_audio(&OutgoingVoice {
-            sequence: 55,
-            whispering: false,
-            opus_payload: rx_opus.clone(),
-        })
-        .unwrap();
+    let wire = srv_backend_rx.encode_source_audio_for_test([0x33; 16], 55, 32, &rx_opus);
     server.send_to(&wire, src).unwrap();
 
     let mut got = None;
@@ -211,8 +205,9 @@ fn compat_udp_client_plasmo_v2_live_loopback() {
         }
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
-    let v = got.expect("expected Plasmo Voice v2 audio frame");
+    let v = got.expect("expected Plasmo Voice 2.2.2 SourceAudioPacket frame");
     assert_eq!(v.sender_uuid, [0x33; 16]);
     assert_eq!(v.sequence, 55);
+    assert_eq!(v.distance, Some(32.0));
     assert_eq!(v.opus_payload, rx_opus);
 }

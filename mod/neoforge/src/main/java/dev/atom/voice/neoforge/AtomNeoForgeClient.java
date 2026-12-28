@@ -161,7 +161,8 @@ public final class AtomNeoForgeClient {
                     conn.send(new ServerboundCustomPayloadPacket(new SvcRequestSecretPayload(20)));
                 }
                 if (!net.neoforged.fml.ModList.get().isLoaded("plasmovoice")) {
-                    conn.send(new ServerboundCustomPayloadPacket(new PlasmoV2Payload(new byte[]{0x01, 0x00, 0x02})));
+                    conn.send(new ServerboundCustomPayloadPacket(new PlasmoV2Payload(
+                            AtomHandshake.buildPlasmoPlayerInfoPacket("26.4.1"))));
                 }
             }
         } catch (Throwable ignored) {}
@@ -781,6 +782,16 @@ public final class AtomNeoForgeClient {
             return;
         }
         byte[] raw = packet.raw();
+        if (raw.length >= 1 && raw[0] == 0x02) {
+            try {
+                var conn = Minecraft.getInstance().getConnection();
+                if (conn != null) {
+                    conn.send(new ServerboundCustomPayloadPacket(new PlasmoV2Payload(
+                            AtomHandshake.buildPlasmoPlayerInfoPacket("26.4.1"))));
+                }
+            } catch (Throwable ignored) {}
+            return;
+        }
         try {
             String host = "127.0.0.1";
             ServerData data = Minecraft.getInstance().getCurrentServer();
