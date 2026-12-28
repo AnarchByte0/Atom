@@ -97,8 +97,18 @@ public final class AtomSmokeTest {
                 throw new AssertionError("Expected SecurityException on tampered SHA-256");
             }
 
+            Path oldVersionDir = tempCache.resolve("0.0.1").resolve(platform.id());
+            Files.createDirectories(oldVersionDir);
+            Files.writeString(oldVersionDir.resolve("old_module.bin"), "stale");
+
             ModuleManifest manifest = mgr.fetchManifest();
             Path downloaded = mgr.ensureModule(manifest, GitHubModuleManager.MODULE_CORE, null);
+            if (Files.exists(tempCache.resolve("0.0.1"))) {
+                throw new AssertionError("Expected old module version 0.0.1 to be pruned from cache");
+            }
+            if (!Files.isRegularFile(downloaded)) {
+                throw new AssertionError("Expected current module version to remain cached");
+            }
             nativeApi = new AtomNative(downloaded);
             nativeApi.verifyAbiVersion();
 
@@ -255,6 +265,65 @@ public final class AtomSmokeTest {
             }
             if (mgrSrv.onPlayerDisconnect(u1, "Steve") == null) {
                 throw new AssertionError("Expected PeerKey(removed=true) on disconnect");
+            }
+
+            // 8. Verify SVC categories config, server broadcast/sculk config, /atom broadcast, and AtomVoiceClientApi
+            dev.atom.voice.config.AtomConfig cc = new dev.atom.voice.config.AtomConfig();
+            cc.customAudioVolume = 0.65f;
+            cc.setCategoryVolume("music_discs", 0.4f);
+            Path ccFile = tempCache.resolve("atom.properties");
+            cc.save(ccFile);
+            dev.atom.voice.config.AtomConfig cc2 = new dev.atom.voice.config.AtomConfig();
+            cc2.load(ccFile);
+            if (Math.abs(cc2.customAudioVolume - 0.65f) > 0.001f || Math.abs(cc2.categoryVolume("music_discs") - 0.4f) > 0.001f) {
+                throw new AssertionError("AtomConfig customAudioVolume/categoryVolumes roundtrip failed");
+            }
+
+            sCfg.allowBroadcast = false;
+            sCfg.sculkActivation = true;
+            sCfg.save(cfgFile);
+            AtomServerConfig sCfg3 = new AtomServerConfig();
+            sCfg3.load(cfgFile);
+            if (sCfg3.allowBroadcast || !sCfg3.sculkActivation) {
+                throw new AssertionError("AtomServerConfig allowBroadcast/sculkActivation roundtrip failed");
+            }
+
+            java.util.UUID bcUser = java.util.UUID.randomUUID();
+            boolean bcOn = mgrSrv.toggleBroadcast(bcUser);
+            if (!bcOn || !mgrSrv.isBroadcasting(bcUser) || mgrSrv.effectiveVoiceRadius(500, 0, 500) < 9000.0) {
+                throw new AssertionError("Broadcast zone enable failed");
+            }
+            boolean bcOff = mgrSrv.toggleBroadcast(bcUser);
+            if (bcOff || mgrSrv.isBroadcasting(bcUser)) {
+                throw new AssertionError("Broadcast zone disable failed");
+            }
+            mgrSrv.config().allowBroadcast = true;
+            boolean cmdOk = dev.atom.voice.server.AtomServerCommands.execute(mgrSrv, new dev.atom.voice.server.AtomServerCommands.PlatformAdapter() {
+                @Override public java.util.UUID senderUuid() { return bcUser; }
+                @Override public String senderName() { return "Admin"; }
+                @Override public boolean isAdmin() { return true; }
+                @Override public double[] senderPosition() { return new double[]{0, 64, 0}; }
+                @Override public java.util.UUID findOnlinePlayerUuid(String name) { return null; }
+                @Override public String findOnlinePlayerName(java.util.UUID uuid) { return null; }
+                @Override public void sendFeedback(String message, boolean broadcastToOps) {}
+                @Override public void sendError(String message) { throw new AssertionError("Unexpected command error: " + message); }
+                @Override public void sendToPlayer(java.util.UUID playerUuid, String message) {}
+            }, new String[]{"broadcast"});
+            if (!cmdOk || !mgrSrv.isBroadcasting(bcUser)) {
+                throw new AssertionError("/atom broadcast command failed");
+            }
+            mgrSrv.toggleBroadcast(bcUser);
+
+            if (!"NONE".equals(dev.atom.voice.api.AtomVoiceClientApi.activeProtocol())) {
+                throw new AssertionError("Expected unbound AtomVoiceClientApi protocol NONE");
+            }
+            java.util.concurrent.atomic.AtomicBoolean heardEvt = new java.util.concurrent.atomic.AtomicBoolean(false);
+            dev.atom.voice.api.AtomVoiceClientApi.registerSpeakingListener((id, sp) -> {
+                if (bcUser.equals(id) && sp) heardEvt.set(true);
+            });
+            dev.atom.voice.api.AtomVoiceClientApi.notifySpeakingState(bcUser, true);
+            if (!heardEvt.get()) {
+                throw new AssertionError("AtomVoiceClientApi speaking listener did not fire");
             }
 
             AtomNative.ClientStats c2Stats = nativeApi.clientStats(c2);

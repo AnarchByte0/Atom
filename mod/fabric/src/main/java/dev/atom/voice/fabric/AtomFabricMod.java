@@ -2,6 +2,7 @@ package dev.atom.voice.fabric;
 
 import com.mojang.blaze3d.platform.InputConstants;
 import dev.atom.voice.AtomClientCore;
+import dev.atom.voice.api.AtomVoiceClientApi;
 import dev.atom.voice.audio.AtomSpatialMath;
 import dev.atom.voice.config.AtomConfig;
 import dev.atom.voice.config.AtomMigration;
@@ -98,6 +99,7 @@ public final class AtomFabricMod implements ClientModInitializer {
     private int handshakeAttempts = 0;
     private final Map<Integer, UUID> compatUuidByPeer = new HashMap<>();
     private final Map<UUID, AtomGroupState.GroupInfo> svcGroups = new LinkedHashMap<>();
+    private final Map<String, CompatPayloads.SvcAddCategoryPayload> svcCategories = new LinkedHashMap<>();
     private final Map<UUID, UUID> svcPlayerGroups = new HashMap<>();
     private final java.util.Set<UUID> atomGroupMembers = new java.util.HashSet<>();
     private UUID svcActiveGroupId = null;
@@ -222,8 +224,36 @@ public final class AtomFabricMod implements ClientModInitializer {
                 this::onSvcRemoveGroup,
                 this::onSvcJoinedGroup,
                 this::onSvcPlayerStates,
-                this::onPlasmoPacket
+                this::onPlasmoPacket,
+                cat -> {
+                    if (cat != null && cat.id() != null && !cat.id().isBlank()) {
+                        svcCategories.put(cat.id(), cat);
+                    }
+                },
+                rem -> {
+                    if (rem != null && rem.id() != null) {
+                        svcCategories.remove(rem.id());
+                    }
+                }
         );
+
+        AtomVoiceClientApi.bindProvider(new AtomVoiceClientApi.Provider() {
+            @Override public boolean isConnected() { return isVoiceConnected(); }
+            @Override public String activeProtocol() { return client != null ? client.hud.activeProtocol : "NONE"; }
+            @Override public boolean isLocalMuted() { return client != null && client.hud.micMuted; }
+            @Override public boolean isLocalDeafened() { return client != null && client.hud.deafened; }
+            @Override public boolean isLocalSpeaking() { return isSpeaking(); }
+            @Override public float localVoiceLevel() { return pollLiveVuLevel(); }
+            @Override public boolean isPlayerSpeaking(UUID playerUuid) {
+                Long until = remoteSpeakingUntilMs.get(playerUuid);
+                return until != null && System.currentTimeMillis() <= until;
+            }
+            @Override public boolean isPlayerConnected(UUID playerUuid) { return isPlayerVoiceConnected(playerUuid); }
+            @Override public String activeGroupName() {
+                AtomGroupState.GroupInfo g = groups.activeGroup();
+                return g != null ? g.name() : "";
+            }
+        });
 
         ClientPlayNetworking.registerGlobalReceiver(SessionInitPayload.TYPE, (payload, context) ->
                 context.client().execute(() -> onSessionInit(context.client(), payload)));
@@ -1490,6 +1520,7 @@ public final class AtomFabricMod implements ClientModInitializer {
         cachedOcclusionByPeer.clear();
         cachedRoomSize = 0f;
         svcGroups.clear();
+        svcCategories.clear();
         svcPlayerGroups.clear();
         atomGroupMembers.clear();
         svcActiveGroupId = null;
@@ -1786,6 +1817,11 @@ public final class AtomFabricMod implements ClientModInitializer {
             float elevDot = AtomSpatialMath.computeElevDot(dy, dist);
             float radius = compatRadiusByPeer.getOrDefault(peerId, svcVoiceChatDistance);
             float vol = AtomSpatialMath.computeDistanceFalloff(dist, radius, soundPhysics.attenuationFactor());
+            // Apply custom addon audio volume multiplier for SVC LocationSound packets
+            // (AudioPlayer music discs, goat horns, note blocks, radio speakers).
+            if (a.position() != null && a.position().length >= 3) {
+                vol *= config.customAudioVolume;
+            }
             float occ = cachedOcclusionByPeer.getOrDefault(peerId, 0f);
             float room = cachedRoomSize;
             api.loopbackSetPeerSpatial3d(loopbackHandle, peerId, vol * playerVol, pan, frontDot, elevDot, occ, room);

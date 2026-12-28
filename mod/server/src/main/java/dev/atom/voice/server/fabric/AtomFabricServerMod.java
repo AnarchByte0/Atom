@@ -32,6 +32,7 @@ import java.util.UUID;
 public final class AtomFabricServerMod implements ModInitializer {
     private final AtomServerSessionManager sessions = new AtomServerSessionManager();
     private int checkTickCounter = 0;
+    private int acousticTickCounter = 0;
 
     @Override
     public void onInitialize() {
@@ -44,6 +45,24 @@ public final class AtomFabricServerMod implements ModInitializer {
         ServerPlayConnectionEvents.JOIN.register((handler, sender, server) ->
                 sessions.onPlayerJoin(handler.player.getUUID()));
         ServerTickEvents.END_SERVER_TICK.register(server -> {
+            if (++acousticTickCounter >= 10) {
+                acousticTickCounter = 0;
+                if (!sessions.listZones().isEmpty()) {
+                    for (ServerPlayer sp : server.getPlayerList().getPlayers()) {
+                        sessions.updatePlayerPosition(sp.getUUID(), sp.getX(), sp.getY(), sp.getZ());
+                    }
+                }
+                if (sessions.config().sculkActivation) {
+                    for (UUID id : sessions.pollSpeakingPlayers(600)) {
+                        ServerPlayer sp = server.getPlayerList().getPlayer(id);
+                        if (sp != null && !sp.isShiftKeyDown()) {
+                            try {
+                                sp.gameEvent(net.minecraft.world.level.gameevent.GameEvent.RESONATE_10);
+                            } catch (Throwable ignored) {}
+                        }
+                    }
+                }
+            }
             if (++checkTickCounter < 40) return;
             checkTickCounter = 0;
             sessions.tickKeyRotation();
@@ -66,6 +85,10 @@ public final class AtomFabricServerMod implements ModInitializer {
                                                     sessions, fabricAdapter(ctx.getSource()),
                                                     target.getUUID(), target.getName().getString()) ? 1 : 0;
                                         }))));
+                dispatcher.register(Commands.literal("atom")
+                        .then(Commands.literal("broadcast")
+                                .executes(ctx -> AtomServerCommands.executeBroadcast(
+                                        sessions, fabricAdapter(ctx.getSource())) ? 1 : 0)));
                 dispatcher.register(Commands.literal("atom")
                         .requires(src -> {
                             ServerPlayer player = src.getPlayer();

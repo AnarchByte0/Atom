@@ -69,6 +69,8 @@ struct PeerState {
     group_id: u32,
     /// Active voice group type (`0 = Normal`, `1 = Open`, `2 = Isolated`).
     group_type: u8,
+    /// Server-side audio radius override in mm (`0` = default, `u32::MAX` = server-wide broadcast).
+    audio_radius_override_mm: u32,
     /// Pending sealed audio packets to coalesce and flush to this viewer (per-peer lock).
     pending_audio: parking_lot::Mutex<Vec<Vec<u8>>>,
 }
@@ -269,6 +271,7 @@ impl SfuServer {
                 muted: false,
                 group_id: 0,
                 group_type: 0,
+                audio_radius_override_mm: 0,
                 pending_audio: parking_lot::Mutex::new(Vec::new()),
             },
         );
@@ -295,6 +298,31 @@ impl SfuServer {
             peer.group_id = group_id;
             peer.group_type = group_type;
         }
+    }
+
+    /// Sets a server-side audio radius override in millimeters for a peer
+    /// (`0` = use client cutoff, `u32::MAX` = server-wide broadcast).
+    pub fn set_peer_audio_radius_mm(&self, sender_id: u16, radius_mm: u32) {
+        if let Some(peer) = self.inner.peers.write().get_mut(&sender_id) {
+            peer.audio_radius_override_mm = radius_mm;
+        }
+    }
+
+    /// Returns all non-muted peers that transmitted audio within the last `window_ms`.
+    pub fn poll_speaking_peers(&self, window_ms: u64) -> Vec<u16> {
+        let now_ms = self.inner.start_instant.elapsed().as_millis().max(1) as u64;
+        let peers = self.inner.peers.read();
+        peers
+            .values()
+            .filter(|p| {
+                if p.muted {
+                    return false;
+                }
+                let last = p.last_audio_ms.load(std::sync::atomic::Ordering::Relaxed);
+                last > 0 && now_ms.saturating_sub(last) <= window_ms
+            })
+            .map(|p| p.sender_id)
+            .collect()
     }
 
     pub fn remove_peer(&self, sender_id: u16) {
@@ -439,6 +467,7 @@ impl SfuServer {
                         sender.group_type,
                         viewer.group_id,
                         viewer.group_type,
+                        sender.audio_radius_override_mm,
                         viewer.visibility.get(&header.sender_id),
                     ) {
                         continue;
@@ -455,15 +484,20 @@ impl SfuServer {
 
         if needs_bind {
             let mut peers = self.inner.peers.write();
-            let (sender_group_id, sender_group_type) = if let Some(sender) = peers.get_mut(&header.sender_id) {
-                sender.addr = Some(src);
-                sender
-                    .last_audio_ms
-                    .store(now_ms, std::sync::atomic::Ordering::Relaxed);
-                (sender.group_id, sender.group_type)
-            } else {
-                (0, 0)
-            };
+            let (sender_group_id, sender_group_type, sender_radius_override_mm) =
+                if let Some(sender) = peers.get_mut(&header.sender_id) {
+                    sender.addr = Some(src);
+                    sender
+                        .last_audio_ms
+                        .store(now_ms, std::sync::atomic::Ordering::Relaxed);
+                    (
+                        sender.group_id,
+                        sender.group_type,
+                        sender.audio_radius_override_mm,
+                    )
+                } else {
+                    (0, 0, 0)
+                };
             let mut pool = self.inner.pool.lock();
             for (id, viewer) in peers.iter() {
                 if *id == header.sender_id || viewer.addr.is_none() {
@@ -474,6 +508,7 @@ impl SfuServer {
                     sender_group_type,
                     viewer.group_id,
                     viewer.group_type,
+                    sender_radius_override_mm,
                     viewer.visibility.get(&header.sender_id),
                 ) {
                     continue;
@@ -796,8 +831,12 @@ fn should_forward_audio(
     sender_group_type: u8,
     viewer_group_id: u32,
     viewer_group_type: u8,
+    sender_radius_override_mm: u32,
     vis: Option<&VisibilityEntry>,
 ) -> bool {
+    if sender_radius_override_mm == u32::MAX {
+        return true;
+    }
     if sender_group_id != 0 && sender_group_id == viewer_group_id {
         return true;
     }
@@ -807,18 +846,21 @@ fn should_forward_audio(
     if viewer_group_id != 0 && viewer_group_type == 2 {
         return false;
     }
-    audio_within_range(vis)
+    audio_within_range(vis, sender_radius_override_mm)
 }
 
 /// Whether audio from a sender should be forwarded to a viewer given the
 /// viewer's last visibility report for that sender. Conservative by design:
 /// unknown distance data always forwards, so filtering can never silence
 /// audio a client would actually play (client volume is 0 beyond its cutoff).
-fn audio_within_range(vis: Option<&VisibilityEntry>) -> bool {
+fn audio_within_range(vis: Option<&VisibilityEntry>, radius_override_mm: u32) -> bool {
     match vis {
         Some(vis) => {
-            vis.max_audio_dist_mm == 0
-                || vis.distance_mm <= vis.max_audio_dist_mm * 11 / 10
+            if vis.max_audio_dist_mm == 0 {
+                return true;
+            }
+            let effective_cutoff = vis.max_audio_dist_mm.max(radius_override_mm);
+            vis.distance_mm <= effective_cutoff.saturating_mul(11) / 10
         }
         None => true,
     }
@@ -861,12 +903,13 @@ mod tests {
 
     #[test]
     fn audio_distance_filter_is_conservative() {
-        assert!(audio_within_range(None), "no report -> forward");
-        assert!(audio_within_range(Some(&entry(999_000, 0))), "no cutoff -> forward");
-        assert!(audio_within_range(Some(&entry(0, 80_000))), "unknown distance -> forward");
-        assert!(audio_within_range(Some(&entry(80_000, 80_000))), "at cutoff -> forward");
-        assert!(audio_within_range(Some(&entry(88_000, 80_000))), "within 10% margin -> forward");
-        assert!(!audio_within_range(Some(&entry(88_001, 80_000))), "beyond margin -> skip");
+        assert!(audio_within_range(None, 0), "no report -> forward");
+        assert!(audio_within_range(Some(&entry(999_000, 0)), 0), "no cutoff -> forward");
+        assert!(audio_within_range(Some(&entry(0, 80_000)), 0), "unknown distance -> forward");
+        assert!(audio_within_range(Some(&entry(80_000, 80_000)), 0), "at cutoff -> forward");
+        assert!(audio_within_range(Some(&entry(88_000, 80_000)), 0), "within 10% margin -> forward");
+        assert!(!audio_within_range(Some(&entry(88_001, 80_000)), 0), "beyond margin -> skip");
+        assert!(audio_within_range(Some(&entry(200_000, 80_000)), 200_000), "zone override -> forward");
     }
 
     #[test]
@@ -998,24 +1041,30 @@ mod tests {
         let near = Some(entry(10_000, 80_000));
 
         // Same group bypasses distance cutoff for all group types.
-        assert!(should_forward_audio(1, 0, 1, 0, far.as_ref()));
-        assert!(should_forward_audio(1, 1, 1, 1, far.as_ref()));
-        assert!(should_forward_audio(1, 2, 1, 2, far.as_ref()));
+        assert!(should_forward_audio(1, 0, 1, 0, 0, far.as_ref()));
+        assert!(should_forward_audio(1, 1, 1, 1, 0, far.as_ref()));
+        assert!(should_forward_audio(1, 2, 1, 2, 0, far.as_ref()));
 
         // Normal (0): outsiders cannot hear group member; group member hears nearby outsiders.
-        assert!(!should_forward_audio(1, 0, 0, 0, near.as_ref()));
-        assert!(should_forward_audio(0, 0, 1, 0, near.as_ref()));
-        assert!(!should_forward_audio(0, 0, 1, 0, far.as_ref()));
+        assert!(!should_forward_audio(1, 0, 0, 0, 0, near.as_ref()));
+        assert!(should_forward_audio(0, 0, 1, 0, 0, near.as_ref()));
+        assert!(!should_forward_audio(0, 0, 1, 0, 0, far.as_ref()));
 
         // Open (1): proximity works in both directions with outsiders.
-        assert!(should_forward_audio(1, 1, 0, 0, near.as_ref()));
-        assert!(should_forward_audio(0, 0, 1, 1, near.as_ref()));
-        assert!(!should_forward_audio(1, 1, 0, 0, far.as_ref()));
+        assert!(should_forward_audio(1, 1, 0, 0, 0, near.as_ref()));
+        assert!(should_forward_audio(0, 0, 1, 1, 0, near.as_ref()));
+        assert!(!should_forward_audio(1, 1, 0, 0, 0, far.as_ref()));
 
         // Isolated (2): blocks both directions with outsiders.
-        assert!(!should_forward_audio(1, 2, 0, 0, near.as_ref()));
-        assert!(!should_forward_audio(0, 0, 1, 2, near.as_ref()));
-        assert!(!should_forward_audio(2, 1, 1, 2, near.as_ref()));
+        assert!(!should_forward_audio(1, 2, 0, 0, 0, near.as_ref()));
+        assert!(!should_forward_audio(0, 0, 1, 2, 0, near.as_ref()));
+        assert!(!should_forward_audio(2, 1, 1, 2, 0, near.as_ref()));
+
+        // Broadcast (u32::MAX) bypasses distance and group isolation.
+        assert!(should_forward_audio(1, 2, 0, 0, u32::MAX, far.as_ref()));
+        assert!(should_forward_audio(0, 0, 2, 2, u32::MAX, far.as_ref()));
+        // Zone radius override (200m) forwards beyond default 80m client cutoff.
+        assert!(should_forward_audio(0, 0, 0, 0, 200_000, far.as_ref()));
     }
 
     #[tokio::test]

@@ -10,6 +10,7 @@ public interface AtomPermissionProvider {
     String PERM_VIDEO = "atom.video";
     String PERM_GROUPS = "atom.groups";
     String PERM_PRIORITY = "atom.priority";
+    String PERM_BROADCAST = "atom.broadcast";
     String PERM_ADMIN = "atom.admin";
 
     /**

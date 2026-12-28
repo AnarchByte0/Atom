@@ -113,6 +113,7 @@ public final class AtomConfig {
     public int cameraDeviceIndex = -1; // -1 = OS default
     public float microphoneGain = 1.0f;
     public float masterVolume = 1.0f;
+    public float customAudioVolume = 1.0f; // multiplier for SVC LocationSound (AudioPlayer discs / radio)
     public float vadThreshold = 0.08f; // 0.0..1.0 normalized VU threshold
     public boolean voiceActivationAuto = true; // true = pure neural AI voice activation (no manual threshold)
     public boolean pushToTalk = false;
@@ -176,6 +177,7 @@ public final class AtomConfig {
     public final Set<UUID> mutedPlayers = new HashSet<>();
     public final Set<UUID> hiddenVideoPlayers = new HashSet<>();
     public final Map<UUID, Float> playerVolumes = new HashMap<>();
+    public final Map<String, Float> categoryVolumes = new LinkedHashMap<>();
 
     public float playerVolume(UUID id) {
         return playerVolumes.getOrDefault(id, 1.0f);
@@ -183,6 +185,16 @@ public final class AtomConfig {
 
     public void setPlayerVolume(UUID id, float vol) {
         playerVolumes.put(id, Math.max(0.0f, Math.min(2.0f, vol)));
+    }
+
+    public float categoryVolume(String id) {
+        if (id == null || id.isBlank()) return 1.0f;
+        return categoryVolumes.getOrDefault(id, 1.0f);
+    }
+
+    public void setCategoryVolume(String id, float vol) {
+        if (id == null || id.isBlank()) return;
+        categoryVolumes.put(id, Math.max(0.0f, Math.min(2.0f, vol)));
     }
 
     public boolean isCornerHud() {
@@ -240,6 +252,8 @@ public final class AtomConfig {
         cameraDeviceIndex = -1;
         microphoneGain = 1.0f;
         masterVolume = 1.0f;
+        customAudioVolume = 1.0f;
+        categoryVolumes.clear();
         vadThreshold = 0.08f;
         voiceActivationAuto = true;
         pushToTalk = false;
@@ -293,6 +307,7 @@ public final class AtomConfig {
             cameraDeviceIndex = parseInt(p, "cameraDeviceIndex", cameraDeviceIndex);
             microphoneGain = parseFloat(p, "microphoneGain", microphoneGain);
             masterVolume = parseFloat(p, "masterVolume", masterVolume);
+            customAudioVolume = Math.max(0.0f, Math.min(2.0f, parseFloat(p, "customAudioVolume", customAudioVolume)));
             vadThreshold = parseFloat(p, "vadThreshold", vadThreshold);
             voiceActivationAuto = Boolean.parseBoolean(p.getProperty("voiceActivationAuto", String.valueOf(voiceActivationAuto)));
             pushToTalk = Boolean.parseBoolean(p.getProperty("pushToTalk", String.valueOf(pushToTalk)));
@@ -369,6 +384,20 @@ public final class AtomConfig {
                     }
                 }
             }
+            categoryVolumes.clear();
+            String catVols = p.getProperty("categoryVolumes", "");
+            if (!catVols.isBlank()) {
+                for (String pair : catVols.split(",")) {
+                    int eq = pair.indexOf('=');
+                    if (eq > 0) {
+                        try {
+                            String cid = pair.substring(0, eq).trim();
+                            float cv = Math.max(0.0f, Math.min(2.0f, Float.parseFloat(pair.substring(eq + 1).trim())));
+                            if (!cid.isEmpty()) categoryVolumes.put(cid, cv);
+                        } catch (IllegalArgumentException ignored) {}
+                    }
+                }
+            }
         } catch (IOException ignored) {}
     }
 
@@ -379,6 +408,7 @@ public final class AtomConfig {
         p.setProperty("cameraDeviceIndex", String.valueOf(cameraDeviceIndex));
         p.setProperty("microphoneGain", String.valueOf(microphoneGain));
         p.setProperty("masterVolume", String.valueOf(masterVolume));
+        p.setProperty("customAudioVolume", String.valueOf(customAudioVolume));
         p.setProperty("vadThreshold", String.valueOf(vadThreshold));
         p.setProperty("voiceActivationAuto", String.valueOf(voiceActivationAuto));
         p.setProperty("pushToTalk", String.valueOf(pushToTalk));
@@ -434,6 +464,12 @@ public final class AtomConfig {
             vb.append(e.getKey()).append('=').append(e.getValue());
         }
         p.setProperty("playerVolumes", vb.toString());
+        StringBuilder cb = new StringBuilder();
+        for (Map.Entry<String, Float> e : categoryVolumes.entrySet()) {
+            if (!cb.isEmpty()) cb.append(',');
+            cb.append(e.getKey()).append('=').append(e.getValue());
+        }
+        p.setProperty("categoryVolumes", cb.toString());
         try {
             if (file.getParent() != null) {
                 Files.createDirectories(file.getParent());

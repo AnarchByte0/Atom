@@ -2,6 +2,7 @@ package dev.atom.voice.neoforge;
 
 import com.mojang.blaze3d.platform.InputConstants;
 import dev.atom.voice.AtomClientCore;
+import dev.atom.voice.api.AtomVoiceClientApi;
 import dev.atom.voice.audio.AtomSpatialMath;
 import dev.atom.voice.config.AtomConfig;
 import dev.atom.voice.config.AtomMigration;
@@ -101,6 +102,28 @@ public final class AtomNeoForgeClient {
         NeoForge.EVENT_BUS.addListener(this::onJoinServer);
         NeoForge.EVENT_BUS.addListener(this::onLeaveServer);
         NeoForge.EVENT_BUS.addListener(this::onClientTick);
+
+        AtomVoiceClientApi.bindProvider(new AtomVoiceClientApi.Provider() {
+            @Override public boolean isConnected() {
+                return !udpClient.equals(MemorySegment.NULL) || !compatClient.equals(MemorySegment.NULL);
+            }
+            @Override public String activeProtocol() { return core.hud.activeProtocol; }
+            @Override public boolean isLocalMuted() { return core.hud.micMuted; }
+            @Override public boolean isLocalDeafened() { return core.hud.deafened; }
+            @Override public boolean isLocalSpeaking() { return speaking; }
+            @Override public float localVoiceLevel() {
+                if (!nativeReady || core.nativeApi() == null || loopback.equals(MemorySegment.NULL)) return 0f;
+                try { return core.nativeApi().loopbackLevel(loopback); } catch (Throwable t) { return 0f; }
+            }
+            @Override public boolean isPlayerSpeaking(UUID playerUuid) { return false; }
+            @Override public boolean isPlayerConnected(UUID playerUuid) {
+                return peerUuidToId.containsKey(playerUuid) || compatPeerIds.containsKey(playerUuid);
+            }
+            @Override public String activeGroupName() {
+                AtomGroupState.GroupInfo g = groups.activeGroup();
+                return g != null ? g.name() : "";
+            }
+        });
     }
 
     public void registerKeys(Consumer<KeyMapping> registrar) {

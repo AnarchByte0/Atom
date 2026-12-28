@@ -2,7 +2,7 @@ use crate::codec::{AudioCodec, ImaAdpcmVoiceCodec, OpusVoiceCodec};
 use crate::denoiser::{AudioDenoiser, RNNOISE_FRAME_SIZE, RnNoiseDenoiser};
 use crate::device::AudioDeviceManager;
 use crate::dsp::{
-    AutomaticGainControl, BinauralHrtf, CubicResampler, OcclusionLowPass, StereoCaveReverb,
+    AutomaticGainControl, BinauralHrtf, OcclusionLowPass, StereoCaveReverb, StreamingResampler,
 };
 use crate::recorder::MultiTrackRecorder;
 use cpal::SampleFormat;
@@ -39,10 +39,43 @@ impl Default for PeerSpatial {
     }
 }
 
-struct PeerPlayback {
+/// Decode, reorder, PLC/FEC, occlusion low-pass, and resampling state for one peer.
+/// Stored under its own `decoders` mutex so heavy Opus decoding never blocks the
+/// real-time `cpal` output callback.
+struct PeerDecoder {
     codec: ImaAdpcmVoiceCodec,
     opus_codec: OpusVoiceCodec,
     lowpass: OcclusionLowPass,
+    resampler: StreamingResampler,
+    last_seq: Option<u64>,
+    /// Out-of-order sequenced packets held for reordering (SVC AudioPacketBuffer analogue).
+    pending: Vec<(u64, Vec<u8>)>,
+    last_occlusion: f32,
+}
+
+impl PeerDecoder {
+    fn new() -> Self {
+        Self {
+            codec: ImaAdpcmVoiceCodec::new(),
+            opus_codec: OpusVoiceCodec::new(),
+            lowpass: OcclusionLowPass::new(),
+            resampler: StreamingResampler::new(),
+            last_seq: None,
+            pending: Vec::new(),
+            last_occlusion: 0.0,
+        }
+    }
+
+    fn reset_stream(&mut self) {
+        self.opus_codec.reset();
+        self.resampler.reset();
+        self.pending.clear();
+        self.last_seq = None;
+    }
+}
+
+/// Lightweight real-time playback state mixed in the `cpal` output callback.
+struct PeerPlayback {
     stereo_reverb: StereoCaveReverb,
     hrtf: BinauralHrtf,
     spatial: PeerSpatial,
@@ -50,10 +83,9 @@ struct PeerPlayback {
     smoothed_pan: f32,
     smoothed_front: f32,
     air_lp: f32,
+    last_out_l: f32,
+    last_out_r: f32,
     samples: VecDeque<f32>,
-    last_seq: Option<u64>,
-    /// Out-of-order sequenced packets held for reordering (SVC AudioPacketBuffer analogue).
-    pending: Vec<(u64, Vec<u8>)>,
     /// Jitter-buffer state: playback starts after prebuffer, resets after long starvation.
     started: bool,
     starve_frames: u32,
@@ -62,9 +94,6 @@ struct PeerPlayback {
 impl PeerPlayback {
     fn new(sample_rate: u32) -> Self {
         Self {
-            codec: ImaAdpcmVoiceCodec::new(),
-            opus_codec: OpusVoiceCodec::new(),
-            lowpass: OcclusionLowPass::new(),
             stereo_reverb: StereoCaveReverb::new(sample_rate),
             hrtf: BinauralHrtf::new(sample_rate),
             spatial: PeerSpatial::default(),
@@ -72,18 +101,17 @@ impl PeerPlayback {
             smoothed_pan: 0.0,
             smoothed_front: 1.0,
             air_lp: 0.0,
-            samples: VecDeque::with_capacity(960 * 6),
-            last_seq: None,
-            pending: Vec::new(),
+            last_out_l: 0.0,
+            last_out_r: 0.0,
+            samples: VecDeque::with_capacity(960 * 10),
             started: false,
             starve_frames: 0,
         }
     }
 
-    fn queue(&mut self, mut samples: Vec<f32>) {
-        self.lowpass.process(&mut samples, self.spatial.occlusion);
+    fn queue(&mut self, samples: Vec<f32>, max_queue: usize) {
         for s in samples {
-            if self.samples.len() >= 48_000 {
+            if self.samples.len() >= max_queue {
                 self.samples.pop_front();
             }
             self.samples.push_back(s);
@@ -186,6 +214,7 @@ impl SpeechGate {
 /// Owns both streams on a dedicated thread so the handle is always `Send` across all OSes.
 pub struct AudioLoopback {
     params: Arc<SharedParams>,
+    decoders: Arc<Mutex<FxHashMap<u16, PeerDecoder>>>,
     peers: Arc<Mutex<FxHashMap<u16, PeerPlayback>>>,
     recorder: Arc<Mutex<Option<MultiTrackRecorder>>>,
     recording_active: Arc<AtomicBool>,
@@ -196,6 +225,7 @@ pub struct AudioLoopback {
 impl AudioLoopback {
     pub fn start(input_idx: Option<usize>, output_idx: Option<usize>) -> Result<Self, String> {
         let params = Arc::new(SharedParams::new());
+        let decoders = Arc::new(Mutex::new(FxHashMap::default()));
         let peers = Arc::new(Mutex::new(FxHashMap::default()));
         let recorder = Arc::new(Mutex::new(None));
         let recording_active = Arc::new(AtomicBool::new(false));
@@ -224,6 +254,7 @@ impl AudioLoopback {
         match ready_rx.recv_timeout(Duration::from_secs(3)) {
             Ok(Ok(())) => Ok(Self {
                 params,
+                decoders,
                 peers,
                 recorder,
                 recording_active,
@@ -322,77 +353,151 @@ impl AudioLoopback {
     /// `sequence < 0` disables sequence handling.
     pub fn push_rx_audio_sequenced(&self, peer_id: u16, sequence: i64, encoded: &[u8]) {
         let use_opus = self.params.opus_mode.load(Ordering::Relaxed);
-        let mut peers = self.peers.lock();
-        let entry = peers
-            .entry(peer_id)
-            .or_insert_with(|| PeerPlayback::new(48_000));
-        // Do not drop frames when current spatial volume is 0 (e.g. peer beyond
-        // the Java-side attenuation radius or not yet positioned): the volume
-        // is applied at playback time, and the scene scanner updates it
-        // continuously, so queued frames must survive a temporary zero.
-        if sequence < 0 {
-            self.decode_and_queue(entry, encoded, use_opus, peer_id);
+        let out_rate = self.params.out_rate_hz.load(Ordering::Relaxed).max(8_000);
+        let mut out_samples = Vec::new();
+
+        // Perform all reordering, Opus decoding, FEC/PLC, occlusion low-pass,
+        // and streaming resampling under `decoders.lock()` so the real-time
+        // `cpal` output callback never stalls waiting on Opus decode.
+        {
+            let mut decoders = self.decoders.lock();
+            let entry = decoders
+                .entry(peer_id)
+                .or_insert_with(PeerDecoder::new);
+
+            // SVC sends a 0-byte packet at end-of-speech to flush the decoder.
+            if encoded.is_empty() {
+                entry.reset_stream();
+                return;
+            }
+
+            if sequence < 0 {
+                self.decode_into(entry, encoded, use_opus, peer_id, out_rate, &mut out_samples);
+            } else {
+                // Sequenced path (mirrors SVC AudioPacketBuffer): hold slightly
+                // out-of-order packets, release in sequence order, conceal small gaps.
+                const REORDER_MAX: usize = 4;
+                let seq = sequence as u64;
+                if let Some(last) = entry.last_seq
+                    && last.saturating_sub(seq) > 50
+                {
+                    entry.reset_stream();
+                }
+                if entry.last_seq.is_some_and(|last| seq <= last) {
+                    return; // duplicate or late packet, already played past it
+                }
+                if entry.pending.iter().any(|(s, _)| *s == seq) {
+                    return; // already buffered
+                }
+                let pos = entry.pending.partition_point(|(s, _)| *s < seq);
+                entry.pending.insert(pos, (seq, encoded.to_vec()));
+                while let Some((next_seq, _)) = entry.pending.first() {
+                    let next_seq = *next_seq;
+                    let flush = match entry.last_seq {
+                        None => true,
+                        Some(last) => next_seq == last + 1 || entry.pending.len() > REORDER_MAX,
+                    };
+                    if !flush {
+                        break;
+                    }
+                    let (_, data) = entry.pending.remove(0);
+                    self.flush_sequenced(
+                        entry,
+                        next_seq,
+                        &data,
+                        use_opus,
+                        peer_id,
+                        out_rate,
+                        &mut out_samples,
+                    );
+                }
+            }
+        }
+
+        if out_samples.is_empty() {
             return;
         }
-        // Sequenced path (mirrors SVC AudioPacketBuffer): hold slightly
-        // out-of-order packets, release in sequence order, conceal gaps.
-        const REORDER_MAX: usize = 4;
-        let seq = sequence as u64;
-        if let Some(last) = entry.last_seq
-            && last.saturating_sub(seq) > 50
+        // Brief lock (~200 ns) to enqueue ready PCM samples and refresh occlusion.
+        let max_queue = (out_rate as f32 * 0.28).max(960.0) as usize;
+        let occ = {
+            let mut peers = self.peers.lock();
+            let playback = peers
+                .entry(peer_id)
+                .or_insert_with(|| PeerPlayback::new(out_rate));
+            playback.queue(out_samples, max_queue);
+            playback.spatial.occlusion
+        };
+        if let Some(mut decoders) = self.decoders.try_lock()
+            && let Some(dec) = decoders.get_mut(&peer_id)
         {
-            entry.last_seq = None;
-            entry.pending.clear();
-        }
-        if entry.last_seq.is_some_and(|last| seq <= last) {
-            return; // duplicate or late packet, already played past it
-        }
-        if entry.pending.iter().any(|(s, _)| *s == seq) {
-            return; // already buffered
-        }
-        let pos = entry.pending.partition_point(|(s, _)| *s < seq);
-        entry.pending.insert(pos, (seq, encoded.to_vec()));
-        while let Some((next_seq, _)) = entry.pending.first() {
-            let next_seq = *next_seq;
-            let flush = match entry.last_seq {
-                None => true,
-                Some(last) => next_seq == last + 1 || entry.pending.len() > REORDER_MAX,
-            };
-            if !flush {
-                break;
-            }
-            let (_, data) = entry.pending.remove(0);
-            self.flush_sequenced(entry, next_seq, &data, use_opus, peer_id);
+            dec.last_occlusion = occ;
         }
     }
 
-    fn flush_sequenced(&self, entry: &mut PeerPlayback, seq: u64, encoded: &[u8], use_opus: bool, peer_id: u16) {
+    #[allow(clippy::too_many_arguments)]
+    fn flush_sequenced(
+        &self,
+        entry: &mut PeerDecoder,
+        seq: u64,
+        encoded: &[u8],
+        use_opus: bool,
+        peer_id: u16,
+        out_rate: u32,
+        out_samples: &mut Vec<f32>,
+    ) {
         if let Some(last) = entry.last_seq {
-            let gap = seq.saturating_sub(last + 1).min(10) as usize;
-            for _ in 0..gap {
+            let gap = seq.saturating_sub(last + 1);
+            if gap > 5 {
+                // >100 ms gap (e.g. lost 0-byte end-of-speech flush between sentences):
+                // treat as a new talkspurt — reset cleanly without injecting fake PLC.
+                entry.opus_codec.reset();
+                entry.resampler.reset();
+            } else if gap == 1 && use_opus && !encoded.is_empty() {
                 let mut pcm_i16 = Vec::with_capacity(960);
-                if use_opus {
+                if !entry.opus_codec.decode_fec(encoded, 960, &mut pcm_i16) {
                     entry.opus_codec.conceal_loss(960, &mut pcm_i16);
-                } else {
-                    pcm_i16.resize(960, 0);
                 }
-                self.queue_pcm(entry, &pcm_i16);
+                Self::process_pcm(entry, &pcm_i16, out_rate, out_samples);
+            } else if gap > 0 {
+                let plc_frames = gap.min(3) as usize;
+                for _ in 0..plc_frames {
+                    let mut pcm_i16 = Vec::with_capacity(960);
+                    if use_opus {
+                        entry.opus_codec.conceal_loss(960, &mut pcm_i16);
+                    } else {
+                        pcm_i16.resize(960, 0);
+                    }
+                    Self::process_pcm(entry, &pcm_i16, out_rate, out_samples);
+                }
             }
         }
-        self.decode_and_queue(entry, encoded, use_opus, peer_id);
+        self.decode_into(entry, encoded, use_opus, peer_id, out_rate, out_samples);
         entry.last_seq = Some(seq);
     }
 
-    fn queue_pcm(&self, entry: &mut PeerPlayback, pcm_i16: &[i16]) {
-        let mut samples: Vec<f32> = pcm_i16.iter().map(|&s| s as f32 / 32_768.0).collect();
-        let out_rate = self.params.out_rate_hz.load(Ordering::Relaxed);
-        if out_rate > 0 && out_rate != 48_000 {
-            samples = CubicResampler::resample_mono(&samples, 48_000, out_rate);
+    fn process_pcm(
+        entry: &mut PeerDecoder,
+        pcm_i16: &[i16],
+        out_rate: u32,
+        out_samples: &mut Vec<f32>,
+    ) {
+        if pcm_i16.is_empty() {
+            return;
         }
-        entry.queue(samples);
+        let mut samples: Vec<f32> = pcm_i16.iter().map(|&s| s as f32 / 32_768.0).collect();
+        entry.lowpass.process(&mut samples, entry.last_occlusion);
+        entry.resampler.process(&samples, 48_000, out_rate, out_samples);
     }
 
-    fn decode_and_queue(&self, entry: &mut PeerPlayback, encoded: &[u8], use_opus: bool, peer_id: u16) {
+    fn decode_into(
+        &self,
+        entry: &mut PeerDecoder,
+        encoded: &[u8],
+        use_opus: bool,
+        peer_id: u16,
+        out_rate: u32,
+        out_samples: &mut Vec<f32>,
+    ) {
         let mut pcm_i16 = Vec::with_capacity(960);
         if use_opus {
             if let Err(e) = entry.opus_codec.decode(encoded, &mut pcm_i16) {
@@ -412,12 +517,15 @@ impl AudioLoopback {
                 return;
             }
         }
+        if pcm_i16.is_empty() {
+            return;
+        }
         if self.recording_active.load(Ordering::Relaxed)
             && let Some(rec) = self.recorder.lock().as_mut()
         {
             rec.record_peer(peer_id, &pcm_i16);
         }
-        self.queue_pcm(entry, &pcm_i16);
+        Self::process_pcm(entry, &pcm_i16, out_rate, out_samples);
     }
 
     pub fn set_peer_spatial(
@@ -442,10 +550,11 @@ impl AudioLoopback {
         occlusion: f32,
         room_size: f32,
     ) {
+        let out_rate = self.params.out_rate_hz.load(Ordering::Relaxed).max(8_000);
         let mut peers = self.peers.lock();
         let entry = peers
             .entry(peer_id)
-            .or_insert_with(|| PeerPlayback::new(48_000));
+            .or_insert_with(|| PeerPlayback::new(out_rate));
         entry.spatial = PeerSpatial {
             volume: volume.clamp(0.0, 2.5),
             pan: pan.clamp(-1.0, 1.0),
@@ -457,6 +566,7 @@ impl AudioLoopback {
     }
 
     pub fn remove_peer(&self, peer_id: u16) {
+        self.decoders.lock().remove(&peer_id);
         self.peers.lock().remove(&peer_id);
     }
 }
@@ -685,10 +795,12 @@ fn run_loopback_thread(
     let out_peers = peers;
     let mut frac = 0.0f32;
     let mut last_sample = 0.0f32;
-    // Last mixed stereo frame, repeated while the peers lock is held by a
-    // decoding push (avoids 0.2 ms silence holes every 20 ms packet).
     let mut last_raw = (0.0f32, 0.0f32);
-    let mut pull_stereo = move || -> (f32, f32) {
+    // Jitter prebuffer (80 ms = 4 Opus frames): prevents 50 ms MC tick bursts
+    // from draining the buffer to zero mid-sentence.
+    let prebuffer = (out_rate * 0.08).max(1.0) as usize;
+    let starve_limit = (out_rate / 10.0).max(1.0) as u32;
+    let mut pull_stereo = move |map_opt: &mut Option<parking_lot::MutexGuard<'_, FxHashMap<u16, PeerPlayback>>>| -> (f32, f32) {
         let vol = f32::from_bits(p_out.master_vol_bits.load(Ordering::Relaxed));
         let mut mon = 0.0f32;
         if p_out.monitor_enabled.load(Ordering::Relaxed) && !p_out.muted.load(Ordering::Relaxed) {
@@ -714,13 +826,7 @@ fn run_loopback_thread(
         }
         let mut left = mon;
         let mut right = mon;
-        // Jitter prebuffer (~40 ms): start popping only once enough frames
-        // queued, rebuffer after >100 ms starvation. Prevents underrun clicks.
-        let prebuffer = (out_rate / 25.0).max(1.0) as usize;
-        let starve_limit = (out_rate / 10.0).max(1.0) as u32;
-        let mut locked = false;
-        if let Some(mut map) = out_peers.try_lock() {
-            locked = true;
+        if let Some(map) = map_opt.as_deref_mut() {
             for peer in map.values_mut() {
                 if !peer.started {
                     if peer.samples.len() >= prebuffer {
@@ -747,21 +853,39 @@ fn run_loopback_thread(
                     let (rl, rr) = peer
                         .stereo_reverb
                         .process_stereo(shaped * (v.min(1.0) * 0.90 + 0.10 * peer.spatial.room_size), peer.spatial.room_size);
-                    left += hl * v + rl;
-                    right += hr * v + rr;
+                    let pl = hl * v;
+                    let pr = hr * v;
+                    peer.last_out_l = pl;
+                    peer.last_out_r = pr;
+                    left += pl + rl;
+                    right += pr + rr;
                 } else {
+                    // Brief underrun: decay last output smoothly to zero (no click)
+                    // and keep reverb tail ringing naturally.
+                    peer.last_out_l *= 0.94;
+                    peer.last_out_r *= 0.94;
+                    let (rl, rr) = peer
+                        .stereo_reverb
+                        .process_stereo(0.0, peer.spatial.room_size);
+                    left += peer.last_out_l + rl;
+                    right += peer.last_out_r + rr;
                     peer.starve_frames = peer.starve_frames.saturating_add(1);
                     if peer.starve_frames > starve_limit {
                         peer.started = false;
                         peer.starve_frames = 0;
+                        peer.last_out_l = 0.0;
+                        peer.last_out_r = 0.0;
                     }
                 }
             }
-        }
-        if locked {
             last_raw = (left, right);
+        } else {
+            // Rare lock miss: smoothly decay instead of holding constant DC.
+            last_raw.0 *= 0.97;
+            last_raw.1 *= 0.97;
+            left = last_raw.0 + mon;
+            right = last_raw.1 + mon;
         }
-        let (left, right) = if locked { (left, right) } else { last_raw };
         (
             crate::dsp::soft_limit_sample(left * vol),
             crate::dsp::soft_limit_sample(right * vol),
@@ -772,8 +896,9 @@ fn run_loopback_thread(
         SampleFormat::F32 => out_dev.build_output_stream(
             &out_cfg.into(),
             move |data: &mut [f32], _| {
+                let mut map_opt = out_peers.try_lock();
                 for frame in data.chunks_mut(out_ch.max(1)) {
-                    let (l, r) = pull_stereo();
+                    let (l, r) = pull_stereo(&mut map_opt);
                     if frame.len() >= 2 {
                         frame[0] = l;
                         frame[1] = r;
@@ -791,8 +916,9 @@ fn run_loopback_thread(
         SampleFormat::I16 => out_dev.build_output_stream(
             &out_cfg.into(),
             move |data: &mut [i16], _| {
+                let mut map_opt = out_peers.try_lock();
                 for frame in data.chunks_mut(out_ch.max(1)) {
-                    let (l, r) = pull_stereo();
+                    let (l, r) = pull_stereo(&mut map_opt);
                     let li = (l * 32_767.0) as i16;
                     let ri = (r * 32_767.0) as i16;
                     if frame.len() >= 2 {
@@ -809,8 +935,9 @@ fn run_loopback_thread(
         SampleFormat::U16 => out_dev.build_output_stream(
             &out_cfg.into(),
             move |data: &mut [u16], _| {
+                let mut map_opt = out_peers.try_lock();
                 for frame in data.chunks_mut(out_ch.max(1)) {
-                    let (l, r) = pull_stereo();
+                    let (l, r) = pull_stereo(&mut map_opt);
                     let lu = (l * 32_767.0 + 32_768.0).clamp(0.0, 65_535.0) as u16;
                     let ru = (r * 32_767.0 + 32_768.0).clamp(0.0, 65_535.0) as u16;
                     if frame.len() >= 2 {
@@ -857,6 +984,7 @@ mod tests {
         let (_prod, tx_consumer) = RingBuffer::<Vec<u8>>::new(4);
         let lb = AudioLoopback {
             params,
+            decoders: Arc::new(Mutex::new(FxHashMap::default())),
             peers: peers.clone(),
             recorder: Arc::new(Mutex::new(None)),
             recording_active: Arc::new(AtomicBool::new(false)),
@@ -885,6 +1013,7 @@ mod tests {
         let (_prod, tx_consumer) = RingBuffer::<Vec<u8>>::new(4);
         let lb = AudioLoopback {
             params,
+            decoders: Arc::new(Mutex::new(FxHashMap::default())),
             peers: peers.clone(),
             recorder: Arc::new(Mutex::new(None)),
             recording_active: Arc::new(AtomicBool::new(false)),
@@ -912,8 +1041,7 @@ mod tests {
             let map = peers.lock();
             assert_eq!(map.get(&9).unwrap().samples.len(), 4 * 960, "10..13 in order, no conceal");
         }
-        // Long gap: packets 20..24 held until buffer exceeds reorder window,
-        // then flushed with capped conceal for 14..19 (6 frames).
+        // Long gap (>5 frames): treated as a new talkspurt — resets cleanly without fake PLC.
         for seq in [20, 21, 22, 23, 24] {
             lb.push_rx_audio_sequenced(9, seq, &opus);
         }
@@ -921,8 +1049,8 @@ mod tests {
         let entry = map.get(&9).expect("peer entry");
         assert_eq!(
             entry.samples.len(),
-            4 * 960 + 6 * 960 + 5 * 960,
-            "gap flush must insert 6 conceal frames before 20..24"
+            4 * 960 + 5 * 960,
+            "long gap must reset cleanly without inserting fake PLC frames"
         );
     }
 

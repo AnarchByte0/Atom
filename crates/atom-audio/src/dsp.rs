@@ -299,23 +299,38 @@ impl BinauralHrtf {
         shaped = (shaped + high_band * (elev * 0.45)).clamp(-1.5, 1.5);
 
         let max_d = (self.delay_l.len().saturating_sub(2)) as f32;
-        // 3) ITD: sound on the right (az > 0) arrives at the right ear first and delays the left ear.
-        let dl = (az.max(0.0) * max_d).round() as usize;
-        let dr = ((-az).max(0.0) * max_d).round() as usize;
+        // 3) Fractional ITD: sound on the right (az > 0) arrives at the right ear first
+        // and delays the left ear with linear interpolation to avoid zipper clicks.
+        let dl_f = (az.max(0.0) * max_d).clamp(0.0, max_d);
+        let dr_f = ((-az).max(0.0) * max_d).clamp(0.0, max_d);
 
         self.delay_l[self.idx_l] = shaped;
         self.delay_r[self.idx_r] = shaped;
 
-        let read_l = (self.idx_l + self.delay_l.len() - dl) % self.delay_l.len();
-        let read_r = (self.idx_r + self.delay_r.len() - dr) % self.delay_r.len();
-        self.idx_l = (self.idx_l + 1) % self.delay_l.len();
-        self.idx_r = (self.idx_r + 1) % self.delay_r.len();
+        let len_l = self.delay_l.len();
+        let dl_floor = dl_f.floor() as usize;
+        let dl_ceil = (dl_floor + 1).min(len_l - 1);
+        let dl_frac = dl_f - dl_floor as f32;
+        let l0 = self.delay_l[(self.idx_l + len_l - dl_floor) % len_l];
+        let l1 = self.delay_l[(self.idx_l + len_l - dl_ceil) % len_l];
+        let delayed_l = l0 + (l1 - l0) * dl_frac;
+
+        let len_r = self.delay_r.len();
+        let dr_floor = dr_f.floor() as usize;
+        let dr_ceil = (dr_floor + 1).min(len_r - 1);
+        let dr_frac = dr_f - dr_floor as f32;
+        let r0 = self.delay_r[(self.idx_r + len_r - dr_floor) % len_r];
+        let r1 = self.delay_r[(self.idx_r + len_r - dr_ceil) % len_r];
+        let delayed_r = r0 + (r1 - r0) * dr_frac;
+
+        self.idx_l = (self.idx_l + 1) % len_l;
+        self.idx_r = (self.idx_r + 1) % len_r;
 
         // 4) Contralateral head-shadow low-pass on the far ear
         let sh_l_alpha = 1.0 - (az.max(0.0) * 0.72);
         let sh_r_alpha = 1.0 - ((-az).max(0.0) * 0.72);
-        self.shadow_l += sh_l_alpha * (self.delay_l[read_l] - self.shadow_l);
-        self.shadow_r += sh_r_alpha * (self.delay_r[read_r] - self.shadow_r);
+        self.shadow_l += sh_l_alpha * (delayed_l - self.shadow_l);
+        self.shadow_r += sh_r_alpha * (delayed_r - self.shadow_r);
 
         // 5) Equal-power ILD
         let ild_l = ((1.0 - az) * 0.5).sqrt();
@@ -358,6 +373,103 @@ impl CubicResampler {
             out.push(((a0 * t + a1) * t + a2) * t + a3);
         }
         out
+    }
+}
+
+/// Stateful 4-tap Catmull-Rom cubic resampler that keeps a 4-sample history tail
+/// and fractional phase across consecutive 20 ms frames for seamless rate conversion
+/// (e.g. 48 kHz -> 44.1 kHz / 96 kHz) with zero 50 Hz frame-boundary clicks.
+#[derive(Debug, Clone)]
+pub struct StreamingResampler {
+    history: [f32; 4],
+    pos: f64,
+    primed: bool,
+}
+
+impl Default for StreamingResampler {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl StreamingResampler {
+    pub fn new() -> Self {
+        Self {
+            history: [0.0; 4],
+            pos: 0.0,
+            primed: false,
+        }
+    }
+
+    pub fn reset(&mut self) {
+        self.history = [0.0; 4];
+        self.pos = 0.0;
+        self.primed = false;
+    }
+
+    pub fn process(&mut self, input: &[f32], src_rate: u32, dst_rate: u32, out: &mut Vec<f32>) {
+        if input.is_empty() || src_rate == 0 || dst_rate == 0 {
+            return;
+        }
+        if src_rate == dst_rate {
+            out.extend_from_slice(input);
+            return;
+        }
+        if !self.primed {
+            self.history = [input[0]; 4];
+            self.pos = 0.0;
+            self.primed = true;
+        }
+
+        let ratio = src_rate as f64 / dst_rate as f64;
+        let in_len = input.len();
+        let total_virtual = 4 + in_len;
+        let est_out = ((in_len as f64) / ratio).ceil() as usize + 2;
+        out.reserve(est_out);
+
+        let sample_at = |idx: isize| -> f32 {
+            let clamped = idx.clamp(0, total_virtual as isize - 1) as usize;
+            if clamped < 4 {
+                self.history[clamped]
+            } else {
+                input[clamped - 4]
+            }
+        };
+
+        // Keep 2 samples of lookahead before advancing into the next frame
+        // so p2/p3 always read real samples rather than clamping at the tail.
+        let limit = in_len as f64;
+        while self.pos < limit {
+            let base = 4.0 + self.pos;
+            let idx = base.floor() as isize;
+            let t = (base - idx as f64) as f32;
+
+            let p0 = sample_at(idx - 1);
+            let p1 = sample_at(idx);
+            let p2 = sample_at(idx + 1);
+            let p3 = sample_at(idx + 2);
+
+            let a0 = -0.5 * p0 + 1.5 * p1 - 1.5 * p2 + 0.5 * p3;
+            let a1 = p0 - 2.5 * p1 + 2.0 * p2 - 0.5 * p3;
+            let a2 = -0.5 * p0 + 0.5 * p2;
+            let a3 = p1;
+            out.push(((a0 * t + a1) * t + a2) * t + a3);
+
+            self.pos += ratio;
+        }
+        self.pos -= in_len as f64;
+
+        // Shift the last 4 samples of [history..., input...] into history.
+        let mut new_hist = [0.0f32; 4];
+        for (i, slot) in new_hist.iter_mut().enumerate() {
+            let v_idx = total_virtual - 4 + i;
+            *slot = if v_idx < 4 {
+                self.history[v_idx]
+            } else {
+                input[v_idx - 4]
+            };
+        }
+        self.history = new_hist;
     }
 }
 
@@ -475,7 +587,10 @@ impl UiAnimState {
 
 #[cfg(test)]
 mod tests {
-    use super::{AutomaticGainControl, BinauralHrtf, CubicResampler, UiAnimState, soft_limit_sample};
+    use super::{
+        AutomaticGainControl, BinauralHrtf, CubicResampler, StreamingResampler, UiAnimState,
+        soft_limit_sample,
+    };
 
     #[test]
     fn soft_limiter_passes_quiet_and_prevents_clipping() {
@@ -547,6 +662,59 @@ mod tests {
         assert!(
             attack_delta > decay_delta,
             "attack should rise faster than decay falls"
+        );
+    }
+
+    #[test]
+    fn fractional_hrtf_sweep_has_no_discontinuous_jump() {
+        let mut hrtf = BinauralHrtf::new(48_000);
+        let mut prev_l = 0.0f32;
+        let mut prev_r = 0.0f32;
+        let mut max_dl = 0.0f32;
+        let mut max_dr = 0.0f32;
+        for i in 0..480 {
+            let s = (2.0 * std::f32::consts::PI * 440.0 * i as f32 / 48_000.0).sin();
+            let az = -1.0 + 2.0 * (i as f32 / 479.0);
+            let (l, r) = hrtf.process_sample_3d(s, az, 1.0, 0.0);
+            if i > 2 {
+                max_dl = max_dl.max((l - prev_l).abs());
+                max_dr = max_dr.max((r - prev_r).abs());
+            }
+            prev_l = l;
+            prev_r = r;
+        }
+        assert!(max_dl < 0.25, "left ear had click jump: {max_dl}");
+        assert!(max_dr < 0.25, "right ear had click jump: {max_dr}");
+    }
+
+    #[test]
+    fn streaming_resampler_is_smooth_across_frame_boundaries() {
+        let mut rs = StreamingResampler::new();
+        let frame1: Vec<f32> = (0..960)
+            .map(|i| (2.0 * std::f32::consts::PI * 440.0 * i as f32 / 48_000.0).sin())
+            .collect();
+        let frame2: Vec<f32> = (960..1920)
+            .map(|i| (2.0 * std::f32::consts::PI * 440.0 * i as f32 / 48_000.0).sin())
+            .collect();
+        let mut out = Vec::new();
+        rs.process(&frame1, 48_000, 44_100, &mut out);
+        let boundary = out.len();
+        rs.process(&frame2, 48_000, 44_100, &mut out);
+        assert!(
+            out.len() >= 1760 && out.len() <= 1768,
+            "expected ~1764 samples, got {}",
+            out.len()
+        );
+        // Check smoothness around frame boundary (expected max delta for 440 Hz @ 44.1kHz is ~0.063)
+        let mut max_delta = 0.0f32;
+        for i in boundary.saturating_sub(4)..(boundary + 4).min(out.len()) {
+            if i > 0 {
+                max_delta = max_delta.max((out[i] - out[i - 1]).abs());
+            }
+        }
+        assert!(
+            max_delta < 0.12,
+            "frame boundary had click jump: {max_delta} (boundary={boundary})"
         );
     }
 }

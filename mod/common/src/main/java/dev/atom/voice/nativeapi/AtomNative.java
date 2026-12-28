@@ -59,6 +59,8 @@ public final class AtomNative {
     private final MethodHandle sfuSetLimits;
     private final MethodHandle sfuSetPeerMuted;
     private final MethodHandle sfuSetPeerGroup;
+    private final MethodHandle sfuSetPeerAudioRadius;
+    private final MethodHandle sfuPollSpeakingPeers;
     private final MethodHandle sfuRotatePeerKey;
     private final MethodHandle sfuLocalPort;
     private final MethodHandle sfuRegisterPeer;
@@ -202,6 +204,10 @@ public final class AtomNative {
                 FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_SHORT, ValueLayout.JAVA_BYTE));
         this.sfuSetPeerGroup = optionalDowncall("atom_sfu_set_peer_group",
                 FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_SHORT, ValueLayout.JAVA_INT, ValueLayout.JAVA_BYTE));
+        this.sfuSetPeerAudioRadius = optionalDowncall("atom_sfu_set_peer_audio_radius",
+                FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_SHORT, ValueLayout.JAVA_INT));
+        this.sfuPollSpeakingPeers = optionalDowncall("atom_sfu_poll_speaking_peers",
+                FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG));
         this.sfuRotatePeerKey = optionalDowncall("atom_sfu_rotate_peer_key",
                 FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_SHORT, ValueLayout.ADDRESS, ValueLayout.JAVA_BYTE));
         this.sfuLocalPort = downcall("atom_sfu_local_port",
@@ -522,6 +528,35 @@ public final class AtomNative {
             return (int) sfuSetPeerGroup.invokeExact(handle, (short) senderId, groupId, groupType);
         } catch (Throwable t) {
             return STATUS_INTERNAL_PANIC;
+        }
+    }
+
+    public int sfuSetPeerAudioRadius(MemorySegment handle, int senderId, int radiusMm) {
+        if (sfuSetPeerAudioRadius == null || handle == null || handle.equals(MemorySegment.NULL)) return STATUS_OK;
+        try {
+            return (int) sfuSetPeerAudioRadius.invokeExact(handle, (short) senderId, radiusMm);
+        } catch (Throwable t) {
+            return STATUS_INTERNAL_PANIC;
+        }
+    }
+
+    public int[] sfuPollSpeakingPeers(MemorySegment handle, int windowMs) {
+        if (sfuPollSpeakingPeers == null || handle == null || handle.equals(MemorySegment.NULL)) {
+            return new int[0];
+        }
+        final int maxIds = 256;
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment buf = arena.allocate(ValueLayout.JAVA_SHORT, maxIds);
+            int n = (int) sfuPollSpeakingPeers.invokeExact(handle, windowMs, buf, (long) maxIds);
+            if (n <= 0) return new int[0];
+            int count = Math.min(n, maxIds);
+            int[] out = new int[count];
+            for (int i = 0; i < count; i++) {
+                out[i] = Short.toUnsignedInt(buf.getAtIndex(ValueLayout.JAVA_SHORT, i));
+            }
+            return out;
+        } catch (Throwable t) {
+            return new int[0];
         }
     }
 

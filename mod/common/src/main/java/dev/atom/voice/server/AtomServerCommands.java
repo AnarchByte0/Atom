@@ -1,5 +1,7 @@
 package dev.atom.voice.server;
 
+import dev.atom.voice.api.AtomPermissionProvider;
+
 import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
@@ -9,7 +11,7 @@ import java.util.UUID;
  * (Fabric, NeoForge, Paper/Purpur, and Velocity).
  */
 public final class AtomServerCommands {
-    public static final String USAGE = "[Atom] Usage: /atom <status|reload|invite <player>|mute <player>|unmute <player>|zone <add|remove|list>>";
+    public static final String USAGE = "[Atom] Usage: /atom <status|reload|broadcast|invite <player>|mute <player>|unmute <player>|zone <add|remove|list>>";
 
     private AtomServerCommands() {}
 
@@ -57,6 +59,10 @@ public final class AtomServerCommands {
             }
             String targetName = ctx.findOnlinePlayerName(target);
             return executeInvite(sessions, ctx, target, targetName != null ? targetName : args[1]);
+        }
+
+        if ("broadcast".equals(sub)) {
+            return executeBroadcast(sessions, ctx);
         }
 
         if (!ctx.isAdmin()) {
@@ -143,6 +149,27 @@ public final class AtomServerCommands {
         ctx.sendToPlayer(targetUuid,
                 "[Atom] " + ctx.senderName() + " invited you to voice group '" + groupName + "'!");
         ctx.sendFeedback("[Atom] Invited " + targetName + " to '" + groupName + "'.", false);
+        return true;
+    }
+
+    public static boolean executeBroadcast(AtomServerSessionManager sessions, PlatformAdapter ctx) {
+        UUID senderUuid = ctx.senderUuid();
+        if (senderUuid == null) {
+            ctx.sendError("[Atom] Only players can toggle voice broadcast.");
+            return false;
+        }
+        if (!sessions.config().allowBroadcast) {
+            ctx.sendError("[Atom] Voice broadcast is disabled on this server.");
+            return false;
+        }
+        if (!ctx.isAdmin() && !sessions.hasPermission(senderUuid, AtomPermissionProvider.PERM_BROADCAST, false)) {
+            ctx.sendError("[Atom] No permission (requires " + AtomPermissionProvider.PERM_BROADCAST + ").");
+            return false;
+        }
+        boolean enabled = sessions.toggleBroadcast(senderUuid);
+        ctx.sendFeedback(enabled
+                ? "[Atom] Server-wide voice broadcast ENABLED."
+                : "[Atom] Server-wide voice broadcast DISABLED.", true);
         return true;
     }
 

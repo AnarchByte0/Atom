@@ -207,5 +207,6 @@
     "message.voicechat.invite_yourself":  "You can't invite yourself",
     "message.voicechat.already_in_group":  "You are already in this group",
     "message.voicechat.player_already_in_group":  "%s is already in this group",
-    "message.voicechat.voice_chat_not_connected":  "Voice chat is not connected"
+    "message.voicechat.voice_chat_not_connected":  "Voice chat is not connected",
+    "Аддони":  "Addons"
 }

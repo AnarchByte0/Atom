@@ -15,7 +15,7 @@ import java.nio.file.Path;
  */
 public final class AtomClientCore {
     public static final String DEFAULT_REPO = "AnarchByte0/Atom";
-    public static final String DEFAULT_VERSION = "2.0.5";
+    public static final String DEFAULT_VERSION = "2.0.6";
 
     public final AtomHudState hud = new AtomHudState();
     private final Path modulesRoot;
@@ -49,6 +49,7 @@ public final class AtomClientCore {
             AtomNative api = new AtomNative(local);
             api.verifyAbiVersion();
             this.nativeApi = api;
+            GitHubModuleManager.pruneOldVersions(modulesRoot, DEFAULT_VERSION);
             return true;
         }
         initCore();

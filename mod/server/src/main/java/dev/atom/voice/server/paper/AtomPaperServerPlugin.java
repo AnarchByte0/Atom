@@ -26,6 +26,7 @@ import java.util.UUID;
 public final class AtomPaperServerPlugin extends JavaPlugin implements PluginMessageListener, Listener {
     private final AtomServerSessionManager sessions = new AtomServerSessionManager();
     private BukkitTask maintenanceTask;
+    private int maintenanceCounter = 0;
 
     @Override
     public void onEnable() {
@@ -42,6 +43,24 @@ public final class AtomPaperServerPlugin extends JavaPlugin implements PluginMes
         messenger.registerOutgoingPluginChannel(this, AtomWireCodec.CH_GROUP_SYNC);
         getServer().getPluginManager().registerEvents(this, this);
         this.maintenanceTask = Bukkit.getScheduler().runTaskTimer(this, () -> {
+            if (!sessions.listZones().isEmpty()) {
+                for (Player p : Bukkit.getOnlinePlayers()) {
+                    var loc = p.getLocation();
+                    sessions.updatePlayerPosition(p.getUniqueId(), loc.getX(), loc.getY(), loc.getZ());
+                }
+            }
+            if (sessions.config().sculkActivation) {
+                for (UUID id : sessions.pollSpeakingPlayers(600)) {
+                    Player p = Bukkit.getPlayer(id);
+                    if (p != null && !p.isSneaking()) {
+                        try {
+                            p.getWorld().sendGameEvent(p, org.bukkit.GameEvent.RESONATE_10, p.getLocation().toVector());
+                        } catch (Throwable ignored) {}
+                    }
+                }
+            }
+            if (++maintenanceCounter < 4) return;
+            maintenanceCounter = 0;
             sessions.tickKeyRotation();
             if (!sessions.config().requireVoiceMod) return;
             for (UUID id : sessions.drainUnverifiedPlayers(10_000L)) {
@@ -50,7 +69,7 @@ public final class AtomPaperServerPlugin extends JavaPlugin implements PluginMes
                     p.kickPlayer(sessions.config().kickMessage);
                 }
             }
-        }, 40L, 40L);
+        }, 10L, 10L);
         getLogger().info("Atom Server (Paper) enabled (SFU UDP port=" + sessions.sfuPort() + ")");
     }
 
@@ -155,6 +174,32 @@ public final class AtomPaperServerPlugin extends JavaPlugin implements PluginMes
             }
         }, args);
         return true;
+    }
+
+    public AtomServerSessionManager sessions() {
+        return sessions;
+    }
+
+    /**
+     * Zero-dependency placeholder resolver for PlaceholderAPI / scoreboard integrations.
+     * Supports: {@code connected}, {@code muted}, {@code broadcasting}, {@code group},
+     * {@code peers}, and {@code status}.
+     */
+    public String resolvePlaceholder(Player player, String identifier) {
+        if (identifier == null) return "";
+        return switch (identifier.toLowerCase(java.util.Locale.ROOT)) {
+            case "connected" -> (player != null && sessions.isConnected(player.getUniqueId())) ? "true" : "false";
+            case "muted" -> (player != null && sessions.isMuted(player.getUniqueId())) ? "true" : "false";
+            case "broadcasting" -> (player != null && sessions.isBroadcasting(player.getUniqueId())) ? "true" : "false";
+            case "group" -> {
+                if (player == null) yield "";
+                String g = sessions.activeGroupNameFor(player.getUniqueId());
+                yield g != null ? g : "";
+            }
+            case "peers" -> String.valueOf(Bukkit.getOnlinePlayers().size());
+            case "status" -> sessions.statusSummary();
+            default -> "";
+        };
     }
 
     private void broadcastGroups() {

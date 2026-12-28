@@ -97,20 +97,28 @@ public final class AudioTab implements AtomTab {
         ctx.addWidget().accept(AtomButton.textPill(x + w - refreshW, devY, refreshW, 20,
                 () -> "↻", false, () -> { dd.close(); mod.refreshDevices(); }));
 
-        // Row 4: Mic gain + Master volume sliders (y+88, h=22)
-        int slHalfW = (w - 10) / 2;
-        ctx.addWidget().accept(new AtomSlider(x, y + 88, slHalfW, 22,
+        // Row 4: Mic gain + Master volume + Addons/Custom audio volume sliders (y+88, h=22)
+        int slGap = 6;
+        int slThirdW = (w - slGap * 2) / 3;
+        ctx.addWidget().accept(new AtomSlider(x, y + 88, slThirdW, 22,
                 I18n.tr("Мікрофон"),
                 () -> cfg.microphoneGain / 2.0,
                 () -> Math.round(cfg.microphoneGain * 100) + "%",
                 f -> { cfg.microphoneGain = (float) (f * 2.0); mod.syncLoopbackParams(); },
                 mod::saveConfig));
 
-        ctx.addWidget().accept(new AtomSlider(x + slHalfW + 10, y + 88, w - slHalfW - 10, 22,
+        ctx.addWidget().accept(new AtomSlider(x + slThirdW + slGap, y + 88, slThirdW, 22,
                 I18n.tr("Гучність"),
                 () -> cfg.masterVolume / 2.0,
                 () -> Math.round(cfg.masterVolume * 100) + "%",
                 f -> { cfg.masterVolume = (float) (f * 2.0); mod.syncLoopbackParams(); },
+                mod::saveConfig));
+
+        ctx.addWidget().accept(new AtomSlider(x + (slThirdW + slGap) * 2, y + 88, w - (slThirdW + slGap) * 2, 22,
+                I18n.tr("Аддони"),
+                () -> cfg.customAudioVolume / 2.0,
+                () -> Math.round(cfg.customAudioVolume * 100) + "%",
+                f -> cfg.customAudioVolume = (float) (f * 2.0),
                 mod::saveConfig));
 
         // Row 5: PTT tail / manual VAD threshold / Auto AI indicator (y+118, h=22)

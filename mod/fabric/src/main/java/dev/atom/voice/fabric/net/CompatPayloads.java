@@ -104,6 +104,20 @@ public final class CompatPayloads {
             Consumer<List<SvcPlayerState>> onSvcPlayerStates,
             Consumer<PlasmoV2Payload> onPlasmoPacket
     ) {
+        register(onSvcSecret, onSvcAddGroup, onSvcRemoveGroup, onSvcJoinedGroup,
+                onSvcPlayerStates, onPlasmoPacket, c -> {}, r -> {});
+    }
+
+    public static void register(
+            Consumer<SvcSecretPayload> onSvcSecret,
+            Consumer<SvcAddGroupPayload> onSvcAddGroup,
+            Consumer<SvcRemoveGroupPayload> onSvcRemoveGroup,
+            Consumer<SvcJoinedGroupPayload> onSvcJoinedGroup,
+            Consumer<List<SvcPlayerState>> onSvcPlayerStates,
+            Consumer<PlasmoV2Payload> onPlasmoPacket,
+            Consumer<SvcAddCategoryPayload> onSvcAddCategory,
+            Consumer<SvcRemoveCategoryPayload> onSvcRemoveCategory
+    ) {
         FabricLoader loader = FabricLoader.getInstance();
 
         if (!loader.isModLoaded("voicechat")) {
@@ -121,6 +135,8 @@ public final class CompatPayloads {
                 PayloadTypeRegistry.clientboundPlay().register(SvcJoinedGroupPayload.TYPE, SvcJoinedGroupPayload.CODEC);
                 PayloadTypeRegistry.clientboundPlay().register(SvcPlayerStatePayload.TYPE, SvcPlayerStatePayload.CODEC);
                 PayloadTypeRegistry.clientboundPlay().register(SvcPlayerStatesPayload.TYPE, SvcPlayerStatesPayload.CODEC);
+                PayloadTypeRegistry.clientboundPlay().register(SvcAddCategoryPayload.TYPE, SvcAddCategoryPayload.CODEC);
+                PayloadTypeRegistry.clientboundPlay().register(SvcRemoveCategoryPayload.TYPE, SvcRemoveCategoryPayload.CODEC);
 
                 ClientPlayNetworking.registerGlobalReceiver(SvcSecretPayload.TYPE, (payload, ctx) ->
                         ctx.client().execute(() -> onSvcSecret.accept(payload)));
@@ -134,9 +150,13 @@ public final class CompatPayloads {
                         ctx.client().execute(() -> onSvcPlayerStates.accept(List.of(payload.state()))));
                 ClientPlayNetworking.registerGlobalReceiver(SvcPlayerStatesPayload.TYPE, (payload, ctx) ->
                         ctx.client().execute(() -> onSvcPlayerStates.accept(payload.states())));
+                ClientPlayNetworking.registerGlobalReceiver(SvcAddCategoryPayload.TYPE, (payload, ctx) ->
+                        ctx.client().execute(() -> onSvcAddCategory.accept(payload)));
+                ClientPlayNetworking.registerGlobalReceiver(SvcRemoveCategoryPayload.TYPE, (payload, ctx) ->
+                        ctx.client().execute(() -> onSvcRemoveCategory.accept(payload)));
 
                 svcRegistered = true;
-                System.out.println("[Atom] Registered built-in SVC 2.6.x handshake + group sync (standalone mode)");
+                System.out.println("[Atom] Registered built-in SVC 2.6.x handshake + group + category sync (standalone mode)");
             } catch (Throwable t) {
                 svcRegistered = false;
                 System.out.println("[Atom] SVC compat handshake skipped: " + t.getMessage());
@@ -455,6 +475,65 @@ public final class CompatPayloads {
                     } catch (Throwable ignored) {}
                     buf.readerIndex(buf.writerIndex());
                     return new SvcPlayerStatesPayload(List.of());
+                }
+        );
+
+        @Override
+        public Type<? extends CustomPacketPayload> type() {
+            return TYPE;
+        }
+    }
+
+    public record SvcAddCategoryPayload(String id, String name, String description) implements CustomPacketPayload {
+        public static final Type<SvcAddCategoryPayload> TYPE =
+                new Type<>(Identifier.fromNamespaceAndPath("voicechat", "add_category"));
+        public static final StreamCodec<RegistryFriendlyByteBuf, SvcAddCategoryPayload> CODEC = StreamCodec.of(
+                (buf, p) -> {
+                    buf.writeUtf(p.id == null ? "" : p.id, 16);
+                    buf.writeUtf(p.name == null ? "" : p.name, 16);
+                    boolean hasDesc = p.description != null && !p.description.isEmpty();
+                    buf.writeBoolean(hasDesc);
+                    if (hasDesc) buf.writeUtf(p.description, 32767);
+                    buf.writeBoolean(false); // no icon payload
+                },
+                buf -> {
+                    String id = "";
+                    String name = "";
+                    String desc = "";
+                    try {
+                        id = buf.readUtf(16);
+                        name = buf.readUtf(16);
+                        if (buf.isReadable() && buf.readBoolean()) {
+                            desc = buf.readUtf(32767);
+                        }
+                    } catch (Throwable ignored) {}
+                    if (buf.readableBytes() > 0) {
+                        buf.skipBytes(buf.readableBytes());
+                    }
+                    return new SvcAddCategoryPayload(id, name, desc);
+                }
+        );
+
+        @Override
+        public Type<? extends CustomPacketPayload> type() {
+            return TYPE;
+        }
+    }
+
+    public record SvcRemoveCategoryPayload(String id) implements CustomPacketPayload {
+        public static final Type<SvcRemoveCategoryPayload> TYPE =
+                new Type<>(Identifier.fromNamespaceAndPath("voicechat", "remove_category"));
+        public static final StreamCodec<RegistryFriendlyByteBuf, SvcRemoveCategoryPayload> CODEC = StreamCodec.of(
+                (buf, p) -> buf.writeUtf(p.id == null ? "" : p.id, 16),
+                buf -> {
+                    String id = "";
+                    try {
+                        id = buf.readUtf(16);
+                    } catch (Throwable ignored) {}
+                    if (buf.readableBytes() > 0) {
+                        buf.skipBytes(buf.readableBytes());
+                    }
+                    return new SvcRemoveCategoryPayload(id);
                 }
         );
 

@@ -24,6 +24,8 @@ public final class AtomServerConfig {
     public int maxSpeakersPerViewer = 12;
     public boolean allowGroups = true;
     public int maxGroupSize = 0;
+    public boolean allowBroadcast = true;
+    public boolean sculkActivation = false;
 
     // Video
     public boolean allowVideo = true;
@@ -62,6 +64,8 @@ public final class AtomServerConfig {
             maxSpeakersPerViewer = clamp(parseInt(p, "maxSpeakersPerViewer", maxSpeakersPerViewer), 1, 64);
             allowGroups = parseBool(p, "allowGroups", allowGroups);
             maxGroupSize = clamp(parseInt(p, "maxGroupSize", maxGroupSize), 0, 500);
+            allowBroadcast = parseBool(p, "allowBroadcast", allowBroadcast);
+            sculkActivation = parseBool(p, "sculkActivation", sculkActivation);
 
             // Video
             allowVideo = parseBool(p, "allowVideo", allowVideo);
@@ -110,6 +114,10 @@ public final class AtomServerConfig {
                 allowGroups=%s
                 # Maximum members per voice group (0 = unlimited).
                 maxGroupSize=%d
+                # Allow admins / players with atom.broadcast to speak server-wide via /atom broadcast.
+                allowBroadcast=%s
+                # Trigger Sculk sensors and Warden from player voice activity (requires server integration).
+                sculkActivation=%s
 
                 # --- Video ---
                 # Allow overhead webcam video streams.
@@ -147,6 +155,8 @@ public final class AtomServerConfig {
                 maxSpeakersPerViewer,
                 allowGroups,
                 maxGroupSize,
+                allowBroadcast,
+                sculkActivation,
                 allowVideo,
                 maxVideoDistance,
                 maxVideoFps,

@@ -129,6 +129,55 @@ pub unsafe extern "C" fn atom_sfu_set_peer_group(
     })
 }
 
+/// Sets a peer's server-side audio radius override in millimeters
+/// (`0` = default client cutoff, `u32::MAX` = server-wide broadcast).
+///
+/// # Safety
+/// `handle` must be null or a valid pointer returned by `atom_sfu_start`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn atom_sfu_set_peer_audio_radius(
+    handle: *mut SfuHandle,
+    sender_id: u16,
+    radius_mm: u32,
+) -> i32 {
+    ffi_guard(|| {
+        if handle.is_null() {
+            return AtomStatus::NullPtr as i32;
+        }
+        unsafe {
+            (*handle)
+                .server
+                .set_peer_audio_radius_mm(sender_id, radius_mm);
+        }
+        AtomStatus::Ok as i32
+    })
+}
+
+/// Writes up to `max_ids` non-muted peers that transmitted audio within `window_ms`
+/// into `out_ids` and returns the number of entries written.
+///
+/// # Safety
+/// `handle` must be null or valid; if `max_ids > 0`, `out_ids` must be writable for `max_ids` `u16`s.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn atom_sfu_poll_speaking_peers(
+    handle: *mut SfuHandle,
+    window_ms: u32,
+    out_ids: *mut u16,
+    max_ids: usize,
+) -> i32 {
+    catch_unwind(AssertUnwindSafe(|| {
+        if handle.is_null() || out_ids.is_null() || max_ids == 0 {
+            return 0;
+        }
+        let speaking = unsafe { (*handle).server.poll_speaking_peers(window_ms as u64) };
+        let count = speaking.len().min(max_ids);
+        let dst = unsafe { slice::from_raw_parts_mut(out_ids, count) };
+        dst.copy_from_slice(&speaking[..count]);
+        count as i32
+    }))
+    .unwrap_or(0)
+}
+
 /// # Safety
 /// `handle` must be valid; `new_key_ptr` must point to 32 readable bytes.
 #[unsafe(no_mangle)]

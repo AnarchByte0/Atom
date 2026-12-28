@@ -14,7 +14,9 @@ import java.security.DigestInputStream;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
+import java.util.Comparator;
 import java.util.HexFormat;
+import java.util.stream.Stream;
 
 /**
  * Downloads optional/core Atom native modules from GitHub Releases on demand,
@@ -92,6 +94,7 @@ public final class GitHubModuleManager {
         if (Files.isRegularFile(finalFile)) {
             String cachedHash = sha256File(finalFile);
             if (cachedHash.equalsIgnoreCase(artifact.sha256())) {
+                pruneOldVersions(cacheRoot, manifest.version());
                 return finalFile;
             }
             Files.deleteIfExists(finalFile);
@@ -133,6 +136,7 @@ public final class GitHubModuleManager {
             }
 
             Files.move(tmpFile, finalFile, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+            pruneOldVersions(cacheRoot, manifest.version());
             return finalFile;
         } catch (NoSuchAlgorithmException e) {
             throw new IllegalStateException("SHA-256 unavailable", e);
@@ -140,6 +144,46 @@ public final class GitHubModuleManager {
             Files.deleteIfExists(tmpFile);
             throw t;
         }
+    }
+
+    /**
+     * Removes cached module directories belonging to older versions under `cacheRoot`,
+     * keeping only `keepVersion`. Locked files (e.g. another running game instance)
+     * are skipped gracefully without failing startup.
+     */
+    public static int pruneOldVersions(Path cacheRoot, String keepVersion) {
+        if (cacheRoot == null || keepVersion == null || keepVersion.isBlank() || !Files.isDirectory(cacheRoot)) {
+            return 0;
+        }
+        int removed = 0;
+        try (Stream<Path> children = Files.list(cacheRoot)) {
+            for (Path child : children.toList()) {
+                Path name = child.getFileName();
+                if (name == null || keepVersion.equals(name.toString())) {
+                    continue;
+                }
+                if (deleteRecursivelyQuietly(child)) {
+                    removed++;
+                }
+            }
+        } catch (IOException ignored) {}
+        return removed;
+    }
+
+    private static boolean deleteRecursivelyQuietly(Path target) {
+        boolean allDeleted = true;
+        try (Stream<Path> walk = Files.walk(target)) {
+            for (Path p : walk.sorted(Comparator.reverseOrder()).toList()) {
+                try {
+                    Files.deleteIfExists(p);
+                } catch (IOException ignored) {
+                    allDeleted = false;
+                }
+            }
+        } catch (IOException ignored) {
+            return false;
+        }
+        return allDeleted;
     }
 
     public static String sha256File(Path path) throws IOException {

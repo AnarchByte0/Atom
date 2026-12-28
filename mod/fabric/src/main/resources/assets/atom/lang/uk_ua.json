@@ -207,5 +207,6 @@
     "message.voicechat.invite_yourself":  "Не можна запросити самого себе",
     "message.voicechat.already_in_group":  "Ви вже в цій групі",
     "message.voicechat.player_already_in_group":  "%s уже в цій групі",
-    "message.voicechat.voice_chat_not_connected":  "Голосовий чат не підключено"
+    "message.voicechat.voice_chat_not_connected":  "Голосовий чат не підключено",
+    "Аддони":  "Аддони"
 }

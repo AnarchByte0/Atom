@@ -58,6 +58,7 @@ public final class AtomServerSessionManager {
     private final Map<String, ServerGroup> groups = new ConcurrentHashMap<>();
     private final Map<UUID, String> playerGroup = new ConcurrentHashMap<>();
     private final java.util.Set<UUID> mutedPlayers = ConcurrentHashMap.newKeySet();
+    private final java.util.Set<UUID> broadcastingPlayers = ConcurrentHashMap.newKeySet();
     private final Map<String, BroadcastZone> broadcastZones = new ConcurrentHashMap<>();
     private final Map<UUID, Long> pendingVoiceCheck = new ConcurrentHashMap<>();
     private final AtomicInteger nextSenderId = new AtomicInteger(1);
@@ -179,6 +180,70 @@ public final class AtomServerSessionManager {
         return uuid != null && mutedPlayers.contains(uuid);
     }
 
+    public boolean isConnected(UUID uuid) {
+        return uuid != null && sessions.containsKey(uuid);
+    }
+
+    public boolean isBroadcasting(UUID uuid) {
+        return uuid != null && broadcastingPlayers.contains(uuid);
+    }
+
+    public boolean toggleBroadcast(UUID uuid) {
+        if (uuid == null) return false;
+        String zoneKey = "__broadcast_" + uuid;
+        boolean enabled;
+        if (broadcastingPlayers.remove(uuid)) {
+            broadcastZones.remove(zoneKey);
+            enabled = false;
+        } else {
+            broadcastingPlayers.add(uuid);
+            broadcastZones.put(zoneKey, new BroadcastZone(zoneKey, 0.0, 0.0, 0.0, 10_000.0));
+            enabled = true;
+        }
+        syncPeerAudioRadius(uuid, enabled ? -1 : 0);
+        return enabled;
+    }
+
+    /** Updates a player's SFU audio radius override based on active `/atom zone` areas. */
+    public void updatePlayerPosition(UUID uuid, double x, double y, double z) {
+        if (uuid == null || broadcastingPlayers.contains(uuid)) return;
+        double radius = effectiveVoiceRadius(x, y, z);
+        int overrideMm = radius > config.maxVoiceDistance
+                ? (int) Math.min(Integer.MAX_VALUE, Math.round(radius * 1000.0))
+                : 0;
+        syncPeerAudioRadius(uuid, overrideMm);
+    }
+
+    /** Returns UUIDs of all non-muted players who transmitted voice within {@code windowMs}. */
+    public List<UUID> pollSpeakingPlayers(int windowMs) {
+        AtomNative api = this.nativeApi;
+        MemorySegment h = this.sfuHandle;
+        if (api == null || h.equals(MemorySegment.NULL) || sessions.isEmpty()) {
+            return List.of();
+        }
+        int[] ids = api.sfuPollSpeakingPeers(h, windowMs);
+        if (ids.length == 0) return List.of();
+        List<UUID> result = new ArrayList<>(ids.length);
+        for (int sid : ids) {
+            for (PeerSession ps : sessions.values()) {
+                if (ps.senderId() == sid) {
+                    result.add(ps.uuid());
+                    break;
+                }
+            }
+        }
+        return result;
+    }
+
+    private void syncPeerAudioRadius(UUID uuid, int radiusMm) {
+        PeerSession session = sessions.get(uuid);
+        AtomNative api = this.nativeApi;
+        MemorySegment h = this.sfuHandle;
+        if (session != null && api != null && !h.equals(MemorySegment.NULL)) {
+            api.sfuSetPeerAudioRadius(h, session.senderId(), radiusMm);
+        }
+    }
+
     public void addZone(String name, double x, double y, double z, double radiusBlocks) {
         if (name == null || name.isBlank()) return;
         double clamped = Math.max(4.0, Math.min(512.0, radiusBlocks));
@@ -231,13 +296,15 @@ public final class AtomServerSessionManager {
 
     public String statusSummary() {
         return String.format(
-                "[Atom] SFU=%s port=%d | peers=%d | groups=%d | muted=%d | zones=%d | caps=%dkbps/player, %dMbps/server",
+                "[Atom] SFU=%s port=%d | peers=%d | groups=%d | muted=%d | broadcast=%d | zones=%d | sculk=%s | caps=%dkbps/player, %dMbps/server",
                 isRunning() ? "UP" : "DOWN",
                 sfuPort,
                 sessions.size(),
                 groups.size(),
                 mutedPlayers.size(),
+                broadcastingPlayers.size(),
                 broadcastZones.size(),
+                config.sculkActivation ? "ON" : "OFF",
                 config.maxPlayerBitrateKbps,
                 config.maxServerBitrateMbps
         );
@@ -256,6 +323,7 @@ public final class AtomServerSessionManager {
         sessions.clear();
         groups.clear();
         playerGroup.clear();
+        broadcastingPlayers.clear();
         AtomNative api = this.nativeApi;
         MemorySegment h = this.sfuHandle;
         this.sfuHandle = MemorySegment.NULL;
@@ -352,6 +420,8 @@ public final class AtomServerSessionManager {
     /** Removes a player from SFU and groups. Returns `PeerKey(removed=true)` if they had an active session. */
     public PeerKey onPlayerDisconnect(UUID uuid, String name) {
         pendingVoiceCheck.remove(uuid);
+        broadcastingPlayers.remove(uuid);
+        broadcastZones.remove("__broadcast_" + uuid);
         removePlayerFromGroup(uuid);
         PeerSession removed = sessions.remove(uuid);
         if (removed == null) return null;

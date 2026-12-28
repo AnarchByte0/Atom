@@ -320,6 +320,39 @@ impl OpusVoiceCodec {
             last_good_frame: Vec::new(),
         }
     }
+    /// Resets the underlying Opus decoder state (e.g. after SVC's 0-byte
+    /// end-of-speech flush or a long silence gap between talkspurts).
+    pub fn reset(&mut self) {
+        let _ = self.decoder.reset_state();
+        self.last_good_frame.clear();
+    }
+
+    /// Attempts RFC 6716 in-band FEC recovery using the *following* packet.
+    /// Returns `true` and fills `out_pcm` with recovered samples on success.
+    pub fn decode_fec(
+        &mut self,
+        next_packet: &[u8],
+        frame_samples: usize,
+        out_pcm: &mut Vec<i16>,
+    ) -> bool {
+        if next_packet.is_empty() {
+            return false;
+        }
+        out_pcm.clear();
+        out_pcm.resize(frame_samples, 0);
+        match self.decoder.decode_fec_s16(next_packet, frame_samples, out_pcm) {
+            Ok(n) => {
+                out_pcm.truncate(n);
+                self.last_good_frame.clear();
+                self.last_good_frame.extend_from_slice(out_pcm);
+                true
+            }
+            Err(_) => {
+                out_pcm.clear();
+                false
+            }
+        }
+    }
 }
 
 impl AudioCodec for OpusVoiceCodec {
@@ -342,7 +375,9 @@ impl AudioCodec for OpusVoiceCodec {
 
     fn decode(&mut self, encoded: &[u8], out_pcm: &mut Vec<i16>) -> Result<(), AudioError> {
         if encoded.is_empty() {
-            self.conceal_loss(Self::FRAME_SAMPLES, out_pcm);
+            // SVC sends a 0-byte packet at end-of-speech to flush/reset the decoder.
+            self.reset();
+            out_pcm.clear();
             return Ok(());
         }
         out_pcm.clear();
@@ -359,11 +394,9 @@ impl AudioCodec for OpusVoiceCodec {
 
     fn conceal_loss(&mut self, frame_samples: usize, out_pcm: &mut Vec<i16>) {
         out_pcm.clear();
-        out_pcm.reserve(frame_samples);
-        for i in 0..frame_samples {
-            let fade = 1.0 - (i as f32 / frame_samples.max(1) as f32);
-            let s = self.last_good_frame.get(i).copied().unwrap_or(0);
-            out_pcm.push((s as f32 * fade * 0.55) as i16);
+        out_pcm.resize(frame_samples, 0);
+        if self.decoder.decode_s16(&[], frame_samples, out_pcm).is_err() {
+            out_pcm.fill(0);
         }
     }
 }
@@ -387,5 +420,32 @@ mod opus_tests {
         let mut decoded = Vec::new();
         codec.decode(&encoded, &mut decoded).unwrap();
         assert_eq!(decoded.len(), 960);
+    }
+
+    #[test]
+    fn opus_plc_produces_frame_and_empty_packet_resets() {
+        let mut codec = OpusVoiceCodec::new();
+        let pcm: Vec<i16> = (0..960)
+            .map(|i| {
+                let t = i as f32 / 48_000.0;
+                (f32::sin(2.0 * std::f32::consts::PI * 440.0 * t) * 12_000.0) as i16
+            })
+            .collect();
+        let mut encoded = Vec::new();
+        codec.encode(&pcm, &mut encoded).unwrap();
+
+        let mut decoded = Vec::new();
+        codec.decode(&encoded, &mut decoded).unwrap();
+        assert_eq!(decoded.len(), 960);
+
+        // Real Opus PLC produces a 960-sample concealment frame
+        let mut plc = Vec::new();
+        codec.conceal_loss(960, &mut plc);
+        assert_eq!(plc.len(), 960);
+
+        // 0-byte SVC flush resets state and emits 0 samples (not fake PLC)
+        let mut flush = Vec::new();
+        codec.decode(&[], &mut flush).unwrap();
+        assert!(flush.is_empty(), "empty flush packet must not emit audio");
     }
 }
