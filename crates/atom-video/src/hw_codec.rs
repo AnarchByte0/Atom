@@ -118,6 +118,8 @@ pub struct VideoCodecPipeline {
     #[cfg(target_os = "windows")]
     nvenc: Option<crate::nvenc_native::NvencHardwareEncoder>,
     #[cfg(target_os = "windows")]
+    amf_enc: Option<crate::amf_hw::AmfHardwareEncoder>,
+    #[cfg(target_os = "windows")]
     mf_enc: Option<crate::mf_hw::MfHwH264Encoder>,
     #[cfg(target_os = "windows")]
     mf_dec: Option<crate::mf_hw::MfHwH264Decoder>,
@@ -141,16 +143,28 @@ impl VideoCodecPipeline {
         #[cfg(target_os = "windows")]
         let nvenc = crate::nvenc_native::NvencHardwareEncoder::new(192, 144, 15);
         #[cfg(target_os = "windows")]
+        let amf_enc = if nvenc.is_none() {
+            crate::amf_hw::AmfHardwareEncoder::new(192, 144, 15, 240_000)
+        } else {
+            None
+        };
+        #[cfg(target_os = "windows")]
         let (mf_enc, mf_dec) = (
-            crate::mf_hw::MfHwH264Encoder::new(192, 144, 15, 240_000),
+            if nvenc.is_none() && amf_enc.is_none() {
+                crate::mf_hw::MfHwH264Encoder::new(192, 144, 15, 240_000)
+            } else {
+                None
+            },
             crate::mf_hw::MfHwH264Decoder::new(),
         );
         #[cfg(target_os = "windows")]
-        let (has_nvenc, has_mf) = (nvenc.is_some(), mf_enc.is_some());
+        let (has_nvenc, has_amf, has_mf) = (nvenc.is_some(), amf_enc.is_some(), mf_enc.is_some());
         #[cfg(not(target_os = "windows"))]
-        let (has_nvenc, has_mf) = (false, false);
+        let (has_nvenc, has_amf, has_mf) = (false, false, false);
         let backend = if has_nvenc {
             HwVideoBackend::NvencNative
+        } else if has_amf {
+            HwVideoBackend::AmdAmf
         } else if has_mf {
             HwVideoBackend::MediaFoundation
         } else if h264.is_encoder_available() {
@@ -163,6 +177,8 @@ impl VideoCodecPipeline {
             detected_hw,
             #[cfg(target_os = "windows")]
             nvenc,
+            #[cfg(target_os = "windows")]
+            amf_enc,
             #[cfg(target_os = "windows")]
             mf_enc,
             #[cfg(target_os = "windows")]
@@ -214,6 +230,12 @@ impl VideoCodecPipeline {
     pub fn encode_rgba(&mut self, w: u32, h: u32, rgba: &[u8]) -> Option<Vec<u8>> {
         #[cfg(target_os = "windows")]
         if let Some(enc) = self.nvenc.as_mut()
+            && let Some(pkt) = enc.encode_rgba(w, h, rgba)
+        {
+            return Some(pkt);
+        }
+        #[cfg(target_os = "windows")]
+        if let Some(enc) = self.amf_enc.as_mut()
             && let Some(pkt) = enc.encode_rgba(w, h, rgba)
         {
             return Some(pkt);

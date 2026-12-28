@@ -1,3 +1,5 @@
+#[cfg(target_os = "windows")]
+pub mod amf_hw;
 pub mod av1;
 pub mod camera;
 pub mod codec;
