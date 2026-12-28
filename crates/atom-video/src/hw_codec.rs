@@ -125,6 +125,10 @@ pub struct VideoCodecPipeline {
     mf_enc: Option<crate::mf_hw::MfHwH264Encoder>,
     #[cfg(target_os = "windows")]
     mf_dec: Option<crate::mf_hw::MfHwH264Decoder>,
+    #[cfg(target_os = "linux")]
+    linux_nvenc: Option<crate::linux_hw::LinuxNvencEncoder>,
+    #[cfg(target_os = "linux")]
+    vaapi_enc: Option<crate::linux_hw::VaApiHardwareEncoder>,
     av1: Av1Decoder,
     h264: OpenH264Codec,
     compact: CompactYuvCodec,
@@ -165,21 +169,36 @@ impl VideoCodecPipeline {
             },
             crate::mf_hw::MfHwH264Decoder::new(),
         );
+        #[cfg(target_os = "linux")]
+        let linux_nvenc = crate::linux_hw::LinuxNvencEncoder::new();
+        #[cfg(target_os = "linux")]
+        let vaapi_enc = crate::linux_hw::VaApiHardwareEncoder::new(192, 144);
         #[cfg(target_os = "windows")]
-        let (has_nvenc, has_amf, has_qsv, has_mf) = (
+        let (has_nvenc, has_amf, has_qsv, has_mf, has_vaapi) = (
             nvenc.is_some(),
             amf_enc.is_some(),
             qsv_enc.is_some(),
             mf_enc.is_some(),
+            false,
         );
-        #[cfg(not(target_os = "windows"))]
-        let (has_nvenc, has_amf, has_qsv, has_mf) = (false, false, false, false);
+        #[cfg(target_os = "linux")]
+        let (has_nvenc, has_amf, has_qsv, has_mf, has_vaapi) = (
+            linux_nvenc.is_some(),
+            false,
+            false,
+            false,
+            vaapi_enc.is_some(),
+        );
+        #[cfg(not(any(target_os = "windows", target_os = "linux")))]
+        let (has_nvenc, has_amf, has_qsv, has_mf, has_vaapi) = (false, false, false, false, false);
         let backend = if has_nvenc {
             HwVideoBackend::NvencNative
         } else if has_amf {
             HwVideoBackend::AmdAmf
         } else if has_qsv {
             HwVideoBackend::IntelQsv
+        } else if has_vaapi {
+            HwVideoBackend::VaApi
         } else if has_mf {
             HwVideoBackend::MediaFoundation
         } else if h264.is_encoder_available() {
@@ -200,6 +219,10 @@ impl VideoCodecPipeline {
             mf_enc,
             #[cfg(target_os = "windows")]
             mf_dec,
+            #[cfg(target_os = "linux")]
+            linux_nvenc,
+            #[cfg(target_os = "linux")]
+            vaapi_enc,
             av1,
             h264,
             compact: CompactYuvCodec::new(),
@@ -265,6 +288,18 @@ impl VideoCodecPipeline {
         }
         #[cfg(target_os = "windows")]
         if let Some(enc) = self.mf_enc.as_mut()
+            && let Some(pkt) = enc.encode_rgba(w, h, rgba)
+        {
+            return Some(pkt);
+        }
+        #[cfg(target_os = "linux")]
+        if let Some(enc) = self.linux_nvenc.as_mut()
+            && let Some(pkt) = enc.encode_rgba(w, h, rgba)
+        {
+            return Some(pkt);
+        }
+        #[cfg(target_os = "linux")]
+        if let Some(enc) = self.vaapi_enc.as_mut()
             && let Some(pkt) = enc.encode_rgba(w, h, rgba)
         {
             return Some(pkt);
