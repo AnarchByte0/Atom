@@ -18,6 +18,8 @@ pub mod motion;
 #[cfg(target_os = "windows")]
 pub mod nvenc_native;
 pub mod pipeline;
+#[cfg(target_os = "windows")]
+pub mod qsv_hw;
 pub mod screen;
 pub mod simulcast;
 pub mod vulkan_video;
