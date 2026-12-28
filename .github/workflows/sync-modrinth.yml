@@ -39,7 +39,7 @@ jobs:
               'src="mod/fabric/src/main/resources/assets/atom/icon.png"',
               'src="https://raw.githubusercontent.com/AnarchByte0/Atom/main/mod/fabric/src/main/resources/assets/atom/icon.png"',
           )
-          for rel in ("README.uk.md", "docs/SERVER_SETUP.md", "docs/ARCHITECTURE.md", "docs/PROTOCOL.md", "LICENSE"):
+          for rel in ("README.uk.md", "docs/SERVER_SETUP.md", "docs/ARCHITECTURE.md", "docs/PROTOCOL.md", "LICENSE-MIT", "LICENSE-APACHE"):
               body = body.replace(f"({rel})", f"(https://github.com/AnarchByte0/Atom/blob/main/{rel})")
 
           payload = json.dumps({

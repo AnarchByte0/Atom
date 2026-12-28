@@ -201,6 +201,6 @@ java --enable-native-access=ALL-UNNAMED -cp "mod/build/classes/main;mod/build/cl
 
 ## License
 
-Dual-licensed under **[MIT](LICENSE) OR Apache-2.0** under **AnarchByte**.
+Dual-licensed under **[MIT](LICENSE-MIT) OR [Apache-2.0](LICENSE-APACHE)** under **AnarchByte**.
 
 <sub>Minecraft, Simple Voice Chat, Plasmo Voice, and Sound Physics Remastered are trademarks/projects of their respective owners. Atom is an independent open-source project.</sub>
