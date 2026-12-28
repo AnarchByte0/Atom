@@ -189,5 +189,9 @@
     "Запис WAV":  "Record WAV",
     "Зупинити запис":  "Stop Recording",
     "Запис розпочато":  "Recording started",
-    "Запис збережено":  "Recording saved"
+    "Запис збережено":  "Recording saved",
+    "Інші групи":  "Other groups",
+    "Назад":  "Back",
+    "Учасники":  "Members",
+    "(ви)":  "(you)"
 }

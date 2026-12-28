@@ -16,6 +16,7 @@ public final class AtomNeoForgeScreen extends Screen {
     private final AtomNeoForgeClient client;
     private final Screen parent;
     private int activeTab = 0;
+    private long lastGroupsRevision = -1L;
 
     public AtomNeoForgeScreen(AtomNeoForgeClient client, Screen parent) {
         super(Component.literal("Atom Settings"));
@@ -59,6 +60,15 @@ public final class AtomNeoForgeScreen extends Screen {
 
         addRenderableWidget(Button.builder(Component.literal("Done"), btn -> onClose())
                 .bounds(cx - 60, topY + 172, 120, 20).build());
+        lastGroupsRevision = client.groupState().revision();
+    }
+
+    @Override
+    public void tick() {
+        super.tick();
+        if (activeTab == 4 && client.groupState().revision() != lastGroupsRevision) {
+            this.init();
+        }
     }
 
     private void initGeneral(int cx, int y, int bw, int bh, int gap) {

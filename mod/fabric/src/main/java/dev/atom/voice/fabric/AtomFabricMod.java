@@ -526,6 +526,9 @@ public final class AtomFabricMod implements ClientModInitializer {
                 out.add(new GroupMemberHudEntry(id, namesById.getOrDefault(id, id.toString().substring(0, 8)), sp));
             }
         }
+        if (out.isEmpty()) {
+            out.add(new GroupMemberHudEntry(mc.player.getUUID(), mc.player.getName().getString(), isSpeaking()));
+        }
         out.sort((a, b) -> a.name().compareToIgnoreCase(b.name()));
         return out;
     }
@@ -1044,17 +1047,18 @@ public final class AtomFabricMod implements ClientModInitializer {
 
     public void createGroup(String name, String password, AtomGroupState.GroupType type) {
         AtomGroupState.GroupType gt = type == null ? AtomGroupState.GroupType.NORMAL : type;
+        String cleanName = (name == null || name.isBlank()) ? ("Group " + (groups.listGroups().size() + 1)) : name.trim();
         if (!compatClientHandle.equals(MemorySegment.NULL) && CompatPayloads.isSvcRegistered()) {
-            CompatPayloads.sendSvcCreateGroup(name, password, gt.code());
+            CompatPayloads.sendSvcCreateGroup(cleanName, password, gt.code());
             return;
         }
         if (serverSyncedGroups && !udpClientHandle.equals(MemorySegment.NULL)) {
             try {
-                ClientPlayNetworking.send(new GroupActionPayload(GroupActionPayload.OP_CREATE, "", name, password, gt.code()));
+                ClientPlayNetworking.send(new GroupActionPayload(GroupActionPayload.OP_CREATE, "", cleanName, password, gt.code()));
                 return;
             } catch (Throwable ignored) {}
         }
-        groups.createGroup(name, password, gt);
+        groups.createGroup(cleanName, password, gt);
     }
 
     public boolean joinGroup(String groupId, String password) {

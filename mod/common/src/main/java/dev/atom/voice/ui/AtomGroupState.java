@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * Loader-agnostic voice group / room state (synced with server packets once multiplayer transport connects).
@@ -57,11 +58,24 @@ public final class AtomGroupState {
     private String activeGroupId = null;
     private volatile boolean groupsEnabled = true;
     private volatile String lastError = "";
+    private final AtomicLong revision = new AtomicLong(0);
 
+    public long revision() { return revision.get(); }
     public boolean groupsEnabled() { return groupsEnabled; }
-    public void setGroupsEnabled(boolean enabled) { this.groupsEnabled = enabled; }
+    public void setGroupsEnabled(boolean enabled) {
+        if (this.groupsEnabled != enabled) {
+            this.groupsEnabled = enabled;
+            revision.incrementAndGet();
+        }
+    }
     public String lastError() { return lastError; }
-    public void setLastError(String err) { this.lastError = err == null ? "" : err; }
+    public void setLastError(String err) {
+        String next = err == null ? "" : err;
+        if (!this.lastError.equals(next)) {
+            this.lastError = next;
+            revision.incrementAndGet();
+        }
+    }
 
     public List<GroupInfo> listGroups() {
         return Collections.unmodifiableList(groups);
@@ -94,6 +108,7 @@ public final class AtomGroupState {
         }
         activeGroupId = id;
         lastError = "";
+        revision.incrementAndGet();
         return info;
     }
 
@@ -105,6 +120,7 @@ public final class AtomGroupState {
                 String expected = localPasswords.getOrDefault(id, "");
                 if (!expected.isEmpty() && !expected.equals(password == null ? "" : password.trim())) {
                     lastError = "Невірний пароль";
+                    revision.incrementAndGet();
                     return false;
                 }
             }
@@ -112,6 +128,7 @@ public final class AtomGroupState {
             groups.set(i, new GroupInfo(g.id(), g.name(), g.passwordProtected(), g.memberCount() + 1, g.type(), g.persistent()));
             activeGroupId = id;
             lastError = "";
+            revision.incrementAndGet();
             return true;
         }
         return false;
@@ -124,6 +141,7 @@ public final class AtomGroupState {
             groups.addAll(synced);
         }
         this.activeGroupId = (activeId == null || activeId.isEmpty()) ? null : activeId;
+        revision.incrementAndGet();
     }
 
     public void leaveGroup() {
@@ -143,5 +161,6 @@ public final class AtomGroupState {
         }
         activeGroupId = null;
         lastError = "";
+        revision.incrementAndGet();
     }
 }

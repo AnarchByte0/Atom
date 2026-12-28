@@ -42,6 +42,7 @@ public final class AtomScreen extends McCompat.AtomBaseScreen {
     private int activeTab = 0;
     private int camTabX, camTabY, camTabW, camTabH;
     private long resetConfirmUntilMs = 0L;
+    private long lastGroupsRevision = -1L;
 
     public AtomScreen(Screen parent) {
         super(Component.literal("Atom"));
@@ -126,6 +127,16 @@ public final class AtomScreen extends McCompat.AtomBaseScreen {
         addRenderableWidget(AtomButton.primary(cardX + CARD_W - 80, footY, 68, 20, () -> I18n.tr("Готово"), this::onClose));
 
         tabs[activeTab].build(makeContext(mod), bodyX(), bodyY(), bodyW(), bodyH());
+        lastGroupsRevision = mod.groupState().revision();
+    }
+
+    @Override
+    public void tick() {
+        super.tick();
+        AtomFabricMod mod = AtomFabricMod.get();
+        if (mod != null && activeTab == 4 && mod.groupState().revision() != lastGroupsRevision) {
+            rebuildUi();
+        }
     }
 
     @Override
