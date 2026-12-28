@@ -130,6 +130,29 @@ pub unsafe extern "C" fn atom_sfu_set_peer_group(
 }
 
 /// # Safety
+/// `handle` must be valid; `new_key_ptr` must point to 32 readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn atom_sfu_rotate_peer_key(
+    handle: *mut SfuHandle,
+    sender_id: u16,
+    new_key_ptr: *const u8,
+    new_epoch: u8,
+) -> i32 {
+    ffi_guard(|| {
+        if handle.is_null() || new_key_ptr.is_null() {
+            return AtomStatus::NullPtr as i32;
+        }
+        let key_slice = unsafe { slice::from_raw_parts(new_key_ptr, 32) };
+        let mut key = [0u8; 32];
+        key.copy_from_slice(key_slice);
+        unsafe {
+            (*handle).server.rotate_peer_key(sender_id, key, new_epoch);
+        }
+        AtomStatus::Ok as i32
+    })
+}
+
+/// # Safety
 /// `handle` must be null or a valid pointer returned by `atom_sfu_start`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn atom_sfu_local_port(handle: *const SfuHandle) -> u16 {

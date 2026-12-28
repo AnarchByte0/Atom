@@ -448,6 +448,24 @@ public final class AtomFabricMod implements ClientModInitializer {
         client.nativeApi().loopbackStopRecording(loopbackHandle);
     }
 
+    public boolean isRecording() {
+        if (loopbackHandle.equals(MemorySegment.NULL) || client == null || client.nativeApi() == null) {
+            return false;
+        }
+        return client.nativeApi().loopbackIsRecording(loopbackHandle);
+    }
+
+    public boolean toggleRecording() {
+        if (isRecording()) {
+            stopRecording();
+            return false;
+        }
+        Path dir = FabricLoader.getInstance().getGameDir()
+                .resolve("atom_recordings")
+                .resolve("session-" + System.currentTimeMillis());
+        return startRecording(dir);
+    }
+
     public boolean isEntityMuted(int entityId) {
         Minecraft mc = Minecraft.getInstance();
         if (mc.level == null) return false;

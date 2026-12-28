@@ -239,6 +239,15 @@ public final class AtomNeoForgeScreen extends Screen {
                 Component.literal("TX: " + hud.txBitrateKbps + " kbps | RX: " + hud.rxBitrateKbps + " kbps"),
                 btn -> {}
         ).bounds(cx - bw / 2, y, bw, bh).build());
+        y += gap;
+
+        addRenderableWidget(Button.builder(
+                Component.literal(client.isRecording() ? "Stop WAV Recording" : "Record WAV"),
+                btn -> {
+                    boolean rec = client.toggleRecording();
+                    btn.setMessage(Component.literal(rec ? "Stop WAV Recording" : "Record WAV"));
+                }
+        ).bounds(cx - bw / 2, y, bw, bh).build());
     }
 
     private static String onOff(boolean v) {

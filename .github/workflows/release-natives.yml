@@ -170,7 +170,7 @@ jobs:
           echo "CFLAGS=-isystem /tmp/freebsd-sysroot/usr/include" >> "$GITHUB_ENV"
           echo "CXXFLAGS=-isystem /tmp/freebsd-sysroot/usr/include" >> "$GITHUB_ENV"
           echo "TARGET_CFLAGS=-isystem /tmp/freebsd-sysroot/usr/include" >> "$GITHUB_ENV"
-          echo "EXTRA_RUSTFLAGS=-L native=/tmp/freebsd-sysroot/usr/lib -L native=/tmp/freebsd-sysroot/lib -C link-arg=-Wl,-rpath-link,/tmp/freebsd-sysroot/lib -C link-arg=-Wl,-rpath-link,/tmp/freebsd-sysroot/usr/lib" >> "$GITHUB_ENV"
+          echo "EXTRA_RUSTFLAGS=-L native=/tmp/freebsd-sysroot/usr/lib -L native=/tmp/freebsd-sysroot/lib" >> "$GITHUB_ENV"
 
       - name: Build atom-core cdylib
         shell: bash

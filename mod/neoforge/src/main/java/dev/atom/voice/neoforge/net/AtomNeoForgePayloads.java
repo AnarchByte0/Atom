@@ -26,7 +26,8 @@ public final class AtomNeoForgePayloads {
             BiConsumer<GroupActionPayload, IPayloadContext> onGroupAction,
             BiConsumer<SessionInitPayload, IPayloadContext> onSessionInit,
             BiConsumer<PeerKeyPayload, IPayloadContext> onPeerKey,
-            BiConsumer<GroupSyncPayload, IPayloadContext> onGroupSync
+            BiConsumer<GroupSyncPayload, IPayloadContext> onGroupSync,
+            BiConsumer<SvcSecretPayload, IPayloadContext> onSvcSecret
     ) {
         PayloadRegistrar registrar = event.registrar("1").optional();
         registrar.playToServer(ClientHelloPayload.TYPE, ClientHelloPayload.CODEC, onHello::accept);
@@ -34,6 +35,10 @@ public final class AtomNeoForgePayloads {
         registrar.playToClient(SessionInitPayload.TYPE, SessionInitPayload.CODEC, onSessionInit::accept);
         registrar.playToClient(PeerKeyPayload.TYPE, PeerKeyPayload.CODEC, onPeerKey::accept);
         registrar.playToClient(GroupSyncPayload.TYPE, GroupSyncPayload.CODEC, onGroupSync::accept);
+        if (!net.neoforged.fml.ModList.get().isLoaded("voicechat") && onSvcSecret != null) {
+            registrar.playToServer(SvcRequestSecretPayload.TYPE, SvcRequestSecretPayload.CODEC, (p, c) -> {});
+            registrar.playToClient(SvcSecretPayload.TYPE, SvcSecretPayload.CODEC, onSvcSecret::accept);
+        }
     }
 
     public record ClientHelloPayload(int protocolVersion, int codecCaps) implements CustomPacketPayload {
@@ -228,6 +233,69 @@ public final class AtomNeoForgePayloads {
             }
             return new GroupSyncPayload(list, sync.activeGroupId(), sync.groupsEnabled(), sync.wrongPassword(),
                     sync.activeGroupMembers() == null ? List.of() : sync.activeGroupMembers());
+        }
+    }
+
+    public record SvcRequestSecretPayload(int compatibilityVersion) implements CustomPacketPayload {
+        public static final Type<SvcRequestSecretPayload> TYPE =
+                new Type<>(Identifier.fromNamespaceAndPath("voicechat", "request_secret"));
+        public static final StreamCodec<RegistryFriendlyByteBuf, SvcRequestSecretPayload> CODEC = StreamCodec.of(
+                (buf, p) -> buf.writeInt(p.compatibilityVersion()),
+                buf -> new SvcRequestSecretPayload(buf.readInt())
+        );
+
+        @Override
+        public Type<? extends CustomPacketPayload> type() {
+            return TYPE;
+        }
+    }
+
+    public record SvcSecretPayload(
+            byte[] secret,
+            int serverPort,
+            UUID playerUuid,
+            byte codec,
+            int mtuSize,
+            double voiceChatDistance,
+            int keepAlive,
+            boolean groupsEnabled,
+            String voiceHost,
+            boolean allowRecording
+    ) implements CustomPacketPayload {
+        public static final Type<SvcSecretPayload> TYPE =
+                new Type<>(Identifier.fromNamespaceAndPath("voicechat", "secret"));
+        public static final StreamCodec<RegistryFriendlyByteBuf, SvcSecretPayload> CODEC = StreamCodec.of(
+                (buf, p) -> {
+                    buf.writeBytes(p.secret, 0, 16);
+                    buf.writeInt(p.serverPort);
+                    buf.writeUUID(p.playerUuid);
+                    buf.writeByte(p.codec);
+                    buf.writeInt(p.mtuSize);
+                    buf.writeDouble(p.voiceChatDistance);
+                    buf.writeInt(p.keepAlive);
+                    buf.writeBoolean(p.groupsEnabled);
+                    buf.writeUtf(p.voiceHost == null ? "" : p.voiceHost, 32767);
+                    buf.writeBoolean(p.allowRecording);
+                },
+                buf -> {
+                    byte[] sec = new byte[16];
+                    buf.readBytes(sec);
+                    int port = buf.readInt();
+                    UUID uuid = buf.readUUID();
+                    byte codec = buf.readByte();
+                    int mtu = buf.readInt();
+                    double dist = buf.readDouble();
+                    int ka = buf.readInt();
+                    boolean groups = buf.readBoolean();
+                    String host = buf.readUtf(32767);
+                    boolean allowRec = buf.readBoolean();
+                    return new SvcSecretPayload(sec, port, uuid, codec, mtu, dist, ka, groups, host, allowRec);
+                }
+        );
+
+        @Override
+        public Type<? extends CustomPacketPayload> type() {
+            return TYPE;
         }
     }
 }

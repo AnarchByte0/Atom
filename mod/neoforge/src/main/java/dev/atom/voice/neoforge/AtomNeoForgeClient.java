@@ -9,6 +9,8 @@ import dev.atom.voice.neoforge.net.AtomNeoForgePayloads.ClientHelloPayload;
 import dev.atom.voice.neoforge.net.AtomNeoForgePayloads.GroupSyncPayload;
 import dev.atom.voice.neoforge.net.AtomNeoForgePayloads.PeerKeyPayload;
 import dev.atom.voice.neoforge.net.AtomNeoForgePayloads.SessionInitPayload;
+import dev.atom.voice.neoforge.net.AtomNeoForgePayloads.SvcRequestSecretPayload;
+import dev.atom.voice.neoforge.net.AtomNeoForgePayloads.SvcSecretPayload;
 import dev.atom.voice.net.AtomHandshake;
 import dev.atom.voice.ui.AtomGroupState;
 import dev.atom.voice.ui.AtomHudState;
@@ -106,6 +108,9 @@ public final class AtomNeoForgeClient {
             if (conn != null) {
                 conn.send(new ServerboundCustomPayloadPacket(
                         new ClientHelloPayload(1, AtomHandshake.UNIVERSAL_BASELINE)));
+                if (!net.neoforged.fml.ModList.get().isLoaded("voicechat")) {
+                    conn.send(new ServerboundCustomPayloadPacket(new SvcRequestSecretPayload(20)));
+                }
             }
         } catch (Throwable ignored) {}
     }
@@ -281,9 +286,86 @@ public final class AtomNeoForgeClient {
         } catch (Throwable ignored) {}
     }
 
+    public boolean isRecording() {
+        if (!nativeReady || core.nativeApi() == null || loopback.equals(MemorySegment.NULL)) return false;
+        return core.nativeApi().loopbackIsRecording(loopback);
+    }
+
+    public boolean toggleRecording() {
+        if (!nativeReady || core.nativeApi() == null || loopback.equals(MemorySegment.NULL)) return false;
+        if (isRecording()) {
+            core.nativeApi().loopbackStopRecording(loopback);
+            return false;
+        }
+        Path dir = configFile.getParent().getParent().resolve("atom_recordings").resolve("session-" + System.currentTimeMillis());
+        return core.nativeApi().loopbackStartRecording(loopback, dir);
+    }
+
+    public void onSvcSecret(SvcSecretPayload secret) {
+        if (!nativeReady || core.nativeApi() == null || secret == null) return;
+        String host = secret.voiceHost() == null ? "" : secret.voiceHost().trim();
+        int port = secret.serverPort();
+        if (host.isEmpty() || "0.0.0.0".equals(host) || "::".equals(host) || "*".equals(host)) {
+            ServerData data = Minecraft.getInstance().getCurrentServer();
+            if (data != null && data.ip != null && !data.ip.isBlank()) {
+                String raw = data.ip.trim();
+                int colon = raw.lastIndexOf(':');
+                host = (colon > 0 && !raw.contains("]")) ? raw.substring(0, colon) : raw;
+            } else {
+                host = "127.0.0.1";
+            }
+        }
+        java.nio.ByteBuffer bb = java.nio.ByteBuffer.allocate(16);
+        bb.putLong(secret.playerUuid().getMostSignificantBits());
+        bb.putLong(secret.playerUuid().getLeastSignificantBits());
+        ensureLoopback();
+        if (!loopback.equals(MemorySegment.NULL)) {
+            try { core.nativeApi().loopbackSetOpusMode(loopback, true); } catch (Throwable ignored) {}
+        }
+        connectSvc(host, port, bb.array(), secret.secret());
+    }
+
     private void onClientTick(ClientTickEvent.Post event) {
         handleKeybinds();
-        if (!nativeReady || udpClient.equals(MemorySegment.NULL) || core.nativeApi() == null) return;
+        if (!nativeReady || core.nativeApi() == null) return;
+        if (!compatClient.equals(MemorySegment.NULL)) {
+            AtomNative api = core.nativeApi();
+            tickCounter++;
+            boolean pttDown = keyPtt != null && keyPtt.isDown();
+            boolean voiceAllowed = !core.hud.micMuted && !core.hud.deafened;
+            if (!loopback.equals(MemorySegment.NULL) && voiceAllowed) {
+                try {
+                    float lvl = api.loopbackLevel(loopback);
+                    float prob = api.loopbackSpeechProb(loopback);
+                    boolean isTalking = pttDown || (lvl >= config.vadThreshold && prob >= 0.45f);
+                    this.speaking = isTalking;
+                    for (int i = 0; i < 4; i++) {
+                        int n = api.loopbackPollTxAudio(loopback, txAudioScratch, 4096);
+                        if (n <= 0) break;
+                        if (isTalking) {
+                            api.compatSendAudio(compatClient, whispering, txAudioScratch, n);
+                        }
+                    }
+                } catch (Throwable ignored) {}
+            } else {
+                this.speaking = false;
+            }
+            if (!loopback.equals(MemorySegment.NULL) && !core.hud.deafened) {
+                try {
+                    for (int i = 0; i < 16; i++) {
+                        AtomNative.PolledCompatAudio a = api.compatPollAudio(compatClient, 4096);
+                        if (a == null) break;
+                        int peerId = java.util.Arrays.hashCode(a.senderUuid()) & 0x7FFF;
+                        api.loopbackPushRxAudio(loopback, peerId, a.sequence(), a.payload());
+                    }
+                } catch (Throwable ignored) {}
+            }
+            if (tickCounter % 20 == 0) {
+                try { api.compatSendKeepalive(compatClient); } catch (Throwable ignored) {}
+            }
+            return;
+        }
+        if (udpClient.equals(MemorySegment.NULL)) return;
         AtomNative api = core.nativeApi();
         tickCounter++;
 

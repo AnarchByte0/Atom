@@ -185,5 +185,9 @@
     "Конфіг не знайдено":  "Config not found",
     "Іконки над головами":  "3D Voice Icons",
     "Список групи HUD":  "Group Members HUD",
-    "Запис заборонено сервером":  "Recording disabled by server"
+    "Запис заборонено сервером":  "Recording disabled by server",
+    "Запис WAV":  "Record WAV",
+    "Зупинити запис":  "Stop Recording",
+    "Запис розпочато":  "Recording started",
+    "Запис збережено":  "Recording saved"
 }

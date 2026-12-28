@@ -43,9 +43,10 @@ public final class AtomFabricServerMod implements ModInitializer {
         ServerPlayConnectionEvents.JOIN.register((handler, sender, server) ->
                 sessions.onPlayerJoin(handler.player.getUUID()));
         ServerTickEvents.END_SERVER_TICK.register(server -> {
-            if (!sessions.config().requireVoiceMod) return;
             if (++checkTickCounter < 40) return;
             checkTickCounter = 0;
+            sessions.tickKeyRotation();
+            if (!sessions.config().requireVoiceMod) return;
             for (UUID id : sessions.drainUnverifiedPlayers(10_000L)) {
                 ServerPlayer sp = server.getPlayerList().getPlayer(id);
                 if (sp != null) {

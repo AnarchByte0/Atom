@@ -58,6 +58,7 @@ public final class AtomNative {
     private final MethodHandle sfuSetLimits;
     private final MethodHandle sfuSetPeerMuted;
     private final MethodHandle sfuSetPeerGroup;
+    private final MethodHandle sfuRotatePeerKey;
     private final MethodHandle sfuLocalPort;
     private final MethodHandle sfuRegisterPeer;
     private final MethodHandle sfuRemovePeer;
@@ -198,6 +199,8 @@ public final class AtomNative {
                 FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_SHORT, ValueLayout.JAVA_BYTE));
         this.sfuSetPeerGroup = optionalDowncall("atom_sfu_set_peer_group",
                 FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_SHORT, ValueLayout.JAVA_INT, ValueLayout.JAVA_BYTE));
+        this.sfuRotatePeerKey = optionalDowncall("atom_sfu_rotate_peer_key",
+                FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_SHORT, ValueLayout.ADDRESS, ValueLayout.JAVA_BYTE));
         this.sfuLocalPort = downcall("atom_sfu_local_port",
                 FunctionDescriptor.of(ValueLayout.JAVA_SHORT, ValueLayout.ADDRESS));
         this.sfuRegisterPeer = downcall("atom_sfu_register_peer",
@@ -514,6 +517,18 @@ public final class AtomNative {
         if (sfuSetPeerGroup == null || handle == null || handle.equals(MemorySegment.NULL)) return STATUS_OK;
         try {
             return (int) sfuSetPeerGroup.invokeExact(handle, (short) senderId, groupId, groupType);
+        } catch (Throwable t) {
+            return STATUS_INTERNAL_PANIC;
+        }
+    }
+
+    public int sfuRotatePeerKey(MemorySegment handle, int senderId, byte[] newKey, byte newEpoch) {
+        if (sfuRotatePeerKey == null || handle == null || handle.equals(MemorySegment.NULL) || newKey == null || newKey.length < 32) {
+            return STATUS_OK;
+        }
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment keySeg = arena.allocateFrom(ValueLayout.JAVA_BYTE, newKey);
+            return (int) sfuRotatePeerKey.invokeExact(handle, (short) senderId, keySeg, newEpoch);
         } catch (Throwable t) {
             return STATUS_INTERNAL_PANIC;
         }

@@ -24,10 +24,11 @@ Built for natural conversations, ultra-low latency, and smooth FPS.
 ## Why Atom?
 
 - **Natural 3D Proximity Voice** — Hear friends from the exact direction they are standing, with **binaural spatial audio**, optional **Sound Physics Remastered** integration, and smooth distance falloff.
-- **Smart AI Noise Suppression & Voice Detection** — Built-in **RNNoise** filtering, automatic microphone gain (**AGC**), and smart speech detection that ignores keyboard clicks and desk knocks. Choose between **Auto AI**, **Threshold**, or **Push-to-Talk**.
+- **Smart AI Noise Suppression & Voice Detection** — Built-in **RNNoise** filtering, automatic microphone gain (**AGC**), soft master limiter (prevents clipping with 10+ speakers), and smart speech detection that ignores keyboard clicks and desk knocks. Choose between **Auto AI**, **Threshold**, or **Push-to-Talk**.
 - **Live Overhead Webcams** *(on Atom servers)* — See players' webcams floating cleanly above their heads. Video smoothly shrinks and fades with distance, adapts quality automatically, and pauses when nobody is looking at you.
-- **Voice Groups & Whisper** — Create normal or password-protected groups, adjust per-player volume, mute or hide individual cameras, and hold Whisper when you want to talk quietly.
-- **Works on Simple Voice Chat Servers** — Join existing **Simple Voice Chat** servers right away with Atom installed — no extra voice mod needed.
+- **Full Voice Groups & Whisper** — Normal, Open, and Isolated groups with passwords, `/atom invite`, group members mini-HUD, per-player volume, mute or hide individual cameras, and Whisper.
+- **Easy Migration & SVC Compatibility** — Join existing **Simple Voice Chat** servers right away (Fabric & NeoForge) without installing extra voice mods, plus **1-click config import** from Simple Voice Chat or Plasmo Voice.
+- **Multi-Track WAV Recording** — Built-in per-player WAV recording in the Advanced tab (respecting server `allowRecording` permissions).
 - **Clean Minecraft-Style Menu & 46 Languages** — Dark Stone UI with 6 focused tabs, customizable hotbar glow brightness, subtle connection/mic warning icons, and multi-key combo binds (like `Ctrl + Mouse 5`).
 - **One Tiny Universal Download** — **Fabric and NeoForge live inside a single client JAR** (~0.4 MB). The native Rust audio/video engine downloads automatically with SHA-256 verification on Windows, Linux, and macOS.
 
@@ -68,6 +69,7 @@ Atom ships **one universal server JAR** that runs on **Fabric Server**, **NeoFor
 - `/atom status` — check SFU port, connected players, groups, zones, and traffic caps.
 - `/atom reload` — reload `atom-server.properties` live without restarting.
 - `/atom mute <player>` / `/atom unmute <player>` — mute or unmute a player server-side.
+- `/atom invite <player>` — invite an online player to your current voice group.
 - `/atom zone add <name> <radius>` / `remove` / `list` — create wide-radius event or stage voice zones.
 
 See the full [**Server Setup Guide**](docs/SERVER_SETUP.md) for Firewall, Pterodactyl, LuckPerms permissions, Velocity, and addon examples.

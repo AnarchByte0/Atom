@@ -30,7 +30,8 @@ public final class AtomNeoForgeMod {
                 (action, ctx) -> {},
                 (init, ctx) -> ctx.enqueueWork(() -> client.onSessionInit(init)),
                 (pk, ctx) -> ctx.enqueueWork(() -> client.onPeerKey(pk)),
-                (sync, ctx) -> ctx.enqueueWork(() -> client.onGroupSync(sync))
+                (sync, ctx) -> ctx.enqueueWork(() -> client.onGroupSync(sync)),
+                (secret, ctx) -> ctx.enqueueWork(() -> client.onSvcSecret(secret))
         );
     }
 

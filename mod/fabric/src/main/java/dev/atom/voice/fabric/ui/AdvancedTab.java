@@ -33,18 +33,35 @@ public final class AdvancedTab implements AtomTab {
         AtomFabricMod mod = ctx.mod();
         AtomConfig cfg = mod.config();
 
-        // Row 1: toggles
+        // Row 1: 3 equal toggles/actions
         int btnY = y + 4;
-        int btnW = (w - 6) / 2;
+        int gap = 6;
+        int btnW = (w - gap * 2) / 3;
+        int halfW = (w - gap) / 2;
         ctx.addWidget().accept(AtomButton.toggleDot(x, btnY, btnW, 20,
                 () -> I18n.tr("Фільтр дистанції (SFU)"),
                 () -> cfg.sendDistanceData,
                 () -> { cfg.sendDistanceData = !cfg.sendDistanceData; mod.saveConfig(); }));
 
-        ctx.addWidget().accept(AtomButton.toggleDot(x + btnW + 6, btnY, w - btnW - 6, 20,
+        ctx.addWidget().accept(AtomButton.toggleDot(x + btnW + gap, btnY, btnW, 20,
                 () -> I18n.tr("Телеметрія HUD"),
                 () -> cfg.showDebugTelemetry,
                 () -> { cfg.showDebugTelemetry = !cfg.showDebugTelemetry; mod.saveConfig(); }));
+
+        ctx.addWidget().accept(AtomButton.danger(x + (btnW + gap) * 2, btnY, w - (btnW + gap) * 2, 20,
+                () -> mod.isRecording() ? I18n.tr("Зупинити запис") : I18n.tr("Запис WAV"),
+                mod::isRecording,
+                () -> {
+                    boolean nowRec = mod.toggleRecording();
+                    if (nowRec) {
+                        migrationFeedback = I18n.tr("Запис розпочато");
+                    } else if (!mod.isRecordingAllowed()) {
+                        migrationFeedback = I18n.tr("Запис заборонено сервером");
+                    } else {
+                        migrationFeedback = I18n.tr("Запис збережено");
+                    }
+                })
+                .withEnabled(() -> mod.isRecording() || mod.isRecordingAllowed()));
 
         // Row 2: 1-click migration from SVC / Plasmo Voice (only shown if config files exist)
         Path gameDir = FabricLoader.getInstance().getGameDir();
@@ -52,14 +69,14 @@ public final class AdvancedTab implements AtomTab {
         boolean hasPlasmo = AtomMigration.hasPlasmoConfig(gameDir);
         int row2Y = y + 30;
         if (hasSvc && hasPlasmo) {
-            ctx.addWidget().accept(AtomButton.textPill(x, row2Y, btnW, 20,
+            ctx.addWidget().accept(AtomButton.textPill(x, row2Y, halfW, 20,
                     () -> I18n.tr("Імпорт із SVC"), false, () -> {
                         var res = mod.importFromSvc();
                         migrationFeedback = res.success()
                                 ? (I18n.tr("Імпортовано!") + " (SVC" + (res.importedVolumes() > 0 ? ", " + res.importedVolumes() : "") + ")")
                                 : I18n.tr("Конфіг не знайдено");
                     }));
-            ctx.addWidget().accept(AtomButton.textPill(x + btnW + 6, row2Y, w - btnW - 6, 20,
+            ctx.addWidget().accept(AtomButton.textPill(x + halfW + gap, row2Y, w - halfW - gap, 20,
                     () -> I18n.tr("Імпорт із Plasmo"), false, () -> {
                         var res = mod.importFromPlasmo();
                         migrationFeedback = res.success()

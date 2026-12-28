@@ -62,6 +62,8 @@ public final class AtomServerSessionManager {
     private final Map<UUID, Long> pendingVoiceCheck = new ConcurrentHashMap<>();
     private final AtomicInteger nextSenderId = new AtomicInteger(1);
     private final AtomicInteger nextGroupNumericId = new AtomicInteger(1);
+    private volatile long lastKeyRotationMs = System.currentTimeMillis();
+    private int keyEpoch = 0;
 
     public record BroadcastZone(String name, double x, double y, double z, double radiusBlocks) {}
 
@@ -204,6 +206,27 @@ public final class AtomServerSessionManager {
             }
         }
         return best;
+    }
+
+    public int tickKeyRotation() {
+        if (config.keyRotationMinutes <= 0 || !isRunning()) return 0;
+        long now = System.currentTimeMillis();
+        long intervalMs = config.keyRotationMinutes * 60_000L;
+        if (now - lastKeyRotationMs < intervalMs) return 0;
+        lastKeyRotationMs = now;
+        keyEpoch = (keyEpoch + 1) & 0xFF;
+        AtomNative api = this.nativeApi;
+        MemorySegment h = this.sfuHandle;
+        if (api == null || h.equals(MemorySegment.NULL)) return 0;
+        int rotated = 0;
+        byte[] newKey = new byte[32];
+        for (PeerSession session : sessions.values()) {
+            RNG.nextBytes(newKey);
+            if (api.sfuRotatePeerKey(h, session.senderId(), newKey, (byte) keyEpoch) == AtomNative.STATUS_OK) {
+                rotated++;
+            }
+        }
+        return rotated;
     }
 
     public String statusSummary() {
