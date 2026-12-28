@@ -230,6 +230,17 @@ pub struct NvEncLockBitstream {
     pub reserved_ptr: [*mut c_void; 63],
 }
 
+#[repr(C)]
+pub struct NvEncPresetConfig {
+    pub version: u32,
+    pub reserved: u32,
+    pub preset_cfg: [u8; 4096],
+    pub reserved1: [u32; 255],
+    pub reserved2: [*mut c_void; 64],
+}
+
+type FnGetPresetConfig =
+    unsafe extern "system" fn(*mut c_void, NvEncGuid, NvEncGuid, *mut NvEncPresetConfig) -> u32;
 type FnInitEncoder = unsafe extern "system" fn(*mut c_void, *mut NvEncInitializeParams) -> u32;
 type FnCreateBitstream =
     unsafe extern "system" fn(*mut c_void, *mut NvEncCreateBitstreamBuffer) -> u32;
@@ -261,7 +272,7 @@ pub struct NvEncodeApiFunctionList {
     pub nv_enc_get_encode_caps: *mut c_void,
     pub nv_enc_get_encode_preset_count: *mut c_void,
     pub nv_enc_get_encode_preset_guids: *mut c_void,
-    pub nv_enc_get_encode_preset_config: *mut c_void,
+    pub nv_enc_get_encode_preset_config: Option<FnGetPresetConfig>,
     pub nv_enc_initialize_encoder: Option<FnInitEncoder>,
     pub nv_enc_create_input_buffer: *mut c_void,
     pub nv_enc_destroy_input_buffer: *mut c_void,
@@ -301,7 +312,7 @@ impl NvEncodeApiFunctionList {
             nv_enc_get_encode_caps: ptr::null_mut(),
             nv_enc_get_encode_preset_count: ptr::null_mut(),
             nv_enc_get_encode_preset_guids: ptr::null_mut(),
-            nv_enc_get_encode_preset_config: ptr::null_mut(),
+            nv_enc_get_encode_preset_config: None,
             nv_enc_initialize_encoder: None,
             nv_enc_create_input_buffer: ptr::null_mut(),
             nv_enc_destroy_input_buffer: ptr::null_mut(),
@@ -464,6 +475,26 @@ impl NvencHardwareEncoder {
             height,
             fps,
         );
+        let mut preset_cfg = NvEncPresetConfig {
+            version: nvencapi_struct_version(4, info.active_major, info.active_minor),
+            reserved: 0,
+            preset_cfg: [0u8; 4096],
+            reserved1: [0u32; 255],
+            reserved2: [ptr::null_mut(); 64],
+        };
+        if let Some(get_preset) = fns.nv_enc_get_encode_preset_config {
+            let prc = unsafe {
+                get_preset(
+                    encoder,
+                    NV_ENC_CODEC_H264_GUID,
+                    NV_ENC_PRESET_P1_GUID,
+                    &mut preset_cfg,
+                )
+            };
+            if prc == NV_ENC_SUCCESS {
+                init_params.encode_config = preset_cfg.preset_cfg.as_mut_ptr() as *mut c_void;
+            }
+        }
         let rc = unsafe { init_fn(encoder, &mut init_params) };
         if rc != NV_ENC_SUCCESS {
             if let Some(destroy_fn) = fns.nv_enc_destroy_encoder {

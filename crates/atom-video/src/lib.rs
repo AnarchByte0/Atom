@@ -3,6 +3,8 @@ pub mod camera;
 pub mod codec;
 pub mod fragment;
 pub mod hw_codec;
+#[cfg(target_os = "windows")]
+pub mod hw_vendors;
 pub mod lipsync;
 #[cfg(target_os = "windows")]
 pub mod mf_hw;
