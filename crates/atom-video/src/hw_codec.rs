@@ -129,6 +129,10 @@ pub struct VideoCodecPipeline {
     linux_nvenc: Option<crate::linux_hw::LinuxNvencEncoder>,
     #[cfg(target_os = "linux")]
     vaapi_enc: Option<crate::linux_hw::VaApiHardwareEncoder>,
+    #[cfg(target_os = "macos")]
+    vt_enc: Option<crate::macos_hw::VideoToolboxEncoder>,
+    #[cfg(target_os = "macos")]
+    vt_dec: Option<crate::macos_hw::VideoToolboxDecoder>,
     av1: Av1Decoder,
     h264: OpenH264Codec,
     compact: CompactYuvCodec,
@@ -173,24 +177,41 @@ impl VideoCodecPipeline {
         let linux_nvenc = crate::linux_hw::LinuxNvencEncoder::new();
         #[cfg(target_os = "linux")]
         let vaapi_enc = crate::linux_hw::VaApiHardwareEncoder::new(192, 144);
+        #[cfg(target_os = "macos")]
+        let (vt_enc, vt_dec) = (
+            crate::macos_hw::VideoToolboxEncoder::new(192, 144),
+            crate::macos_hw::VideoToolboxDecoder::new(),
+        );
         #[cfg(target_os = "windows")]
-        let (has_nvenc, has_amf, has_qsv, has_mf, has_vaapi) = (
+        let (has_nvenc, has_amf, has_qsv, has_mf, has_vaapi, has_vt) = (
             nvenc.is_some(),
             amf_enc.is_some(),
             qsv_enc.is_some(),
             mf_enc.is_some(),
             false,
+            false,
         );
         #[cfg(target_os = "linux")]
-        let (has_nvenc, has_amf, has_qsv, has_mf, has_vaapi) = (
+        let (has_nvenc, has_amf, has_qsv, has_mf, has_vaapi, has_vt) = (
             linux_nvenc.is_some(),
             false,
             false,
             false,
             vaapi_enc.is_some(),
+            false,
         );
-        #[cfg(not(any(target_os = "windows", target_os = "linux")))]
-        let (has_nvenc, has_amf, has_qsv, has_mf, has_vaapi) = (false, false, false, false, false);
+        #[cfg(target_os = "macos")]
+        let (has_nvenc, has_amf, has_qsv, has_mf, has_vaapi, has_vt) = (
+            false,
+            false,
+            false,
+            false,
+            false,
+            vt_enc.is_some(),
+        );
+        #[cfg(not(any(target_os = "windows", target_os = "linux", target_os = "macos")))]
+        let (has_nvenc, has_amf, has_qsv, has_mf, has_vaapi, has_vt) =
+            (false, false, false, false, false, false);
         let backend = if has_nvenc {
             HwVideoBackend::NvencNative
         } else if has_amf {
@@ -199,6 +220,8 @@ impl VideoCodecPipeline {
             HwVideoBackend::IntelQsv
         } else if has_vaapi {
             HwVideoBackend::VaApi
+        } else if has_vt {
+            HwVideoBackend::VideoToolbox
         } else if has_mf {
             HwVideoBackend::MediaFoundation
         } else if h264.is_encoder_available() {
@@ -223,6 +246,10 @@ impl VideoCodecPipeline {
             linux_nvenc,
             #[cfg(target_os = "linux")]
             vaapi_enc,
+            #[cfg(target_os = "macos")]
+            vt_enc,
+            #[cfg(target_os = "macos")]
+            vt_dec,
             av1,
             h264,
             compact: CompactYuvCodec::new(),
@@ -304,6 +331,12 @@ impl VideoCodecPipeline {
         {
             return Some(pkt);
         }
+        #[cfg(target_os = "macos")]
+        if let Some(enc) = self.vt_enc.as_mut()
+            && let Some(pkt) = enc.encode_rgba(w, h, rgba)
+        {
+            return Some(pkt);
+        }
         if self.h264.is_encoder_available()
             && let Some(pkt) = self.h264.encode_rgba(w, h, rgba)
         {
@@ -318,6 +351,12 @@ impl VideoCodecPipeline {
         }
         #[cfg(target_os = "windows")]
         if let Some(dec) = self.mf_dec.as_mut()
+            && let Some(frame) = dec.decode_to_rgba(packet)
+        {
+            return Some(frame);
+        }
+        #[cfg(target_os = "macos")]
+        if let Some(dec) = self.vt_dec.as_mut()
             && let Some(frame) = dec.decode_to_rgba(packet)
         {
             return Some(frame);
