@@ -518,10 +518,10 @@ public final class AtomHudOverlay {
 
         Font font = mc.font;
         int maxShow = Math.min(8, members.size());
-        int rowH = 12;
+        int rowH = 13;
         int panelW = 104;
         for (int i = 0; i < maxShow; i++) {
-            panelW = Math.max(panelW, Math.min(168, font.width(members.get(i).name()) + 22));
+            panelW = Math.max(panelW, Math.min(168, font.width(members.get(i).name()) + 26));
         }
         String header = AtomUiDraw.truncate(font, active.name(), panelW - 14);
         int panelH = 14 + maxShow * rowH + 4;
@@ -531,13 +531,22 @@ public final class AtomHudOverlay {
 
         g.fill(px, py, px + panelW, py + panelH, 0x66000000);
         g.text(font, header, px + 6, py + 4, AtomUiDraw.ACCENT_GREEN, true);
+        var conn = mc.getConnection();
         int ry = py + 15;
         for (int i = 0; i < maxShow; i++) {
             var m = members.get(i);
-            int dotCol = m.speaking() ? 0xFF55FF55 : 0xFF777777;
-            g.fill(px + 6, ry + 2, px + 11, ry + 7, dotCol);
+            var info = conn != null ? conn.getPlayerInfo(m.uuid()) : null;
+            if (info != null) {
+                if (m.speaking()) {
+                    g.outline(px + 5, ry - 1, 11, 11, 0xFF55FF55);
+                }
+                net.minecraft.client.gui.components.PlayerFaceExtractor.extractRenderState(g, info.getSkin(), px + 6, ry, 9);
+            } else {
+                int dotCol = m.speaking() ? 0xFF55FF55 : 0xFF777777;
+                g.fill(px + 7, ry + 2, px + 12, ry + 7, dotCol);
+            }
             int nameCol = m.speaking() ? AtomUiDraw.TEXT_PRIMARY : AtomUiDraw.TEXT_MUTED;
-            g.text(font, AtomUiDraw.truncate(font, m.name(), panelW - 20), px + 15, ry, nameCol, true);
+            g.text(font, AtomUiDraw.truncate(font, m.name(), panelW - 24), px + 19, ry + 1, nameCol, true);
             ry += rowH;
         }
     }
