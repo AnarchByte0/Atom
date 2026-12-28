@@ -1,8 +1,15 @@
 package dev.atom.voice.server.neoforge;
 
+import com.mojang.brigadier.arguments.DoubleArgumentType;
+import com.mojang.brigadier.arguments.StringArgumentType;
+import dev.atom.voice.api.AtomPermissionProvider;
+import dev.atom.voice.server.AtomServerCommands;
 import dev.atom.voice.server.AtomServerSessionManager;
 import dev.atom.voice.server.AtomWireCodec;
+import net.minecraft.commands.Commands;
+import net.minecraft.commands.arguments.EntityArgument;
 import net.minecraft.network.RegistryFriendlyByteBuf;
+import net.minecraft.network.chat.Component;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.resources.Identifier;
@@ -13,9 +20,11 @@ import net.neoforged.bus.api.IEventBus;
 import net.neoforged.fml.common.Mod;
 import net.neoforged.fml.loading.FMLPaths;
 import net.neoforged.neoforge.common.NeoForge;
+import net.neoforged.neoforge.event.RegisterCommandsEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 import net.neoforged.neoforge.event.server.ServerStartedEvent;
 import net.neoforged.neoforge.event.server.ServerStoppedEvent;
+import net.neoforged.neoforge.event.tick.ServerTickEvent;
 import net.neoforged.neoforge.network.PacketDistributor;
 import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
 import net.neoforged.neoforge.network.registration.PayloadRegistrar;
@@ -31,13 +40,130 @@ import java.util.UUID;
 @Mod(value = "atom_server", dist = Dist.DEDICATED_SERVER)
 public final class AtomNeoForgeServerMod {
     private final AtomServerSessionManager sessions = new AtomServerSessionManager();
+    private int checkTickCounter = 0;
 
     public AtomNeoForgeServerMod(IEventBus modEventBus) {
         Path serverDir = FMLPaths.GAMEDIR.get();
         modEventBus.addListener(this::registerPayloads);
         NeoForge.EVENT_BUS.addListener((ServerStartedEvent e) -> sessions.start(serverDir));
         NeoForge.EVENT_BUS.addListener((ServerStoppedEvent e) -> sessions.stop());
+        NeoForge.EVENT_BUS.addListener(this::onPlayerLogin);
         NeoForge.EVENT_BUS.addListener(this::onPlayerLogout);
+        NeoForge.EVENT_BUS.addListener(this::onServerTick);
+        NeoForge.EVENT_BUS.addListener(this::onRegisterCommands);
+    }
+
+    private void onPlayerLogin(PlayerEvent.PlayerLoggedInEvent event) {
+        if (event.getEntity() instanceof ServerPlayer sp) {
+            sessions.onPlayerJoin(sp.getUUID());
+        }
+    }
+
+    private void onServerTick(ServerTickEvent.Post event) {
+        if (++checkTickCounter < 40) return;
+        checkTickCounter = 0;
+        sessions.tickKeyRotation();
+        if (!sessions.config().requireVoiceMod) return;
+        MinecraftServer server = event.getServer();
+        for (UUID id : sessions.drainUnverifiedPlayers(10_000L)) {
+            ServerPlayer sp = server.getPlayerList().getPlayer(id);
+            if (sp != null) {
+                sp.connection.disconnect(Component.literal(sessions.config().kickMessage));
+            }
+        }
+    }
+
+    private void onRegisterCommands(RegisterCommandsEvent event) {
+        var dispatcher = event.getDispatcher();
+        dispatcher.register(Commands.literal("atom")
+                .then(Commands.literal("invite")
+                        .then(Commands.argument("player", EntityArgument.player())
+                                .executes(ctx -> {
+                                    ServerPlayer target = EntityArgument.getPlayer(ctx, "player");
+                                    return AtomServerCommands.executeInvite(
+                                            sessions, neoAdapter(ctx.getSource()),
+                                            target.getUUID(), target.getName().getString()) ? 1 : 0;
+                                }))));
+        dispatcher.register(Commands.literal("atom")
+                .requires(src -> {
+                    ServerPlayer player = src.getPlayer();
+                    if (player == null) return true;
+                    if (src.getServer() != null && src.getServer().getPlayerList().isOp(player.nameAndId())) return true;
+                    return sessions.hasPermission(player.getUUID(), AtomPermissionProvider.PERM_ADMIN, false);
+                })
+                .then(Commands.literal("reload")
+                        .executes(ctx -> AtomServerCommands.executeReload(sessions, neoAdapter(ctx.getSource())) ? 1 : 0))
+                .then(Commands.literal("status")
+                        .executes(ctx -> AtomServerCommands.executeStatus(sessions, neoAdapter(ctx.getSource())) ? 1 : 0))
+                .then(Commands.literal("mute")
+                        .then(Commands.argument("player", EntityArgument.player())
+                                .executes(ctx -> {
+                                    ServerPlayer target = EntityArgument.getPlayer(ctx, "player");
+                                    return AtomServerCommands.executeMute(
+                                            sessions, neoAdapter(ctx.getSource()),
+                                            target.getUUID(), target.getName().getString()) ? 1 : 0;
+                                })))
+                .then(Commands.literal("unmute")
+                        .then(Commands.argument("player", EntityArgument.player())
+                                .executes(ctx -> {
+                                    ServerPlayer target = EntityArgument.getPlayer(ctx, "player");
+                                    return AtomServerCommands.executeUnmute(
+                                            sessions, neoAdapter(ctx.getSource()),
+                                            target.getUUID(), target.getName().getString()) ? 1 : 0;
+                                })))
+                .then(Commands.literal("zone")
+                        .then(Commands.literal("add")
+                                .then(Commands.argument("name", StringArgumentType.word())
+                                        .then(Commands.argument("radius", DoubleArgumentType.doubleArg(4.0, 512.0))
+                                                .executes(ctx -> {
+                                                    String name = StringArgumentType.getString(ctx, "name");
+                                                    double radius = DoubleArgumentType.getDouble(ctx, "radius");
+                                                    var pos = ctx.getSource().getPosition();
+                                                    return AtomServerCommands.executeZoneAdd(
+                                                            sessions, neoAdapter(ctx.getSource()),
+                                                            name, pos.x, pos.y, pos.z, radius) ? 1 : 0;
+                                                }))))
+                        .then(Commands.literal("remove")
+                                .then(Commands.argument("name", StringArgumentType.word())
+                                        .executes(ctx -> {
+                                            String name = StringArgumentType.getString(ctx, "name");
+                                            return AtomServerCommands.executeZoneRemove(
+                                                    sessions, neoAdapter(ctx.getSource()), name) ? 1 : 0;
+                                        })))
+                        .then(Commands.literal("list")
+                                .executes(ctx -> AtomServerCommands.executeZoneList(sessions, neoAdapter(ctx.getSource()))))));
+    }
+
+    private AtomServerCommands.PlatformAdapter neoAdapter(net.minecraft.commands.CommandSourceStack src) {
+        return new AtomServerCommands.PlatformAdapter() {
+            @Override public UUID senderUuid() { ServerPlayer p = src.getPlayer(); return p != null ? p.getUUID() : null; }
+            @Override public String senderName() { return src.getTextName(); }
+            @Override public boolean isAdmin() {
+                ServerPlayer p = src.getPlayer();
+                if (p == null) return true;
+                if (src.getServer() != null && src.getServer().getPlayerList().isOp(p.nameAndId())) return true;
+                return sessions.hasPermission(p.getUUID(), AtomPermissionProvider.PERM_ADMIN, false);
+            }
+            @Override public double[] senderPosition() { var pos = src.getPosition(); return new double[]{pos.x, pos.y, pos.z}; }
+            @Override public UUID findOnlinePlayerUuid(String name) {
+                ServerPlayer p = src.getServer().getPlayerList().getPlayerByName(name);
+                return p != null ? p.getUUID() : null;
+            }
+            @Override public String findOnlinePlayerName(UUID uuid) {
+                ServerPlayer p = src.getServer().getPlayerList().getPlayer(uuid);
+                return p != null ? p.getName().getString() : null;
+            }
+            @Override public void sendFeedback(String message, boolean broadcastToOps) {
+                src.sendSuccess(() -> Component.literal(message), broadcastToOps);
+            }
+            @Override public void sendError(String message) {
+                src.sendFailure(Component.literal(message));
+            }
+            @Override public void sendToPlayer(UUID playerUuid, String message) {
+                ServerPlayer p = src.getServer().getPlayerList().getPlayer(playerUuid);
+                if (p != null) p.sendSystemMessage(Component.literal(message));
+            }
+        };
     }
 
     private void registerPayloads(RegisterPayloadHandlersEvent event) {

@@ -1,9 +1,12 @@
 package dev.atom.voice.server.velocity;
 
 import com.google.inject.Inject;
+import com.velocitypowered.api.command.CommandSource;
+import com.velocitypowered.api.command.SimpleCommand;
 import com.velocitypowered.api.event.Subscribe;
 import com.velocitypowered.api.event.connection.DisconnectEvent;
 import com.velocitypowered.api.event.connection.PluginMessageEvent;
+import com.velocitypowered.api.event.connection.PostLoginEvent;
 import com.velocitypowered.api.event.proxy.ProxyInitializeEvent;
 import com.velocitypowered.api.event.proxy.ProxyShutdownEvent;
 import com.velocitypowered.api.plugin.Plugin;
@@ -12,13 +15,18 @@ import com.velocitypowered.api.proxy.Player;
 import com.velocitypowered.api.proxy.ProxyServer;
 import com.velocitypowered.api.proxy.messages.ChannelIdentifier;
 import com.velocitypowered.api.proxy.messages.MinecraftChannelIdentifier;
+import com.velocitypowered.api.scheduler.ScheduledTask;
+import dev.atom.voice.api.AtomPermissionProvider;
+import dev.atom.voice.server.AtomServerCommands;
 import dev.atom.voice.server.AtomServerSessionManager;
 import dev.atom.voice.server.AtomWireCodec;
+import net.kyori.adventure.text.Component;
 import org.slf4j.Logger;
 
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.UUID;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Velocity proxy plugin adapter inside the unified `mod/server` universal JAR.
@@ -41,6 +49,7 @@ public final class AtomVelocityServerPlugin {
     private final Logger logger;
     private final Path dataDir;
     private final AtomServerSessionManager sessions = new AtomServerSessionManager();
+    private ScheduledTask maintenanceTask;
 
     @Inject
     public AtomVelocityServerPlugin(ProxyServer proxy, Logger logger, @DataDirectory Path dataDir) {
@@ -53,12 +62,55 @@ public final class AtomVelocityServerPlugin {
     public void onProxyInitialize(ProxyInitializeEvent event) {
         sessions.start(dataDir.toAbsolutePath().normalize());
         proxy.getChannelRegistrar().register(CH_HELLO, CH_INIT, CH_PEER_KEY, CH_GROUP_ACTION, CH_GROUP_SYNC);
+        var cm = proxy.getCommandManager();
+        cm.register(cm.metaBuilder("atom").plugin(this).build(), (SimpleCommand) invocation -> {
+            CommandSource source = invocation.source();
+            AtomServerCommands.execute(sessions, new AtomServerCommands.PlatformAdapter() {
+                @Override public UUID senderUuid() { return source instanceof Player p ? p.getUniqueId() : null; }
+                @Override public String senderName() { return source instanceof Player p ? p.getUsername() : "Console"; }
+                @Override public boolean isAdmin() {
+                    return !(source instanceof Player) || source.hasPermission(AtomPermissionProvider.PERM_ADMIN);
+                }
+                @Override public double[] senderPosition() { return new double[]{0, 0, 0}; }
+                @Override public UUID findOnlinePlayerUuid(String name) {
+                    return proxy.getPlayer(name).map(Player::getUniqueId).orElse(null);
+                }
+                @Override public String findOnlinePlayerName(UUID uuid) {
+                    return proxy.getPlayer(uuid).map(Player::getUsername).orElse(null);
+                }
+                @Override public void sendFeedback(String message, boolean broadcastToOps) {
+                    source.sendMessage(Component.text(message));
+                }
+                @Override public void sendError(String message) {
+                    source.sendMessage(Component.text(message));
+                }
+                @Override public void sendToPlayer(UUID playerUuid, String message) {
+                    proxy.getPlayer(playerUuid).ifPresent(p -> p.sendMessage(Component.text(message)));
+                }
+            }, invocation.arguments());
+        });
+        this.maintenanceTask = proxy.getScheduler().buildTask(this, () -> {
+            sessions.tickKeyRotation();
+            if (!sessions.config().requireVoiceMod) return;
+            for (UUID id : sessions.drainUnverifiedPlayers(10_000L)) {
+                proxy.getPlayer(id).ifPresent(p -> p.disconnect(Component.text(sessions.config().kickMessage)));
+            }
+        }).repeat(2, TimeUnit.SECONDS).schedule();
         logger.info("Atom Server (Velocity) initialized (SFU UDP port={})", sessions.sfuPort());
     }
 
     @Subscribe
     public void onProxyShutdown(ProxyShutdownEvent event) {
+        if (maintenanceTask != null) {
+            maintenanceTask.cancel();
+            maintenanceTask = null;
+        }
         sessions.stop();
+    }
+
+    @Subscribe
+    public void onPostLogin(PostLoginEvent event) {
+        sessions.onPlayerJoin(event.getPlayer().getUniqueId());
     }
 
     @Subscribe

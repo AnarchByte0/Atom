@@ -3,6 +3,7 @@ package dev.atom.voice.server.fabric;
 import com.mojang.brigadier.arguments.DoubleArgumentType;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import dev.atom.voice.api.AtomPermissionProvider;
+import dev.atom.voice.server.AtomServerCommands;
 import dev.atom.voice.server.AtomServerSessionManager;
 import dev.atom.voice.server.AtomWireCodec;
 import dev.atom.voice.server.fabric.AtomFabricServerPayloads.ClientHelloPayload;
@@ -60,22 +61,10 @@ public final class AtomFabricServerMod implements ModInitializer {
                         .then(Commands.literal("invite")
                                 .then(Commands.argument("player", EntityArgument.player())
                                         .executes(ctx -> {
-                                            ServerPlayer sender = ctx.getSource().getPlayer();
                                             ServerPlayer target = EntityArgument.getPlayer(ctx, "player");
-                                            if (sender == null) return 0;
-                                            String groupName = sessions.activeGroupNameFor(sender.getUUID());
-                                            if (groupName == null) {
-                                                ctx.getSource().sendFailure(Component.literal("[Atom] You are not in a voice group."));
-                                                return 0;
-                                            }
-                                            target.sendSystemMessage(Component.literal(
-                                                    "[Atom] " + sender.getName().getString()
-                                                            + " invited you to voice group '" + groupName + "'!"));
-                                            ctx.getSource().sendSuccess(
-                                                    () -> Component.literal("[Atom] Invited " + target.getName().getString() + " to '" + groupName + "'."),
-                                                    false
-                                            );
-                                            return 1;
+                                            return AtomServerCommands.executeInvite(
+                                                    sessions, fabricAdapter(ctx.getSource()),
+                                                    target.getUUID(), target.getName().getString()) ? 1 : 0;
                                         }))));
                 dispatcher.register(Commands.literal("atom")
                         .requires(src -> {
@@ -89,43 +78,24 @@ public final class AtomFabricServerMod implements ModInitializer {
                             return sessions.hasPermission(player.getUUID(), AtomPermissionProvider.PERM_ADMIN, false);
                         })
                         .then(Commands.literal("reload")
-                                .executes(ctx -> {
-                                    boolean ok = sessions.reloadConfig();
-                                    ctx.getSource().sendSuccess(
-                                            () -> Component.literal(ok
-                                                    ? "[Atom] Reloaded atom-server.properties and applied SFU limits."
-                                                    : "[Atom] Config reload unavailable."),
-                                            true
-                                    );
-                                    return ok ? 1 : 0;
-                                }))
+                                .executes(ctx -> AtomServerCommands.executeReload(sessions, fabricAdapter(ctx.getSource())) ? 1 : 0))
                         .then(Commands.literal("status")
-                                .executes(ctx -> {
-                                    String msg = sessions.statusSummary();
-                                    ctx.getSource().sendSuccess(() -> Component.literal(msg), false);
-                                    return 1;
-                                }))
+                                .executes(ctx -> AtomServerCommands.executeStatus(sessions, fabricAdapter(ctx.getSource())) ? 1 : 0))
                         .then(Commands.literal("mute")
                                 .then(Commands.argument("player", EntityArgument.player())
                                         .executes(ctx -> {
                                             ServerPlayer target = EntityArgument.getPlayer(ctx, "player");
-                                            sessions.mutePlayer(target.getUUID());
-                                            ctx.getSource().sendSuccess(
-                                                    () -> Component.literal("[Atom] Muted " + target.getName().getString()),
-                                                    true
-                                            );
-                                            return 1;
+                                            return AtomServerCommands.executeMute(
+                                                    sessions, fabricAdapter(ctx.getSource()),
+                                                    target.getUUID(), target.getName().getString()) ? 1 : 0;
                                         })))
                         .then(Commands.literal("unmute")
                                 .then(Commands.argument("player", EntityArgument.player())
                                         .executes(ctx -> {
                                             ServerPlayer target = EntityArgument.getPlayer(ctx, "player");
-                                            sessions.unmutePlayer(target.getUUID());
-                                            ctx.getSource().sendSuccess(
-                                                    () -> Component.literal("[Atom] Unmuted " + target.getName().getString()),
-                                                    true
-                                            );
-                                            return 1;
+                                            return AtomServerCommands.executeUnmute(
+                                                    sessions, fabricAdapter(ctx.getSource()),
+                                                    target.getUUID(), target.getName().getString()) ? 1 : 0;
                                         })))
                         .then(Commands.literal("zone")
                                 .then(Commands.literal("add")
@@ -135,37 +105,19 @@ public final class AtomFabricServerMod implements ModInitializer {
                                                             String name = StringArgumentType.getString(ctx, "name");
                                                             double radius = DoubleArgumentType.getDouble(ctx, "radius");
                                                             var pos = ctx.getSource().getPosition();
-                                                            sessions.addZone(name, pos.x, pos.y, pos.z, radius);
-                                                            ctx.getSource().sendSuccess(
-                                                                    () -> Component.literal("[Atom] Added broadcast zone '" + name + "' (r=" + Math.round(radius) + ")"),
-                                                                    true
-                                                            );
-                                                            return 1;
+                                                            return AtomServerCommands.executeZoneAdd(
+                                                                    sessions, fabricAdapter(ctx.getSource()),
+                                                                    name, pos.x, pos.y, pos.z, radius) ? 1 : 0;
                                                         }))))
                                 .then(Commands.literal("remove")
                                         .then(Commands.argument("name", StringArgumentType.word())
                                                 .executes(ctx -> {
                                                     String name = StringArgumentType.getString(ctx, "name");
-                                                    boolean removed = sessions.removeZone(name);
-                                                    ctx.getSource().sendSuccess(
-                                                            () -> Component.literal(removed
-                                                                    ? "[Atom] Removed zone '" + name + "'"
-                                                                    : "[Atom] Zone not found: '" + name + "'"),
-                                                            true
-                                                    );
-                                                    return removed ? 1 : 0;
+                                                    return AtomServerCommands.executeZoneRemove(
+                                                            sessions, fabricAdapter(ctx.getSource()), name) ? 1 : 0;
                                                 })))
                                 .then(Commands.literal("list")
-                                        .executes(ctx -> {
-                                            var zones = sessions.listZones();
-                                            String msg = zones.isEmpty()
-                                                    ? "[Atom] No active broadcast zones."
-                                                    : "[Atom] Zones: " + zones.stream()
-                                                            .map(z -> z.name() + "(r=" + Math.round(z.radiusBlocks()) + ")")
-                                                            .reduce((a, b) -> a + ", " + b).orElse("");
-                                            ctx.getSource().sendSuccess(() -> Component.literal(msg), false);
-                                            return zones.size();
-                                        }))));
+                                        .executes(ctx -> AtomServerCommands.executeZoneList(sessions, fabricAdapter(ctx.getSource()))))));
         });
 
         ServerPlayNetworking.registerGlobalReceiver(ClientHelloPayload.TYPE, (payload, context) -> {
@@ -232,6 +184,38 @@ public final class AtomFabricServerMod implements ModInitializer {
         if (ServerPlayNetworking.canSend(player, GroupSyncPayload.TYPE)) {
             ServerPlayNetworking.send(player, GroupSyncPayload.fromCore(res.groupsForJoiner()));
         }
+    }
+
+    private AtomServerCommands.PlatformAdapter fabricAdapter(net.minecraft.commands.CommandSourceStack src) {
+        return new AtomServerCommands.PlatformAdapter() {
+            @Override public UUID senderUuid() { ServerPlayer p = src.getPlayer(); return p != null ? p.getUUID() : null; }
+            @Override public String senderName() { return src.getTextName(); }
+            @Override public boolean isAdmin() {
+                ServerPlayer p = src.getPlayer();
+                if (p == null) return true;
+                if (src.getServer() != null && src.getServer().getPlayerList().isOp(p.nameAndId())) return true;
+                return sessions.hasPermission(p.getUUID(), AtomPermissionProvider.PERM_ADMIN, false);
+            }
+            @Override public double[] senderPosition() { var pos = src.getPosition(); return new double[]{pos.x, pos.y, pos.z}; }
+            @Override public UUID findOnlinePlayerUuid(String name) {
+                ServerPlayer p = src.getServer().getPlayerList().getPlayerByName(name);
+                return p != null ? p.getUUID() : null;
+            }
+            @Override public String findOnlinePlayerName(UUID uuid) {
+                ServerPlayer p = src.getServer().getPlayerList().getPlayer(uuid);
+                return p != null ? p.getName().getString() : null;
+            }
+            @Override public void sendFeedback(String message, boolean broadcastToOps) {
+                src.sendSuccess(() -> Component.literal(message), broadcastToOps);
+            }
+            @Override public void sendError(String message) {
+                src.sendFailure(Component.literal(message));
+            }
+            @Override public void sendToPlayer(UUID playerUuid, String message) {
+                ServerPlayer p = src.getServer().getPlayerList().getPlayer(playerUuid);
+                if (p != null) p.sendSystemMessage(Component.literal(message));
+            }
+        };
     }
 
     private void broadcastGroups(MinecraftServer server) {

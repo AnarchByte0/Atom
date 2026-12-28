@@ -2,6 +2,7 @@ package dev.atom.voice.server.paper;
 
 import dev.atom.voice.api.AtomApi;
 import dev.atom.voice.api.AtomPermissionProvider;
+import dev.atom.voice.server.AtomServerCommands;
 import dev.atom.voice.server.AtomServerSessionManager;
 import dev.atom.voice.server.AtomWireCodec;
 import org.bukkit.Bukkit;
@@ -10,9 +11,11 @@ import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.Listener;
+import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.bukkit.plugin.messaging.PluginMessageListener;
+import org.bukkit.scheduler.BukkitTask;
 
 import java.io.IOException;
 import java.util.UUID;
@@ -22,6 +25,7 @@ import java.util.UUID;
  */
 public final class AtomPaperServerPlugin extends JavaPlugin implements PluginMessageListener, Listener {
     private final AtomServerSessionManager sessions = new AtomServerSessionManager();
+    private BukkitTask maintenanceTask;
 
     @Override
     public void onEnable() {
@@ -37,11 +41,25 @@ public final class AtomPaperServerPlugin extends JavaPlugin implements PluginMes
         messenger.registerOutgoingPluginChannel(this, AtomWireCodec.CH_PEER_KEY);
         messenger.registerOutgoingPluginChannel(this, AtomWireCodec.CH_GROUP_SYNC);
         getServer().getPluginManager().registerEvents(this, this);
+        this.maintenanceTask = Bukkit.getScheduler().runTaskTimer(this, () -> {
+            sessions.tickKeyRotation();
+            if (!sessions.config().requireVoiceMod) return;
+            for (UUID id : sessions.drainUnverifiedPlayers(10_000L)) {
+                Player p = Bukkit.getPlayer(id);
+                if (p != null) {
+                    p.kickPlayer(sessions.config().kickMessage);
+                }
+            }
+        }, 40L, 40L);
         getLogger().info("Atom Server (Paper) enabled (SFU UDP port=" + sessions.sfuPort() + ")");
     }
 
     @Override
     public void onDisable() {
+        if (maintenanceTask != null) {
+            maintenanceTask.cancel();
+            maintenanceTask = null;
+        }
         getServer().getMessenger().unregisterIncomingPluginChannel(this);
         getServer().getMessenger().unregisterOutgoingPluginChannel(this);
         sessions.stop();
@@ -65,6 +83,11 @@ public final class AtomPaperServerPlugin extends JavaPlugin implements PluginMes
         } catch (IOException e) {
             getLogger().warning("Malformed Atom packet on " + channel + ": " + e.getMessage());
         }
+    }
+
+    @EventHandler
+    public void onPlayerJoin(PlayerJoinEvent event) {
+        sessions.onPlayerJoin(event.getPlayer().getUniqueId());
     }
 
     @EventHandler
@@ -103,52 +126,34 @@ public final class AtomPaperServerPlugin extends JavaPlugin implements PluginMes
     @Override
     public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
         if (!"atom".equalsIgnoreCase(command.getName())) return false;
-        if (args.length >= 2 && "invite".equalsIgnoreCase(args[0]) && sender instanceof Player p) {
-            Player target = Bukkit.getPlayerExact(args[1]);
-            if (target == null) {
-                sender.sendMessage("[Atom] Player not found: " + args[1]);
-                return true;
+        AtomServerCommands.execute(sessions, new AtomServerCommands.PlatformAdapter() {
+            @Override public UUID senderUuid() { return sender instanceof Player p ? p.getUniqueId() : null; }
+            @Override public String senderName() { return sender.getName(); }
+            @Override public boolean isAdmin() {
+                return sender.isOp() || sender.hasPermission(AtomPermissionProvider.PERM_ADMIN);
             }
-            String groupName = sessions.activeGroupNameFor(p.getUniqueId());
-            if (groupName == null) {
-                sender.sendMessage("[Atom] You are not in a voice group.");
-                return true;
+            @Override public double[] senderPosition() {
+                if (sender instanceof Player p) {
+                    var loc = p.getLocation();
+                    return new double[]{loc.getX(), loc.getY(), loc.getZ()};
+                }
+                return new double[]{0, 0, 0};
             }
-            target.sendMessage("[Atom] " + p.getName() + " invited you to voice group '" + groupName + "'!");
-            sender.sendMessage("[Atom] Invited " + target.getName() + " to '" + groupName + "'.");
-            return true;
-        }
-        if (!sender.isOp() && !sender.hasPermission(AtomPermissionProvider.PERM_ADMIN)) {
-            sender.sendMessage("[Atom] No permission.");
-            return true;
-        }
-        if (args.length == 0 || "status".equalsIgnoreCase(args[0])) {
-            sender.sendMessage(sessions.statusSummary());
-            return true;
-        }
-        if ("reload".equalsIgnoreCase(args[0])) {
-            boolean ok = sessions.reloadConfig();
-            sender.sendMessage(ok
-                    ? "[Atom] Reloaded atom-server.properties and applied SFU limits."
-                    : "[Atom] Config reload unavailable.");
-            return true;
-        }
-        if (args.length >= 2 && ("mute".equalsIgnoreCase(args[0]) || "unmute".equalsIgnoreCase(args[0]))) {
-            Player target = Bukkit.getPlayerExact(args[1]);
-            if (target == null) {
-                sender.sendMessage("[Atom] Player not found: " + args[1]);
-                return true;
+            @Override public UUID findOnlinePlayerUuid(String name) {
+                Player p = Bukkit.getPlayerExact(name);
+                return p != null ? p.getUniqueId() : null;
             }
-            if ("mute".equalsIgnoreCase(args[0])) {
-                sessions.mutePlayer(target.getUniqueId());
-                sender.sendMessage("[Atom] Muted " + target.getName());
-            } else {
-                sessions.unmutePlayer(target.getUniqueId());
-                sender.sendMessage("[Atom] Unmuted " + target.getName());
+            @Override public String findOnlinePlayerName(UUID uuid) {
+                Player p = Bukkit.getPlayer(uuid);
+                return p != null ? p.getName() : null;
             }
-            return true;
-        }
-        sender.sendMessage("[Atom] Usage: /atom <status|reload|mute <player>|unmute <player>>");
+            @Override public void sendFeedback(String message, boolean broadcastToOps) { sender.sendMessage(message); }
+            @Override public void sendError(String message) { sender.sendMessage(message); }
+            @Override public void sendToPlayer(UUID playerUuid, String message) {
+                Player p = Bukkit.getPlayer(playerUuid);
+                if (p != null) p.sendMessage(message);
+            }
+        }, args);
         return true;
     }
 

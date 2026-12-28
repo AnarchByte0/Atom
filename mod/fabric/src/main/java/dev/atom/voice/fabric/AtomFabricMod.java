@@ -2,6 +2,7 @@ package dev.atom.voice.fabric;
 
 import com.mojang.blaze3d.platform.InputConstants;
 import dev.atom.voice.AtomClientCore;
+import dev.atom.voice.audio.AtomSpatialMath;
 import dev.atom.voice.config.AtomConfig;
 import dev.atom.voice.config.AtomMigration;
 import dev.atom.voice.fabric.compat.McCompat;
@@ -1740,21 +1741,16 @@ public final class AtomFabricMod implements ClientModInitializer {
                 }
             }
             if (dist < 0) return; // unknown source position: keep previous/default spatial
-            float yawRad = (float) Math.toRadians(mc.player.getYRot());
-            float pan = dist > 0.01 ? (float) ((dx * -Math.cos(yawRad) + dz * -Math.sin(yawRad)) / dist) : 0f;
+            float pan = AtomSpatialMath.computePan(dx, dz, dist, mc.player.getYRot());
             float radius = compatRadiusByPeer.getOrDefault(peerId, svcVoiceChatDistance);
-            float vol = radius > 0f
-                    ? Math.max(0f, 1.0f - (float) Math.min(dist, radius) / radius)
-                    : 1.0f;
+            float vol = AtomSpatialMath.computeLinearFalloff(dist, radius);
             api.loopbackSetPeerSpatial(loopbackHandle, peerId, vol * playerVol, pan, 0f, 0f);
         } catch (Throwable ignored) {}
     }
 
     private void runSceneScanner(Minecraft mc, AtomNative api) {
         Vec3 eye = mc.player.getEyePosition();
-        float yawRad = (float) Math.toRadians(mc.player.getYRot());
-        double rightX = -Math.cos(yawRad);
-        double rightZ = -Math.sin(yawRad);
+        float listenerYaw = mc.player.getYRot();
         // Compat mode uses SVC packet radii (see per-peer volume below);
         // maxDist only drives the native Atom SFU attenuation curve.
         boolean compatMode = !compatClientHandle.equals(MemorySegment.NULL);
@@ -1780,7 +1776,7 @@ public final class AtomFabricMod implements ClientModInitializer {
             double dz = targetEye.z - eye.z;
             double dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
 
-            float pan = dist > 0.01 ? (float) ((dx * rightX + dz * rightZ) / dist) : 0f;
+            float pan = AtomSpatialMath.computePan(dx, dz, dist, listenerYaw);
             float baseVol;
             boolean inAtomGroup = !compatMode && atomGroupMembers.contains(p.getUUID());
             if ((compatMode && compatGroupPeers.contains(senderId)) || inAtomGroup) {
@@ -1791,10 +1787,9 @@ public final class AtomFabricMod implements ClientModInitializer {
                 // SVC proximity/whisper: linear falloff over the packet radius
                 // (voiceChatDistance, or the smaller whisperDistance on whisper packets).
                 float radius = compatRadiusByPeer.getOrDefault(senderId, svcVoiceChatDistance);
-                baseVol = radius > 0f ? Math.max(0f, 1.0f - (float) Math.min(dist, radius) / radius) : 1.0f;
+                baseVol = AtomSpatialMath.computeLinearFalloff(dist, radius);
             } else {
-                double normDist = Math.max(0.0, Math.min(1.0, dist / maxDist));
-                baseVol = Math.max(0f, 1.0f - (float) Math.pow(normDist, 1.0 / attenFactor));
+                baseVol = AtomSpatialMath.computeAtomFalloff(dist, maxDist, attenFactor);
             }
             float vol = config.mutedPlayers.contains(p.getUUID()) ? 0f : baseVol * config.playerVolume(p.getUUID());
 
@@ -1809,7 +1804,7 @@ public final class AtomFabricMod implements ClientModInitializer {
                 } catch (Throwable ignored) {}
             }
 
-            int screenPx = (int) Math.max(0, Math.min(480, 180.0 / Math.max(1.0, dist)));
+            int screenPx = AtomSpatialMath.computeScreenPx(dist);
             int visFlags = config.hiddenVideoPlayers.contains(p.getUUID()) ? 1 : 0;
 
             try {

@@ -2,23 +2,28 @@ package dev.atom.voice.neoforge;
 
 import com.mojang.blaze3d.platform.InputConstants;
 import dev.atom.voice.AtomClientCore;
+import dev.atom.voice.audio.AtomSpatialMath;
 import dev.atom.voice.config.AtomConfig;
 import dev.atom.voice.config.AtomMigration;
 import dev.atom.voice.nativeapi.AtomNative;
 import dev.atom.voice.neoforge.net.AtomNeoForgePayloads.ClientHelloPayload;
+import dev.atom.voice.neoforge.net.AtomNeoForgePayloads.GroupActionPayload;
 import dev.atom.voice.neoforge.net.AtomNeoForgePayloads.GroupSyncPayload;
 import dev.atom.voice.neoforge.net.AtomNeoForgePayloads.PeerKeyPayload;
 import dev.atom.voice.neoforge.net.AtomNeoForgePayloads.SessionInitPayload;
 import dev.atom.voice.neoforge.net.AtomNeoForgePayloads.SvcRequestSecretPayload;
 import dev.atom.voice.neoforge.net.AtomNeoForgePayloads.SvcSecretPayload;
 import dev.atom.voice.net.AtomHandshake;
+import dev.atom.voice.server.AtomWireCodec;
 import dev.atom.voice.ui.AtomGroupState;
 import dev.atom.voice.ui.AtomHudState;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ServerData;
+import net.minecraft.client.player.AbstractClientPlayer;
 import net.minecraft.network.protocol.common.ServerboundCustomPayloadPacket;
 import net.minecraft.resources.Identifier;
+import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
 import net.neoforged.neoforge.common.NeoForge;
@@ -29,6 +34,10 @@ import java.lang.foreign.ValueLayout;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Consumer;
 
 /**
@@ -59,6 +68,12 @@ public final class AtomNeoForgeClient {
 
     private final List<String> inputDevices = new ArrayList<>();
     private final List<String> outputDevices = new ArrayList<>();
+    private final Map<UUID, Integer> peerUuidToId = new ConcurrentHashMap<>();
+    private final Map<UUID, Integer> compatPeerIds = new ConcurrentHashMap<>();
+    private final Set<UUID> activeGroupMembers = ConcurrentHashMap.newKeySet();
+    private volatile int serverMaxVoiceDistance = 48;
+    private volatile int serverWhisperDistance = 16;
+    private volatile float svcVoiceChatDistance = 48.0f;
     private volatile boolean micTesting = false;
     private volatile boolean nativeReady = false;
     private volatile boolean speaking = false;
@@ -149,6 +164,8 @@ public final class AtomNeoForgeClient {
     public void onSessionInit(SessionInitPayload init) {
         disconnectUdp();
         if (!nativeReady || core.nativeApi() == null) return;
+        serverMaxVoiceDistance = Math.max(4, init.maxVoiceDistance());
+        serverWhisperDistance = Math.max(2, init.whisperDistance());
         ensureLoopback();
         String host = init.udpHost();
         if (host == null || host.isBlank()) {
@@ -178,11 +195,13 @@ public final class AtomNeoForgeClient {
         if (!nativeReady || core.nativeApi() == null || udpClient.equals(MemorySegment.NULL)) return;
         try {
             if (pk.removed()) {
+                peerUuidToId.remove(pk.playerUuid());
                 core.nativeApi().clientRemovePeerKey(udpClient, pk.peerId());
                 if (!loopback.equals(MemorySegment.NULL)) {
                     core.nativeApi().loopbackRemovePeer(loopback, pk.peerId());
                 }
             } else {
+                peerUuidToId.put(pk.playerUuid(), pk.peerId());
                 core.nativeApi().clientAddPeerKey(udpClient, pk.peerId(), pk.mediaKey());
             }
         } catch (Throwable ignored) {}
@@ -190,7 +209,11 @@ public final class AtomNeoForgeClient {
 
     public void onGroupSync(GroupSyncPayload sync) {
         groups.setGroupsEnabled(sync.groupsEnabled());
-        groups.setLastError(sync.wrongPassword() ? "Невірний пароль" : "");
+        groups.setLastError(sync.wrongPassword() ? "Wrong password" : "");
+        activeGroupMembers.clear();
+        if (sync.activeGroupMembers() != null) {
+            activeGroupMembers.addAll(sync.activeGroupMembers());
+        }
         List<AtomGroupState.GroupInfo> list = new ArrayList<>(sync.groups().size());
         for (var e : sync.groups()) {
             list.add(new AtomGroupState.GroupInfo(
@@ -276,11 +299,57 @@ public final class AtomNeoForgeClient {
     }
 
     public void createQuickGroup() {
-        groups.createGroup("Squad", "", AtomGroupState.GroupType.NORMAL);
+        if (!udpClient.equals(MemorySegment.NULL)) {
+            sendGroupAction(AtomWireCodec.GROUP_OP_CREATE, "", "Squad", "", (short) 0);
+        } else {
+            groups.createGroup("Squad", "", AtomGroupState.GroupType.NORMAL);
+        }
+    }
+
+    public void joinGroup(String groupId) {
+        if (groupId == null || groupId.isBlank()) return;
+        if (!udpClient.equals(MemorySegment.NULL)) {
+            sendGroupAction(AtomWireCodec.GROUP_OP_JOIN, groupId, "", "", (short) 0);
+        } else {
+            groups.joinGroup(groupId, "");
+        }
     }
 
     public void leaveGroup() {
+        if (!udpClient.equals(MemorySegment.NULL)) {
+            sendGroupAction(AtomWireCodec.GROUP_OP_LEAVE, "", "", "", (short) 0);
+        }
         groups.leaveGroup();
+    }
+
+    private void sendGroupAction(byte op, String groupId, String name, String password, short groupType) {
+        try {
+            var conn = Minecraft.getInstance().getConnection();
+            if (conn != null) {
+                conn.send(new ServerboundCustomPayloadPacket(
+                        new GroupActionPayload(op, groupId, name, password, groupType)));
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    public boolean isPlayerMuted(UUID id) {
+        return config.mutedPlayers.contains(id);
+    }
+
+    public void togglePlayerMute(UUID id) {
+        if (id == null) return;
+        if (!config.mutedPlayers.remove(id)) {
+            config.mutedPlayers.add(id);
+        }
+        config.save(configFile);
+    }
+
+    public void cyclePlayerVolume(UUID id) {
+        if (id == null) return;
+        float cur = config.playerVolume(id);
+        float next = cur >= 1.99f ? 0.25f : Math.min(2.0f, cur + 0.25f);
+        config.setPlayerVolume(id, next);
+        config.save(configFile);
     }
 
     public String hwBackendLabel() {
@@ -376,6 +445,7 @@ public final class AtomNeoForgeClient {
 
     public void onSvcSecret(SvcSecretPayload secret) {
         if (!nativeReady || core.nativeApi() == null || secret == null) return;
+        this.svcVoiceChatDistance = secret.voiceChatDistance() > 0 ? (float) secret.voiceChatDistance() : 48.0f;
         String host = secret.voiceHost() == null ? "" : secret.voiceHost().trim();
         int port = secret.serverPort();
         if (host.isEmpty() || "0.0.0.0".equals(host) || "::".equals(host) || "*".equals(host)) {
@@ -429,9 +499,16 @@ public final class AtomNeoForgeClient {
                         AtomNative.PolledCompatAudio a = api.compatPollAudio(compatClient, 4096);
                         if (a == null) break;
                         int peerId = java.util.Arrays.hashCode(a.senderUuid()) & 0x7FFF;
+                        UUID senderUuid = uuidFromBytes(a.senderUuid());
+                        if (senderUuid != null) {
+                            compatPeerIds.put(senderUuid, peerId);
+                        }
                         api.loopbackPushRxAudio(loopback, peerId, a.sequence(), a.payload());
                     }
                 } catch (Throwable ignored) {}
+            }
+            if (tickCounter % 2 == 0) {
+                runSpatialScanner(api, true);
             }
             if (tickCounter % 20 == 0) {
                 try { api.compatSendKeepalive(compatClient); } catch (Throwable ignored) {}
@@ -485,6 +562,10 @@ public final class AtomNeoForgeClient {
             } catch (Throwable ignored) {}
         }
 
+        if (tickCounter % 2 == 0) {
+            runSpatialScanner(api, false);
+        }
+
         // 3) Keepalive + telemetry every 20 ticks (~1 s)
         if (tickCounter % 20 == 0) {
             try {
@@ -499,11 +580,58 @@ public final class AtomNeoForgeClient {
         }
     }
 
+    private void runSpatialScanner(AtomNative api, boolean compatMode) {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc == null || mc.player == null || mc.level == null) return;
+        Vec3 eye = mc.player.getEyePosition();
+        float yaw = mc.player.getYRot();
+        float maxDist = compatMode
+                ? svcVoiceChatDistance
+                : (whispering ? (float) serverWhisperDistance : (float) serverMaxVoiceDistance);
+
+        for (AbstractClientPlayer p : mc.level.players()) {
+            UUID id = p.getUUID();
+            if (id.equals(mc.player.getUUID())) continue;
+            Integer peerId = compatMode ? compatPeerIds.get(id) : peerUuidToId.get(id);
+            if (peerId == null) continue;
+            Vec3 target = p.getEyePosition();
+            boolean inGroup = !compatMode && activeGroupMembers.contains(id);
+            AtomSpatialMath.SpatialResult res = AtomSpatialMath.computePeerSpatial(
+                    eye.x, eye.y, eye.z, yaw,
+                    target.x, target.y, target.z,
+                    inGroup, compatMode, maxDist, 1.0f,
+                    config.mutedPlayers.contains(id), config.playerVolume(id)
+            );
+            try {
+                if (!loopback.equals(MemorySegment.NULL)) {
+                    api.loopbackSetPeerSpatial(loopback, peerId, res.volume(), res.pan(), 0f, 0f);
+                }
+                if (!compatMode && !udpClient.equals(MemorySegment.NULL)) {
+                    int distMm = config.sendDistanceData
+                            ? (int) Math.min(Integer.MAX_VALUE, Math.round(res.distance() * 1000.0))
+                            : 0;
+                    int maxDistMm = config.sendDistanceData
+                            ? (int) Math.min(Integer.MAX_VALUE, Math.round(maxDist * 1000.0))
+                            : 0;
+                    api.clientSendVisibility(udpClient, peerId, res.screenPx(), 0, 0, distMm, maxDistMm);
+                }
+            } catch (Throwable ignored) {}
+        }
+    }
+
+    private static UUID uuidFromBytes(byte[] bytes) {
+        if (bytes == null || bytes.length < 16) return null;
+        java.nio.ByteBuffer bb = java.nio.ByteBuffer.wrap(bytes);
+        return new UUID(bb.getLong(), bb.getLong());
+    }
+
     private void disconnectUdp() {
         if (core.nativeApi() != null && !udpClient.equals(MemorySegment.NULL)) {
             try { core.nativeApi().clientDestroy(udpClient); } catch (Throwable ignored) {}
         }
         udpClient = MemorySegment.NULL;
+        peerUuidToId.clear();
+        activeGroupMembers.clear();
         core.hud.activeProtocol = "NONE";
     }
 
@@ -531,6 +659,7 @@ public final class AtomNeoForgeClient {
             try { core.nativeApi().compatDestroy(compatClient); } catch (Throwable ignored) {}
         }
         compatClient = MemorySegment.NULL;
+        compatPeerIds.clear();
         if ("SVC".equals(core.hud.activeProtocol)) {
             core.hud.activeProtocol = "NONE";
         }

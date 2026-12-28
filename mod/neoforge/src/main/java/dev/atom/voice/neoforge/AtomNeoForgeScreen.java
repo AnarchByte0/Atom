@@ -221,33 +221,56 @@ public final class AtomNeoForgeScreen extends Screen {
 
     private void initPlayers(int cx, int y, int bw, int bh, int gap) {
         addRenderableWidget(Button.builder(
-                Component.literal("Active Protocol: " + client.core().hud.activeProtocol),
+                Component.literal("Protocol: " + client.core().hud.activeProtocol
+                        + " | Speak: " + (client.isSpeaking() ? "YES" : "NO")),
                 btn -> {}
         ).bounds(cx - bw / 2, y, bw, bh).build());
         y += gap;
 
-        addRenderableWidget(Button.builder(
-                Component.literal("Speaking: " + (client.isSpeaking() ? "YES" : "NO")),
-                btn -> {}
-        ).bounds(cx - bw / 2, y, bw, bh).build());
-        y += gap;
-
-        addRenderableWidget(Button.builder(
-                Component.literal("Whisper: " + onOff(client.isWhispering())),
-                btn -> {}
-        ).bounds(cx - bw / 2, y, bw, bh).build());
+        Minecraft mc = Minecraft.getInstance();
+        int shown = 0;
+        if (mc.level != null && mc.player != null) {
+            int nameW = 108;
+            int muteW = 54;
+            int volW = bw - nameW - muteW - 4;
+            for (var p : mc.level.players()) {
+                if (p.getUUID().equals(mc.player.getUUID())) continue;
+                if (shown >= 5) break;
+                final var uid = p.getUUID();
+                addRenderableWidget(Button.builder(
+                        Component.literal(shortLabel(p.getName().getString())),
+                        btn -> {}
+                ).bounds(cx - bw / 2, y, nameW, bh).build());
+                addRenderableWidget(Button.builder(
+                        Component.literal(client.isPlayerMuted(uid) ? "Muted" : "Mute"),
+                        btn -> {
+                            client.togglePlayerMute(uid);
+                            btn.setMessage(Component.literal(client.isPlayerMuted(uid) ? "Muted" : "Mute"));
+                        }
+                ).bounds(cx - bw / 2 + nameW + 2, y, muteW, bh).build());
+                addRenderableWidget(Button.builder(
+                        Component.literal(Math.round(client.config().playerVolume(uid) * 100) + "%"),
+                        btn -> {
+                            client.cyclePlayerVolume(uid);
+                            btn.setMessage(Component.literal(Math.round(client.config().playerVolume(uid) * 100) + "%"));
+                        }
+                ).bounds(cx - bw / 2 + nameW + muteW + 4, y, volW, bh).build());
+                y += gap;
+                shown++;
+            }
+        }
+        if (shown == 0) {
+            addRenderableWidget(Button.builder(
+                    Component.literal("No other players nearby"),
+                    btn -> {}
+            ).bounds(cx - bw / 2, y, bw, bh).build());
+        }
     }
 
     private void initGroups(int cx, int y, int bw, int bh, int gap) {
         var active = client.groupState().activeGroup();
         addRenderableWidget(Button.builder(
                 Component.literal("Active Group: " + (active == null ? "None" : active.name())),
-                btn -> {}
-        ).bounds(cx - bw / 2, y, bw, bh).build());
-        y += gap;
-
-        addRenderableWidget(Button.builder(
-                Component.literal("Available Groups: " + client.groupState().listGroups().size()),
                 btn -> {}
         ).bounds(cx - bw / 2, y, bw, bh).build());
         y += gap;
@@ -267,6 +290,22 @@ public final class AtomNeoForgeScreen extends Screen {
                     this.init();
                 }
         ).bounds(cx - bw / 2 + half + 6, y, bw - half - 6, bh).build());
+        y += gap;
+
+        int shown = 0;
+        for (var g : client.groupState().listGroups()) {
+            if (shown >= 3) break;
+            final String gid = g.id();
+            addRenderableWidget(Button.builder(
+                    Component.literal("Join: " + shortLabel(g.name()) + " (" + g.memberCount() + ")"),
+                    btn -> {
+                        client.joinGroup(gid);
+                        this.init();
+                    }
+            ).bounds(cx - bw / 2, y, bw, bh).build());
+            y += gap;
+            shown++;
+        }
     }
 
     private void initAdvanced(int cx, int y, int bw, int bh, int gap) {
