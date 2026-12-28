@@ -9,9 +9,20 @@ use crate::mf_hw::rgba_to_nv12;
 use libloading::Library;
 use std::ffi::c_void;
 use std::ptr;
+use windows::core::Interface;
+use windows::Win32::Graphics::Direct3D::{
+    D3D_DRIVER_TYPE_UNKNOWN, D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_11_1,
+};
+use windows::Win32::Graphics::Direct3D11::{
+    D3D11CreateDevice, D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_CREATE_DEVICE_VIDEO_SUPPORT,
+    D3D11_SDK_VERSION, ID3D11Device, ID3D11Multithread,
+};
+use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIFactory1};
+
+const PCI_VENDOR_AMD: u32 = 0x1002;
 
 const AMF_OK: i32 = 0;
-const AMF_REPEAT: i32 = 11;
+const AMF_REPEAT: i32 = 24;
 const AMF_MEMORY_HOST: i32 = 1;
 const AMF_MEMORY_DX11: i32 = 3;
 const AMF_SURFACE_NV12: i32 = 1;
@@ -128,7 +139,7 @@ struct AmfComponentVtbl {
         unsafe extern "system" fn(*mut AmfComponent, *const AmfGuid, *mut *mut c_void) -> i32,
     set_property: unsafe extern "system" fn(*mut AmfComponent, *const u16, AmfVariantStruct) -> i32,
     _prop_rest: [*const c_void; 9],
-    _prop_ex: [*const c_void; 5],
+    _prop_ex: [*const c_void; 4],
     init: unsafe extern "system" fn(*mut AmfComponent, i32, i32, i32) -> i32,
     re_init: *const c_void,
     terminate: unsafe extern "system" fn(*mut AmfComponent) -> i32,
@@ -215,9 +226,49 @@ fn wide_nul(s: &str) -> Vec<u16> {
 type FnAmfQueryVersion = unsafe extern "C" fn(*mut u64) -> i32;
 type FnAmfInit = unsafe extern "C" fn(u64, *mut *mut AmfFactory) -> i32;
 
+fn create_amd_d3d11_device() -> Option<ID3D11Device> {
+    unsafe {
+        let factory: IDXGIFactory1 = CreateDXGIFactory1().ok()?;
+        let mut idx = 0u32;
+        while let Ok(adapter) = factory.EnumAdapters1(idx) {
+            idx += 1;
+            let Ok(desc) = adapter.GetDesc1() else {
+                continue;
+            };
+            if desc.VendorId != PCI_VENDOR_AMD {
+                continue;
+            }
+            let levels = [D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0];
+            let flags = D3D11_CREATE_DEVICE_VIDEO_SUPPORT | D3D11_CREATE_DEVICE_BGRA_SUPPORT;
+            let mut device: Option<ID3D11Device> = None;
+            if D3D11CreateDevice(
+                Some(&adapter.cast().ok()?),
+                D3D_DRIVER_TYPE_UNKNOWN,
+                windows::Win32::Foundation::HMODULE::default(),
+                flags,
+                Some(&levels),
+                D3D11_SDK_VERSION,
+                Some(&mut device),
+                None,
+                None,
+            )
+            .is_ok()
+                && let Some(device) = device
+            {
+                if let Ok(mt) = device.cast::<ID3D11Multithread>() {
+                    let _ = mt.SetMultithreadProtected(true);
+                }
+                return Some(device);
+            }
+        }
+        None
+    }
+}
+
 /// Live hardware H.264 encoder powered directly by the OS AMD `amfrt64.dll` driver.
 pub struct AmfHardwareEncoder {
     _lib: Library,
+    _d3d11_device: ID3D11Device,
     context: *mut AmfContext,
     encoder: *mut AmfComponent,
     width: u32,
@@ -237,6 +288,7 @@ impl AmfHardwareEncoder {
         let bitrate = bitrate.max(64_000);
 
         unsafe {
+            let d3d11_device = create_amd_d3d11_device()?;
             let lib = Library::new("amfrt64.dll").ok()?;
             let query: libloading::Symbol<'_, FnAmfQueryVersion> =
                 lib.get(b"AMFQueryVersion\0").ok()?;
@@ -258,7 +310,7 @@ impl AmfHardwareEncoder {
                 return None;
             }
 
-            let rc = ((*(*context).vtbl).init_dx11)(context, ptr::null_mut(), AMF_DX11_0);
+            let rc = ((*(*context).vtbl).init_dx11)(context, d3d11_device.as_raw(), AMF_DX11_0);
             if rc != AMF_OK {
                 ((*(*context).vtbl).terminate)(context);
                 ((*(*context).vtbl).release)(context);
@@ -315,6 +367,7 @@ impl AmfHardwareEncoder {
 
             Some(Self {
                 _lib: lib,
+                _d3d11_device: d3d11_device,
                 context,
                 encoder,
                 width,
@@ -385,7 +438,7 @@ impl AmfHardwareEncoder {
                 return None;
             }
 
-            for _ in 0..8 {
+            for _ in 0..30 {
                 let mut data: *mut AmfData = ptr::null_mut();
                 let qrc = ((*(*self.encoder).vtbl).query_output)(self.encoder, &mut data);
                 if qrc == AMF_OK && !data.is_null() {
@@ -446,10 +499,25 @@ mod tests {
         for px in rgba.as_chunks_mut::<4>().0 {
             px.copy_from_slice(&[200, 90, 40, 255]);
         }
-        let pkt = enc.encode_rgba(192, 144, &rgba);
+        let Some(pkt) = enc.encode_rgba(192, 144, &rgba) else {
+            panic!("AMD AMF encode_rgba returned None on initialized GPU encoder");
+        };
+        assert!(
+            pkt.starts_with(&[0, 0, 0, 1]) || pkt.starts_with(&[0, 0, 1]),
+            "expected Annex-B start code, got {:?}",
+            &pkt[..pkt.len().min(8)]
+        );
+        let mut dec = crate::codec::OpenH264Codec::new();
+        let (dw, dh, decoded_rgba) = dec
+            .decode_to_rgba(&pkt)
+            .expect("OpenH264 must decode GPU AMD AMF H.264 Annex-B IDR frame");
+        assert_eq!((dw, dh), (192, 144));
+        assert_eq!(decoded_rgba.len(), 192 * 144 * 4);
         eprintln!(
-            "[amf_hw] AMD AMF live encode result: {:?}",
-            pkt.as_ref().map(Vec::len)
+            "[amf_hw] REAL GPU AMD AMF H.264 encoded 192x144 frame: {} bytes -> decoded back to {}x{} RGBA!",
+            pkt.len(),
+            dw,
+            dh
         );
     }
 }
