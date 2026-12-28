@@ -5,6 +5,8 @@ pub mod fragment;
 pub mod hw_codec;
 #[cfg(target_os = "windows")]
 pub mod hw_vendors;
+#[cfg(target_os = "linux")]
+pub mod linux_hw;
 pub mod lipsync;
 #[cfg(target_os = "windows")]
 pub mod mf_hw;

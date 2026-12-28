@@ -15,10 +15,12 @@ pub enum HwVideoBackend {
     NvencNative = 6,
     AmdAmf = 7,
     IntelQsv = 8,
+    VaApi = 9,
 }
 
 /// Detects the best available video backend from platform codec capabilities.
 /// Windows priority: NVIDIA NVENC -> AMD AMF -> Intel QSV/oneVPL -> Vulkan Video -> OpenH264 CPU -> CompactYUV.
+/// Linux priority: NVIDIA NVENC -> VA-API (AMD/Intel) -> Vulkan Video -> AV1 -> OpenH264 CPU -> CompactYUV.
 pub fn detect_hw_backend() -> HwVideoBackend {
     #[cfg(target_os = "windows")]
     {
@@ -30,6 +32,15 @@ pub fn detect_hw_backend() -> HwVideoBackend {
         }
         if crate::hw_vendors::probe_intel_qsv().is_some() {
             return HwVideoBackend::IntelQsv;
+        }
+    }
+    #[cfg(target_os = "linux")]
+    {
+        if crate::linux_hw::probe_linux_nvenc().is_some() {
+            return HwVideoBackend::NvencNative;
+        }
+        if crate::linux_hw::probe_linux_vaapi().is_some() {
+            return HwVideoBackend::VaApi;
         }
     }
     let caps = detect_platform_codec_caps();
@@ -174,6 +185,7 @@ impl VideoCodecPipeline {
                 | HwVideoBackend::NvencNative
                 | HwVideoBackend::AmdAmf
                 | HwVideoBackend::IntelQsv
+                | HwVideoBackend::VaApi
                 | HwVideoBackend::VulkanVideo
                 | HwVideoBackend::VideoToolbox
         ) || matches!(
@@ -181,6 +193,7 @@ impl VideoCodecPipeline {
             HwVideoBackend::NvencNative
                 | HwVideoBackend::AmdAmf
                 | HwVideoBackend::IntelQsv
+                | HwVideoBackend::VaApi
                 | HwVideoBackend::VulkanVideo
                 | HwVideoBackend::VideoToolbox
         )
