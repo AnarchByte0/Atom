@@ -43,6 +43,10 @@ pub fn detect_hw_backend() -> HwVideoBackend {
             return HwVideoBackend::VaApi;
         }
     }
+    #[cfg(target_os = "macos")]
+    if crate::macos_hw::probe_videotoolbox().is_some() {
+        return HwVideoBackend::VideoToolbox;
+    }
     let caps = detect_platform_codec_caps();
     #[cfg(target_os = "macos")]
     if (caps.0 & (CodecCaps::AV1_HW_ENC | CodecCaps::H264_HW_ENC)) != 0 {
