@@ -181,7 +181,7 @@ public final class SystemTab implements AtomTab {
 
         boolean showIntensitySlider = cfg.hudPosition != AtomConfig.HudPosition.HIDDEN;
         int eY = y + (showIntensitySlider ? 165 : 138);
-        AtomHudOverlay.renderHudDemo(g, font, x, y + 2, w, 56, cfg, demoMicMuted, demoDeafened, speaking, camOn);
+        AtomHudOverlay.renderHudDemo(g, font, x, y + 2, w, 56, cfg, mod.isVideoSupportedOnServer(), demoMicMuted, demoDeafened, speaking, camOn);
         if (cfg.hudPosition != AtomConfig.HudPosition.TOP_LEFT && cfg.hudPosition != AtomConfig.HudPosition.TOP_RIGHT) {
             g.text(font, I18n.tr("Прев’ю HUD"), x + 6, y + 8, AtomUiDraw.TEXT_MUTED, true);
         }

@@ -161,7 +161,8 @@ public final class AtomHudOverlay {
     public static void renderHudDemo(
             GuiGraphicsExtractor g, Font font,
             int bx, int by, int bw, int bh,
-            AtomConfig cfg, boolean demoMicMuted, boolean demoDeafened, boolean demoSpeaking, boolean demoCamOn
+            AtomConfig cfg, boolean videoSupported,
+            boolean demoMicMuted, boolean demoDeafened, boolean demoSpeaking, boolean demoCamOn
     ) {
         AtomUiDraw.drawMcSlot(g, bx, by, bw, bh);
         long now = System.currentTimeMillis();
@@ -191,7 +192,8 @@ public final class AtomHudOverlay {
             drawHotbarOnlyIndicator(g, hbX, hbY, hbW, hbH, cfg, sAnim, mAnim, dAnim, demoCamOn, now);
         }
 
-        int count = (cfg.hudShowMic ? 1 : 0) + (cfg.hudShowCamera ? 1 : 0);
+        boolean showCamIcon = cfg.hudShowCamera && videoSupported;
+        int count = (cfg.hudShowMic ? 1 : 0) + (showCamIcon ? 1 : 0);
         if (count == 0) {
             return;
         }
@@ -215,6 +217,15 @@ public final class AtomHudOverlay {
             default -> by + bh - size - 6;
         };
 
+        int previewOffX = Math.round(cfg.hudOffsetX * 0.35f);
+        int previewOffY = Math.round(cfg.hudOffsetY * 0.25f);
+        int minIx = bx + 2;
+        int maxIx = Math.max(minIx, bx + bw - w - 2);
+        int minIy = by + 2;
+        int maxIy = Math.max(minIy, by + bh - size - 2);
+        ix = Math.max(minIx, Math.min(maxIx, ix + previewOffX));
+        iy = Math.max(minIy, Math.min(maxIy, iy + previewOffY));
+
         if (cfg.hudPosition == AtomConfig.HudPosition.HOTBAR_DOCKED) {
             drawActivityGlowBar(g, hbX, hbY - 2, hbW, cfg, sAnim, mAnim, dAnim, now);
         } else if (cfg.hudPosition == AtomConfig.HudPosition.ABOVE_HOTBAR) {
@@ -226,7 +237,7 @@ public final class AtomHudOverlay {
             drawActivityGlowBar(g, ix - 2, barY, w + 4, cfg, sAnim, mAnim, dAnim, now);
         }
 
-        drawIcons(g, ix, iy, size, gap, cfg, cfg.hudShowCamera, demoMicMuted && !demoDeafened, demoDeafened, demoCamOn, sAnim, mAnim, dAnim, now);
+        drawIcons(g, ix, iy, size, gap, cfg, showCamIcon, demoMicMuted && !demoDeafened, demoDeafened, demoCamOn, sAnim, mAnim, dAnim, now);
     }
 
     /**
