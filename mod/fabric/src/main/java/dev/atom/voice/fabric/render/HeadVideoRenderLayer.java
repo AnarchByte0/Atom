@@ -184,9 +184,14 @@ public final class HeadVideoRenderLayer extends RenderLayer<AvatarRenderState, P
             final float fu0 = u0 == 0.0f ? inset : 1.0f - inset;
             final float fu1 = u1 == 1.0f ? 1.0f - inset : inset;
 
+            final RemoteVideoManager.YuvTextures yuvTex = isSelf ? null : mod.remoteVideo().yuvTexturesForEntity(state.id);
+            final var videoRenderType = yuvTex != null
+                    ? McCompat.entityVideoYuvRenderType(yuvTex.y(), yuvTex.u(), yuvTex.v())
+                    : McCompat.entityVideoRenderType(videoTex);
+
             collector.submitCustomGeometry(
                     poseStack,
-                    McCompat.entityVideoRenderType(videoTex),
+                    videoRenderType,
                     (pose, vc) -> {
                         // Front face
                         vc.addVertex(pose, -halfW, -halfH, 0.0f).setColor(frameTint).setUv(fu0, v1).setOverlay(OverlayTexture.NO_OVERLAY).setLight(FULL_BRIGHT).setNormal(pose, 0.0f, 0.0f, 1.0f);

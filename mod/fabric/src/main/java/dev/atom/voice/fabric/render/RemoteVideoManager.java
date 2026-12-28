@@ -199,6 +199,20 @@ public final class RemoteVideoManager {
         pv.lastFrameMs = System.currentTimeMillis();
     }
 
+    public static final Identifier YUV420_SHADER_ID =
+            Identifier.fromNamespaceAndPath("atom", "shaders/core/atom_yuv420");
+
+    /** Planar Y/U/V texture triplet for GPU YUV420p shader rendering (`atom_yuv420`). */
+    public record YuvTextures(Identifier y, Identifier u, Identifier v) {}
+
+    /**
+     * Returns planar Y/U/V textures when multi-sampler GPU YUV420p rendering is enabled by the
+     * active MC 26.x RenderPipeline, or null to fall back cleanly to the LUT-accelerated RGBA path.
+     */
+    public YuvTextures yuvTexturesForEntity(int entityId) {
+        return null;
+    }
+
     /** Returns the active remote video texture for a player entity ID, or null if none / stale. */
     public Identifier textureForEntity(int entityId) {
         PeerVideo cached = peerByEntityId.get(entityId);
