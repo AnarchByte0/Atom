@@ -60,6 +60,8 @@ public final class AtomNeoForgeClient {
     private final MemorySegment camRgbaScratch = netArena.allocate(192 * 144 * 4);
     private final MemorySegment camOutW = netArena.allocate(ValueLayout.JAVA_INT);
     private final MemorySegment camOutH = netArena.allocate(ValueLayout.JAVA_INT);
+    private final MemorySegment camOutSeq = netArena.allocate(ValueLayout.JAVA_LONG);
+    private long lastCamSeq = 0L;
     private final MemorySegment outW = netArena.allocate(ValueLayout.JAVA_INT);
     private final MemorySegment outH = netArena.allocate(ValueLayout.JAVA_INT);
     private final MemorySegment yuvScratch = netArena.allocate(MAX_DECODE_YUV);
@@ -323,6 +325,7 @@ public final class AtomNeoForgeClient {
         try {
             MemorySegment h = core.nativeApi().cameraStart(config.cameraDeviceIndex, 192, 144);
             if (!h.equals(MemorySegment.NULL)) {
+                this.lastCamSeq = 0L;
                 this.cameraHandle = h;
                 core.nativeApi().cameraSetFaceMask(h, config.backgroundFaceMask);
             }
@@ -333,6 +336,7 @@ public final class AtomNeoForgeClient {
         if (core.nativeApi() != null && !cameraHandle.equals(MemorySegment.NULL)) {
             try { core.nativeApi().cameraStop(cameraHandle); } catch (Throwable ignored) {}
         }
+        this.lastCamSeq = 0L;
         cameraHandle = MemorySegment.NULL;
     }
 
@@ -636,8 +640,9 @@ public final class AtomNeoForgeClient {
         if (config.videoEnabled && !cameraHandle.equals(MemorySegment.NULL) && (tickCounter % Math.max(1, 20 / Math.max(1, config.videoMaxFps)) == 0)) {
             try {
                 if (!api.clientIsVideoPaused(udpClient)) {
-                    int n = api.cameraPollFrame(cameraHandle, camOutW, camOutH, camRgbaScratch, 192 * 144 * 4);
+                    int n = api.cameraPollFrame(cameraHandle, lastCamSeq, camOutW, camOutH, camOutSeq, camRgbaScratch, 192L * 144L * 4L);
                     if (n > 0) {
+                        lastCamSeq = camOutSeq.get(ValueLayout.JAVA_LONG, 0);
                         int cw = camOutW.get(ValueLayout.JAVA_INT, 0);
                         int ch = camOutH.get(ValueLayout.JAVA_INT, 0);
                         if (api.clientTakeKeyframeRequest(udpClient)) {
