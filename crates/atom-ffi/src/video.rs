@@ -1,7 +1,7 @@
 use crate::status::{AtomStatus, ffi_guard, ffi_guard_ptr, ffi_guard_void};
 use atom_video::{
     AvLipSync, CameraCapture, CompactYuvCodec, DynamicFpsController, InWorldScreenManager,
-    LipSyncAction, OpenH264Codec, detect_hw_backend, list_camera_devices,
+    LipSyncAction, OpenH264Codec, VideoCodecPipeline, detect_hw_backend, list_camera_devices,
 };
 use std::collections::HashMap;
 use std::ptr;
@@ -10,7 +10,7 @@ use std::sync::{Mutex, OnceLock};
 pub struct CameraHandle {
     cam: CameraCapture,
     fps_ctrl: Mutex<DynamicFpsController>,
-    h264: Mutex<OpenH264Codec>,
+    pipeline: Mutex<VideoCodecPipeline>,
     fallback_codec: Mutex<CompactYuvCodec>,
 }
 
@@ -74,7 +74,7 @@ pub extern "C" fn atom_camera_start(
             Ok(cam) => Box::into_raw(Box::new(CameraHandle {
                 cam,
                 fps_ctrl: Mutex::new(DynamicFpsController::new(3, 30, 3.5)),
-                h264: Mutex::new(OpenH264Codec::new()),
+                pipeline: Mutex::new(VideoCodecPipeline::new()),
                 fallback_codec: Mutex::new(CompactYuvCodec::new()),
             })),
             Err(_) => ptr::null_mut(),
@@ -187,10 +187,10 @@ pub unsafe extern "C" fn atom_video_encode_rgba(
         }
         let encoded = unsafe {
             (*handle)
-                .h264
+                .pipeline
                 .lock()
                 .ok()
-                .and_then(|mut c| c.encode_rgba(width, height, rgba))
+                .and_then(|mut p| p.encode_rgba(width, height, rgba))
                 .or_else(|| {
                     (*handle)
                         .fallback_codec
@@ -468,8 +468,8 @@ pub unsafe extern "C" fn atom_camera_request_keyframe(handle: *mut CameraHandle)
         if handle.is_null() {
             return AtomStatus::NullPtr as i32;
         }
-        if let Ok(mut h264) = unsafe { (*handle).h264.lock() } {
-            atom_video::VideoCodec::request_keyframe(&mut *h264);
+        if let Ok(mut pipeline) = unsafe { (*handle).pipeline.lock() } {
+            pipeline.request_keyframe();
         }
         AtomStatus::Ok as i32
     })

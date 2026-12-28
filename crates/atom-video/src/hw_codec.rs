@@ -294,6 +294,10 @@ impl VideoCodecPipeline {
         self.av1.is_available()
     }
 
+    pub fn request_keyframe(&mut self) {
+        crate::codec::VideoCodec::request_keyframe(&mut self.h264);
+    }
+
     pub fn encode_rgba(&mut self, w: u32, h: u32, rgba: &[u8]) -> Option<Vec<u8>> {
         #[cfg(target_os = "windows")]
         if let Some(enc) = self.nvenc.as_mut()
