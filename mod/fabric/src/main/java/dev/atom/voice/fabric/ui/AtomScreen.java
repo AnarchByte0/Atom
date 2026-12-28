@@ -29,9 +29,10 @@ public final class AtomScreen extends McCompat.AtomBaseScreen {
     private final Screen parent;
     private final AtomDropdown dropdown = new AtomDropdown();
     private final AtomTab[] tabs = {
-            new SystemTab(),
+            new GeneralQuickTab(),
             new AudioTab(),
             new CameraTab(),
+            new SystemTab(),
             new PlayersTab(),
             new GroupsTab(),
             new AdvancedTab()
@@ -89,13 +90,15 @@ public final class AtomScreen extends McCompat.AtomBaseScreen {
             activeTab = 0;
         }
 
-        // Header 6 tabs (uniform 56x20, 3px gap; fits cleanly before engine status square)
+        // Header: 6 named tabs (52x20) + compact gear tab (22x20) for AdvancedTab
         int tx = cardX + 74;
         int ty = cardY + 11;
-        int tabW = 56;
         for (int i = 0; i < tabs.length; i++) {
             final int idx = i;
-            AtomButton tabBtn = AtomButton.tab(tx, ty, tabW, 20, tabs[i].title(),
+            boolean isGear = (i == 6);
+            int tabW = isGear ? 22 : 52;
+            String label = isGear ? "⚙" : tabs[i].title();
+            AtomButton tabBtn = AtomButton.tab(tx, ty, tabW, 20, label,
                     () -> activeTab == idx, () -> switchTab(idx));
             if (i == 2) {
                 camTabX = tx;
@@ -134,7 +137,7 @@ public final class AtomScreen extends McCompat.AtomBaseScreen {
     public void tick() {
         super.tick();
         AtomFabricMod mod = AtomFabricMod.get();
-        if (mod != null && activeTab == 4 && mod.groupState().revision() != lastGroupsRevision) {
+        if (mod != null && activeTab == 5 && mod.groupState().revision() != lastGroupsRevision) {
             rebuildUi();
         }
     }

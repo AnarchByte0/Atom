@@ -208,5 +208,8 @@
     "message.voicechat.already_in_group":  "Ви вже в цій групі",
     "message.voicechat.player_already_in_group":  "%s уже в цій групі",
     "message.voicechat.voice_chat_not_connected":  "Голосовий чат не підключено",
-    "Аддони":  "Аддони"
+    "Аддони":  "Аддони",
+    "Вигляд":  "Вигляд",
+    "Група":  "Група",
+    "Група: —":  "Група: —"
 }

@@ -10,13 +10,13 @@ import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 
 /**
- * General client & HUD settings tab (`Загальні`) with zero duplicate controls:
- * hardware Mic / Sound / Camera toggles live exclusively in `Звук` and `Камера`.
+ * HUD personalization tab (`Вигляд`) — presets, compact element toggles
+ * (including Group Members HUD), offsets, scale, and glow intensity.
  */
 public final class SystemTab implements AtomTab {
     @Override
     public String title() {
-        return I18n.tr("Загальні");
+        return I18n.tr("Вигляд");
     }
 
     private static String cornerArrow(AtomConfig.HudPosition pos) {
@@ -86,7 +86,7 @@ public final class SystemTab implements AtomTab {
         int tY = y + 100;
         int tGap = 4;
         if (mod.isVideoSupportedOnServer()) {
-            int tW = (w - tGap * 4) / 5;
+            int tW = (w - tGap * 5) / 6;
             ctx.addWidget().accept(AtomButton.toggleDot(x, tY, tW, 20,
                     () -> I18n.tr("Мік."), () -> cfg.hudShowMic,
                     () -> { cfg.hudShowMic = !cfg.hudShowMic; mod.saveConfig(); }));
@@ -99,20 +99,26 @@ public final class SystemTab implements AtomTab {
             ctx.addWidget().accept(AtomButton.toggleDot(x + (tW + tGap) * 3, tY, tW, 20,
                     () -> I18n.tr("Мут"), () -> cfg.hudMuteTint,
                     () -> { cfg.hudMuteTint = !cfg.hudMuteTint; mod.saveConfig(); }));
-            ctx.addWidget().accept(AtomButton.toggleDot(x + (tW + tGap) * 4, tY, w - (tW + tGap) * 4, 20,
+            ctx.addWidget().accept(AtomButton.toggleDot(x + (tW + tGap) * 4, tY, tW, 20,
+                    () -> I18n.tr("Група"), () -> cfg.hudShowGroupMembers,
+                    () -> { cfg.hudShowGroupMembers = !cfg.hudShowGroupMembers; mod.saveConfig(); }));
+            ctx.addWidget().accept(AtomButton.toggleDot(x + (tW + tGap) * 5, tY, w - (tW + tGap) * 5, 20,
                     () -> "REC", () -> cfg.hudBlinkRecDot,
                     () -> { cfg.hudBlinkRecDot = !cfg.hudBlinkRecDot; mod.saveConfig(); }));
         } else {
-            int tW = (w - tGap * 2) / 3;
+            int tW = (w - tGap * 3) / 4;
             ctx.addWidget().accept(AtomButton.toggleDot(x, tY, tW, 20,
                     () -> I18n.tr("Мік."), () -> cfg.hudShowMic,
                     () -> { cfg.hudShowMic = !cfg.hudShowMic; mod.saveConfig(); }));
             ctx.addWidget().accept(AtomButton.toggleDot(x + (tW + tGap), tY, tW, 20,
                     () -> I18n.tr("Голос"), () -> cfg.hudSpeakGlow,
                     () -> { cfg.hudSpeakGlow = !cfg.hudSpeakGlow; mod.saveConfig(); }));
-            ctx.addWidget().accept(AtomButton.toggleDot(x + (tW + tGap) * 2, tY, w - (tW + tGap) * 2, 20,
+            ctx.addWidget().accept(AtomButton.toggleDot(x + (tW + tGap) * 2, tY, tW, 20,
                     () -> I18n.tr("Мут"), () -> cfg.hudMuteTint,
                     () -> { cfg.hudMuteTint = !cfg.hudMuteTint; mod.saveConfig(); }));
+            ctx.addWidget().accept(AtomButton.toggleDot(x + (tW + tGap) * 3, tY, w - (tW + tGap) * 3, 20,
+                    () -> I18n.tr("Група"), () -> cfg.hudShowGroupMembers,
+                    () -> { cfg.hudShowGroupMembers = !cfg.hudShowGroupMembers; mod.saveConfig(); }));
         }
 
         // Fine-tune sliders (intensity always shown unless HIDDEN; position sliders shown for non-HOTBAR_ONLY)
@@ -156,19 +162,6 @@ public final class SystemTab implements AtomTab {
                     f -> cfg.hudIntensity = 0.30f + (float) f * 1.70f,
                     mod::saveConfig));
         }
-
-        // Client extras row: 2 clean buttons
-        int eY = y + (showIntensitySlider ? 165 : 138);
-        int eGap = 6;
-        int eW = (w - eGap) / 2;
-        ctx.addWidget().accept(AtomButton.toggleDot(x, eY, eW, 20,
-                () -> I18n.tr("Список групи HUD"), () -> cfg.hudShowGroupMembers,
-                () -> { cfg.hudShowGroupMembers = !cfg.hudShowGroupMembers; mod.saveConfig(); }));
-        ctx.addWidget().accept(AtomButton.textPill(x + eW + eGap, eY, w - eW - eGap, 20,
-                () -> I18n.tr("Клавіші..."), false, () -> {
-                    net.minecraft.client.Minecraft mc = net.minecraft.client.Minecraft.getInstance();
-                    mc.setScreenAndShow(new AtomKeyBindsScreen(mc.gui.screen()));
-                }));
     }
 
     @Override
@@ -179,13 +172,10 @@ public final class SystemTab implements AtomTab {
         boolean speaking = mod.isSpeaking();
         boolean camOn = mod.isCameraEnabled() && mod.isVideoSupportedOnServer();
 
-        boolean showIntensitySlider = cfg.hudPosition != AtomConfig.HudPosition.HIDDEN;
-        int eY = y + (showIntensitySlider ? 165 : 138);
         AtomHudOverlay.renderHudDemo(g, font, x, y + 2, w, 56, cfg, mod.isVideoSupportedOnServer(), demoMicMuted, demoDeafened, speaking, camOn);
         if (cfg.hudPosition != AtomConfig.HudPosition.TOP_LEFT && cfg.hudPosition != AtomConfig.HudPosition.TOP_RIGHT) {
             g.text(font, I18n.tr("Прев’ю HUD"), x + 6, y + 8, AtomUiDraw.TEXT_MUTED, true);
         }
         g.text(font, I18n.tr("Елементи HUD"), x + 1, y + 89, AtomUiDraw.TEXT_MUTED, true);
-        g.text(font, I18n.tr("Клієнт"), x + 1, eY - 11, AtomUiDraw.TEXT_MUTED, true);
     }
 }
