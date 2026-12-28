@@ -7,6 +7,8 @@ pub mod lipsync;
 #[cfg(target_os = "windows")]
 pub mod mf_hw;
 pub mod motion;
+#[cfg(target_os = "windows")]
+pub mod nvenc_native;
 pub mod pipeline;
 pub mod screen;
 pub mod simulcast;

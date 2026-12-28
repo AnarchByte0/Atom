@@ -570,7 +570,7 @@ mod tests {
     #[test]
     fn hw_backend_and_in_world_screen_ffi_roundtrip() {
         let backend = atom_video_hw_backend();
-        assert!((0..=4).contains(&backend));
+        assert!((0..=6).contains(&backend));
 
         let (w, h) = (16u32, 16u32);
         let rgba = vec![128u8; (w * h * 4) as usize];

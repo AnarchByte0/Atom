@@ -12,10 +12,15 @@ pub enum HwVideoBackend {
     VideoToolbox = 3,
     Av1Software = 4,
     MediaFoundation = 5,
+    NvencNative = 6,
 }
 
 /// Detects the best available video backend from platform codec capabilities.
 pub fn detect_hw_backend() -> HwVideoBackend {
+    #[cfg(target_os = "windows")]
+    if crate::nvenc_native::probe_nvenc_driver().is_some() {
+        return HwVideoBackend::NvencNative;
+    }
     let caps = detect_platform_codec_caps();
     #[cfg(target_os = "macos")]
     if (caps.0 & (CodecCaps::AV1_HW_ENC | CodecCaps::H264_HW_ENC)) != 0 {
@@ -146,10 +151,15 @@ impl VideoCodecPipeline {
     pub fn is_hw_capable(&self) -> bool {
         matches!(
             self.backend,
-            HwVideoBackend::MediaFoundation | HwVideoBackend::VulkanVideo | HwVideoBackend::VideoToolbox
+            HwVideoBackend::MediaFoundation
+                | HwVideoBackend::NvencNative
+                | HwVideoBackend::VulkanVideo
+                | HwVideoBackend::VideoToolbox
         ) || matches!(
             self.detected_hw,
-            HwVideoBackend::VulkanVideo | HwVideoBackend::VideoToolbox
+            HwVideoBackend::NvencNative
+                | HwVideoBackend::VulkanVideo
+                | HwVideoBackend::VideoToolbox
         )
     }
 
