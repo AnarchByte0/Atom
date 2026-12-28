@@ -353,14 +353,21 @@ public final class CompatPayloads {
     }
 
     public record SvcPlayerState(boolean disabled, boolean disconnected, UUID uuid, String name, UUID group) {
-        private static final int FLAG_MUTED = 1 << 0;
-        private static final int FLAG_FORCE_MUTED = 1 << 1;
         private static final int FLAG_DISABLED = 1 << 2;
         private static final int FLAG_FORCE_DISABLED = 1 << 3;
         private static final int FLAG_DISCONNECTED = 1 << 4;
         private static final int FLAG_HAS_GROUP = 1 << 5;
 
-        public static SvcPlayerState read(RegistryFriendlyByteBuf buf) {
+        public static SvcPlayerState read26(RegistryFriendlyByteBuf buf) {
+            boolean disabled = buf.readBoolean();
+            boolean disconnected = buf.readBoolean();
+            UUID uuid = buf.readUUID();
+            String name = buf.readUtf(32767);
+            UUID group = buf.readBoolean() ? buf.readUUID() : null;
+            return new SvcPlayerState(disabled, disconnected, uuid, name, group);
+        }
+
+        public static SvcPlayerState readBitflags(RegistryFriendlyByteBuf buf) {
             byte flags = buf.readByte();
             boolean disabled = (flags & (FLAG_DISABLED | FLAG_FORCE_DISABLED)) != 0;
             boolean disconnected = (flags & FLAG_DISCONNECTED) != 0;
@@ -372,13 +379,11 @@ public final class CompatPayloads {
         }
 
         public static void write(RegistryFriendlyByteBuf buf, SvcPlayerState st) {
-            byte flags = 0;
-            if (st.disabled) flags |= FLAG_DISABLED;
-            if (st.disconnected) flags |= FLAG_DISCONNECTED;
-            if (st.group != null) flags |= FLAG_HAS_GROUP;
-            buf.writeByte(flags);
+            buf.writeBoolean(st.disabled);
+            buf.writeBoolean(st.disconnected);
             buf.writeUUID(st.uuid);
-            buf.writeUtf(st.name == null ? "" : st.name, 256);
+            buf.writeUtf(st.name == null ? "" : st.name, 32767);
+            buf.writeBoolean(st.group != null);
             if (st.group != null) {
                 buf.writeUUID(st.group);
             }
@@ -390,7 +395,24 @@ public final class CompatPayloads {
                 new Type<>(Identifier.fromNamespaceAndPath("voicechat", "state"));
         public static final StreamCodec<RegistryFriendlyByteBuf, SvcPlayerStatePayload> CODEC = StreamCodec.of(
                 (buf, p) -> SvcPlayerState.write(buf, p.state),
-                buf -> new SvcPlayerStatePayload(SvcPlayerState.read(buf))
+                buf -> {
+                    int start = buf.readerIndex();
+                    try {
+                        SvcPlayerState st = SvcPlayerState.read26(buf);
+                        if (buf.readableBytes() == 0) {
+                            return new SvcPlayerStatePayload(st);
+                        }
+                    } catch (Throwable ignored) {}
+                    buf.readerIndex(start);
+                    try {
+                        SvcPlayerState st = SvcPlayerState.readBitflags(buf);
+                        if (buf.readableBytes() == 0) {
+                            return new SvcPlayerStatePayload(st);
+                        }
+                    } catch (Throwable ignored) {}
+                    buf.readerIndex(buf.writerIndex());
+                    return new SvcPlayerStatePayload(new SvcPlayerState(false, false, null, "", null));
+                }
         );
 
         @Override
@@ -411,11 +433,28 @@ public final class CompatPayloads {
                 },
                 buf -> {
                     int count = Math.max(0, Math.min(4096, buf.readInt()));
-                    List<SvcPlayerState> list = new ArrayList<>(count);
-                    for (int i = 0; i < count; i++) {
-                        list.add(SvcPlayerState.read(buf));
-                    }
-                    return new SvcPlayerStatesPayload(list);
+                    int start = buf.readerIndex();
+                    try {
+                        List<SvcPlayerState> list = new ArrayList<>(count);
+                        for (int i = 0; i < count; i++) {
+                            list.add(SvcPlayerState.read26(buf));
+                        }
+                        if (buf.readableBytes() == 0) {
+                            return new SvcPlayerStatesPayload(list);
+                        }
+                    } catch (Throwable ignored) {}
+                    buf.readerIndex(start);
+                    try {
+                        List<SvcPlayerState> list = new ArrayList<>(count);
+                        for (int i = 0; i < count; i++) {
+                            list.add(SvcPlayerState.readBitflags(buf));
+                        }
+                        if (buf.readableBytes() == 0) {
+                            return new SvcPlayerStatesPayload(list);
+                        }
+                    } catch (Throwable ignored) {}
+                    buf.readerIndex(buf.writerIndex());
+                    return new SvcPlayerStatesPayload(List.of());
                 }
         );
 
