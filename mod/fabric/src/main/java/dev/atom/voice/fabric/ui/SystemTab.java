@@ -153,9 +153,17 @@ public final class SystemTab implements AtomTab {
                     mod::saveConfig));
         }
 
-        // Client extras row: full-width Hotkeys button (Data Saver is automatic; Telemetry lives in Advanced)
+        // Client extras row: 3 equal buttons
         int eY = y + (showIntensitySlider ? 165 : 138);
-        ctx.addWidget().accept(AtomButton.textPill(x, eY, w, 20,
+        int eGap = 6;
+        int eW = (w - eGap * 2) / 3;
+        ctx.addWidget().accept(AtomButton.toggleDot(x, eY, eW, 20,
+                () -> I18n.tr("Іконки над головами"), () -> cfg.showOverheadVoiceIcons,
+                () -> { cfg.showOverheadVoiceIcons = !cfg.showOverheadVoiceIcons; mod.saveConfig(); }));
+        ctx.addWidget().accept(AtomButton.toggleDot(x + eW + eGap, eY, eW, 20,
+                () -> I18n.tr("Список групи HUD"), () -> cfg.hudShowGroupMembers,
+                () -> { cfg.hudShowGroupMembers = !cfg.hudShowGroupMembers; mod.saveConfig(); }));
+        ctx.addWidget().accept(AtomButton.textPill(x + (eW + eGap) * 2, eY, w - (eW + eGap) * 2, 20,
                 () -> I18n.tr("Клавіші..."), false, () -> {
                     net.minecraft.client.Minecraft mc = net.minecraft.client.Minecraft.getInstance();
                     mc.setScreenAndShow(new AtomKeyBindsScreen(mc.gui.screen()));

@@ -222,16 +222,12 @@ public final class HeadVideoRenderLayer extends RenderLayer<AvatarRenderState, P
             AvatarRenderState state
     ) {
         if (state.distanceToCameraSq > 48.0 * 48.0) return;
-        boolean speaking = mod.isEntitySpeaking(state.id);
         boolean muted = mod.isEntityMuted(state.id);
         boolean disconnected = mod.isVoiceConnected() && !mod.isEntityVoiceConnected(state.id);
 
         final int iconIdx;
         final int tint;
-        if (speaking) {
-            iconIdx = AtomUiDraw.ICON_MIC;
-            tint = 0xFF55FF55;
-        } else if (muted) {
+        if (muted) {
             iconIdx = AtomUiDraw.ICON_MIC_OFF;
             tint = 0xFFFF5555;
         } else if (disconnected) {

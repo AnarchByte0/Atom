@@ -43,28 +43,16 @@ public final class AdvancedTab implements AtomTab {
                 () -> cfg.showDebugTelemetry,
                 () -> { cfg.showDebugTelemetry = !cfg.showDebugTelemetry; mod.saveConfig(); }));
 
-        // Row 2: 3D overhead icons & group HUD toggles
-        int row2Y = y + 27;
-        ctx.addWidget().accept(AtomButton.toggleDot(x, row2Y, btnW, 20,
-                () -> I18n.tr("Іконки над головами"),
-                () -> cfg.showOverheadVoiceIcons,
-                () -> { cfg.showOverheadVoiceIcons = !cfg.showOverheadVoiceIcons; mod.saveConfig(); }));
-
-        ctx.addWidget().accept(AtomButton.toggleDot(x + btnW + 6, row2Y, w - btnW - 6, 20,
-                () -> I18n.tr("Список групи HUD"),
-                () -> cfg.hudShowGroupMembers,
-                () -> { cfg.hudShowGroupMembers = !cfg.hudShowGroupMembers; mod.saveConfig(); }));
-
-        // Row 3: 1-click migration from SVC / Plasmo Voice
-        int row3Y = y + 50;
-        ctx.addWidget().accept(AtomButton.textPill(x, row3Y, btnW, 20,
+        // Row 2: 1-click migration from SVC / Plasmo Voice
+        int row2Y = y + 30;
+        ctx.addWidget().accept(AtomButton.textPill(x, row2Y, btnW, 20,
                 () -> I18n.tr("Імпорт із SVC"), false, () -> {
                     var res = mod.importFromSvc();
                     migrationFeedback = res.success()
                             ? (I18n.tr("Імпортовано!") + " (SVC" + (res.importedVolumes() > 0 ? ", " + res.importedVolumes() : "") + ")")
                             : I18n.tr("Конфіг не знайдено");
                 }));
-        ctx.addWidget().accept(AtomButton.textPill(x + btnW + 6, row3Y, w - btnW - 6, 20,
+        ctx.addWidget().accept(AtomButton.textPill(x + btnW + 6, row2Y, w - btnW - 6, 20,
                 () -> I18n.tr("Імпорт із Plasmo"), false, () -> {
                     var res = mod.importFromPlasmo();
                     migrationFeedback = res.success()
@@ -76,13 +64,13 @@ public final class AdvancedTab implements AtomTab {
     @Override
     public void render(GuiGraphicsExtractor g, Font font, AtomFabricMod mod, int x, int y, int w, int h, int mouseX, int mouseY) {
         var hud = mod.client().hud;
-        int boxY = y + 74;
-        int boxH = 116;
+        int boxY = y + 56;
+        int boxH = 134;
         AtomUiDraw.drawMcSlot(g, x, boxY, w, boxH);
 
         int tx = x + 8;
-        int ty = boxY + 7;
-        int line = 12;
+        int ty = boxY + 8;
+        int line = 14;
 
         // Diagnostics header
         String proto = "NONE".equals(hud.activeProtocol) ? I18n.tr("Офлайн") : hud.activeProtocol;
