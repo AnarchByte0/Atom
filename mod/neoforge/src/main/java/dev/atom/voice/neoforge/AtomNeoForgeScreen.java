@@ -169,6 +169,16 @@ public final class AtomNeoForgeScreen extends Screen {
         y += gap;
 
         addRenderableWidget(Button.builder(
+                Component.literal("Addons Vol: " + Math.round(client.config().customAudioVolume * 100) + "%"),
+                btn -> {
+                    float next = client.config().customAudioVolume >= 1.99f ? 0.25f : Math.min(2.0f, client.config().customAudioVolume + 0.25f);
+                    client.config().customAudioVolume = next;
+                    btn.setMessage(Component.literal("Addons Vol: " + Math.round(next * 100) + "%"));
+                }
+        ).bounds(cx - bw / 2, y, bw, bh).build());
+        y += gap;
+
+        addRenderableWidget(Button.builder(
                 Component.literal(client.isMicTesting() ? "Stop Mic Test" : "Test Microphone"),
                 btn -> {
                     client.toggleMicTest();
@@ -225,6 +235,15 @@ public final class AtomNeoForgeScreen extends Screen {
                     int next = client.config().videoMaxDistance >= 32 ? 8 : client.config().videoMaxDistance + 8;
                     client.config().videoMaxDistance = next;
                     btn.setMessage(Component.literal("Distance: " + next + " blocks"));
+                }
+        ).bounds(cx - bw / 2, y, bw, bh).build());
+        y += gap;
+
+        addRenderableWidget(Button.builder(
+                Component.literal("Device: " + shortLabel(client.currentCameraLabel())),
+                btn -> {
+                    client.cycleCameraDevice();
+                    btn.setMessage(Component.literal("Device: " + shortLabel(client.currentCameraLabel())));
                 }
         ).bounds(cx - bw / 2, y, bw, bh).build());
     }

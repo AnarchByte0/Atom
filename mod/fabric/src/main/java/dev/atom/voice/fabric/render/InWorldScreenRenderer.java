@@ -39,14 +39,31 @@ public final class InWorldScreenRenderer {
         }
     }
 
+    public record ScreenPlacement(int screenId, double x, double y, double z, float width, float height, float yaw) {}
+
     private final Map<Integer, ScreenEntry> screens = new ConcurrentHashMap<>();
+    private final Map<Integer, ScreenPlacement> placements = new ConcurrentHashMap<>();
     private volatile AtomNative lastApi;
 
     public void registerScreen(int screenId) {
         screens.computeIfAbsent(screenId, ScreenEntry::new);
     }
 
+    public void placeScreen(int screenId, double x, double y, double z, float width, float height, float yaw) {
+        registerScreen(screenId);
+        placements.put(screenId, new ScreenPlacement(screenId, x, y, z, width, height, yaw));
+    }
+
+    public ScreenPlacement placementFor(int screenId) {
+        return placements.get(screenId);
+    }
+
+    public java.util.Collection<ScreenPlacement> placedScreens() {
+        return java.util.Collections.unmodifiableCollection(placements.values());
+    }
+
     public void removeScreen(int screenId) {
+        placements.remove(screenId);
         AtomNative api = lastApi;
         if (api != null) {
             api.screenRemove(screenId);

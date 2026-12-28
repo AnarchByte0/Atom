@@ -60,13 +60,16 @@ public final class AtomServerSessionManager {
     private final java.util.Set<UUID> mutedPlayers = ConcurrentHashMap.newKeySet();
     private final java.util.Set<UUID> broadcastingPlayers = ConcurrentHashMap.newKeySet();
     private final Map<String, BroadcastZone> broadcastZones = new ConcurrentHashMap<>();
+    private final Map<String, WorldScreen> worldScreens = new ConcurrentHashMap<>();
     private final Map<UUID, Long> pendingVoiceCheck = new ConcurrentHashMap<>();
     private final AtomicInteger nextSenderId = new AtomicInteger(1);
     private final AtomicInteger nextGroupNumericId = new AtomicInteger(1);
+    private final AtomicInteger nextScreenId = new AtomicInteger(1);
     private volatile long lastKeyRotationMs = System.currentTimeMillis();
     private int keyEpoch = 0;
 
     public record BroadcastZone(String name, double x, double y, double z, double radiusBlocks) {}
+    public record WorldScreen(int screenId, String name, double x, double y, double z, float width, float height, float yaw) {}
 
     private volatile AtomNative nativeApi;
     private volatile MemorySegment sfuHandle = MemorySegment.NULL;
@@ -259,6 +262,28 @@ public final class AtomServerSessionManager {
         return new ArrayList<>(broadcastZones.values());
     }
 
+    public WorldScreen addWorldScreen(String name, double x, double y, double z, float width, float height, float yaw) {
+        if (name == null || name.isBlank()) return null;
+        String key = name.trim().toLowerCase(java.util.Locale.ROOT);
+        WorldScreen existing = worldScreens.get(key);
+        int id = existing != null ? existing.screenId() : nextScreenId.getAndIncrement();
+        WorldScreen ws = new WorldScreen(id, name.trim(), x, y, z,
+                Math.max(0.5f, Math.min(32.0f, width)),
+                Math.max(0.5f, Math.min(32.0f, height)),
+                yaw);
+        worldScreens.put(key, ws);
+        return ws;
+    }
+
+    public boolean removeWorldScreen(String name) {
+        if (name == null) return false;
+        return worldScreens.remove(name.trim().toLowerCase(java.util.Locale.ROOT)) != null;
+    }
+
+    public List<WorldScreen> listWorldScreens() {
+        return new ArrayList<>(worldScreens.values());
+    }
+
     /** Returns the largest active voice radius covering `(x, y, z)`, falling back to `config.maxVoiceDistance`. */
     public double effectiveVoiceRadius(double x, double y, double z) {
         double best = config.maxVoiceDistance;
@@ -296,7 +321,7 @@ public final class AtomServerSessionManager {
 
     public String statusSummary() {
         return String.format(
-                "[Atom] SFU=%s port=%d | peers=%d | groups=%d | muted=%d | broadcast=%d | zones=%d | sculk=%s | caps=%dkbps/player, %dMbps/server",
+                "[Atom] SFU=%s port=%d | peers=%d | groups=%d | muted=%d | broadcast=%d | zones=%d | screens=%d | sculk=%s | caps=%dkbps/player, %dMbps/server",
                 isRunning() ? "UP" : "DOWN",
                 sfuPort,
                 sessions.size(),
@@ -304,6 +329,7 @@ public final class AtomServerSessionManager {
                 mutedPlayers.size(),
                 broadcastingPlayers.size(),
                 broadcastZones.size(),
+                worldScreens.size(),
                 config.sculkActivation ? "ON" : "OFF",
                 config.maxPlayerBitrateKbps,
                 config.maxServerBitrateMbps

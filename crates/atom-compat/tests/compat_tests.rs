@@ -141,3 +141,78 @@ fn compat_udp_client_svc_loopback() {
     assert_eq!(v.opus_payload, vec![0xCA, 0xFE]);
     assert!(client.is_authenticated());
 }
+
+#[test]
+fn compat_udp_client_plasmo_v2_live_loopback() {
+    use atom_compat::plasmo::{PLASMO_MAGIC, PlasmoTcpHandshake};
+
+    let server = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    server
+        .set_read_timeout(Some(std::time::Duration::from_secs(1)))
+        .unwrap();
+    let port = server.local_addr().unwrap().port();
+
+    let cfg = PlasmoSessionConfig {
+        player_uuid: [0x11; 16],
+        secret_uuid: [0x22; 16],
+    };
+    let handshake_bytes = PlasmoTcpHandshake::encode_udp_secret_response(port, &cfg);
+    let (decoded_port, decoded_cfg) =
+        PlasmoTcpHandshake::decode_udp_secret_response(&handshake_bytes).unwrap();
+    assert_eq!(decoded_port, port);
+
+    let mut client = atom_compat::CompatUdpClient::connect(
+        BackendKind::PlasmoCompat,
+        "127.0.0.1",
+        decoded_port,
+        decoded_cfg.player_uuid,
+        decoded_cfg.secret_uuid,
+    )
+    .unwrap();
+
+    let mut srv_backend = PlasmoCompatBackend::new(cfg);
+
+    // 1) Keepalive Ping from client -> server decrypts cleanly
+    client.send_keepalive().unwrap();
+    let mut buf = [0u8; 512];
+    let (n1, src) = server.recv_from(&mut buf).unwrap();
+    assert!(n1 > 16);
+    assert_eq!(u32::from_be_bytes(buf[..4].try_into().unwrap()), PLASMO_MAGIC);
+    assert!(srv_backend.decode_packet(&buf[..n1]).unwrap().is_none());
+
+    // 2) Audio TX from client -> server decrypts exact Opus payload
+    let tx_opus = vec![0x12, 0x34, 0x56, 0x78];
+    client.send_audio(false, &tx_opus).unwrap();
+    let (n2, _) = server.recv_from(&mut buf).unwrap();
+    let rx_on_srv = srv_backend.decode_packet(&buf[..n2]).unwrap().unwrap();
+    assert_eq!(rx_on_srv.sender_uuid, [0x11; 16]);
+    assert_eq!(rx_on_srv.opus_payload, tx_opus);
+
+    // 3) Audio RX from server -> client polls exact sender + Opus payload
+    let mut other_srv = PlasmoCompatBackend::new(PlasmoSessionConfig {
+        player_uuid: [0x33; 16],
+        secret_uuid: [0x22; 16],
+    });
+    let rx_opus = vec![0xAB, 0xCD, 0xEF];
+    let wire = other_srv
+        .encode_audio(&OutgoingVoice {
+            sequence: 55,
+            whispering: false,
+            opus_payload: rx_opus.clone(),
+        })
+        .unwrap();
+    server.send_to(&wire, src).unwrap();
+
+    let mut got = None;
+    for _ in 0..30 {
+        if let Some(v) = client.poll_audio() {
+            got = Some(v);
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let v = got.expect("expected Plasmo Voice v2 audio frame");
+    assert_eq!(v.sender_uuid, [0x33; 16]);
+    assert_eq!(v.sequence, 55);
+    assert_eq!(v.opus_payload, rx_opus);
+}

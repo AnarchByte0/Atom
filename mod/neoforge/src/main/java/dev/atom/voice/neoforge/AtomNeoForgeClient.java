@@ -11,6 +11,7 @@ import dev.atom.voice.neoforge.net.AtomNeoForgePayloads.ClientHelloPayload;
 import dev.atom.voice.neoforge.net.AtomNeoForgePayloads.GroupActionPayload;
 import dev.atom.voice.neoforge.net.AtomNeoForgePayloads.GroupSyncPayload;
 import dev.atom.voice.neoforge.net.AtomNeoForgePayloads.PeerKeyPayload;
+import dev.atom.voice.neoforge.net.AtomNeoForgePayloads.PlasmoV2Payload;
 import dev.atom.voice.neoforge.net.AtomNeoForgePayloads.SessionInitPayload;
 import dev.atom.voice.neoforge.net.AtomNeoForgePayloads.SvcRequestSecretPayload;
 import dev.atom.voice.neoforge.net.AtomNeoForgePayloads.SvcSecretPayload;
@@ -55,6 +56,10 @@ public final class AtomNeoForgeClient {
     private final AtomClientCore core;
     private final Arena netArena = Arena.ofShared();
     private final MemorySegment txAudioScratch = netArena.allocate(4096);
+    private final MemorySegment txVideoScratch = netArena.allocate(65536);
+    private final MemorySegment camRgbaScratch = netArena.allocate(192 * 144 * 4);
+    private final MemorySegment camOutW = netArena.allocate(ValueLayout.JAVA_INT);
+    private final MemorySegment camOutH = netArena.allocate(ValueLayout.JAVA_INT);
     private final MemorySegment outW = netArena.allocate(ValueLayout.JAVA_INT);
     private final MemorySegment outH = netArena.allocate(ValueLayout.JAVA_INT);
     private final MemorySegment yuvScratch = netArena.allocate(MAX_DECODE_YUV);
@@ -69,6 +74,8 @@ public final class AtomNeoForgeClient {
 
     private final List<String> inputDevices = new ArrayList<>();
     private final List<String> outputDevices = new ArrayList<>();
+    private final List<String> cameraDevices = new ArrayList<>();
+    private volatile MemorySegment cameraHandle = MemorySegment.NULL;
     private final Map<UUID, Integer> peerUuidToId = new ConcurrentHashMap<>();
     private final Map<UUID, Integer> compatPeerIds = new ConcurrentHashMap<>();
     private final Set<UUID> activeGroupMembers = ConcurrentHashMap.newKeySet();
@@ -153,11 +160,15 @@ public final class AtomNeoForgeClient {
                 if (!net.neoforged.fml.ModList.get().isLoaded("voicechat")) {
                     conn.send(new ServerboundCustomPayloadPacket(new SvcRequestSecretPayload(20)));
                 }
+                if (!net.neoforged.fml.ModList.get().isLoaded("plasmovoice")) {
+                    conn.send(new ServerboundCustomPayloadPacket(new PlasmoV2Payload(new byte[]{0x01, 0x00, 0x02})));
+                }
             }
         } catch (Throwable ignored) {}
     }
 
     private void onLeaveServer(ClientPlayerNetworkEvent.LoggingOut event) {
+        stopWebcam();
         disconnectUdp();
         disconnectSvc();
         stopLoopback();
@@ -274,13 +285,54 @@ public final class AtomNeoForgeClient {
     public void refreshDevices() {
         inputDevices.clear();
         outputDevices.clear();
+        cameraDevices.clear();
         if (!nativeReady || core.nativeApi() == null) return;
         try {
             int inCount = core.nativeApi().audioInputDeviceCount();
             for (int i = 0; i < inCount; i++) inputDevices.add(core.nativeApi().audioInputDeviceName(i));
             int outCount = core.nativeApi().audioOutputDeviceCount();
             for (int i = 0; i < outCount; i++) outputDevices.add(core.nativeApi().audioOutputDeviceName(i));
+            int camCount = core.nativeApi().cameraDeviceCount();
+            for (int i = 0; i < camCount; i++) cameraDevices.add(core.nativeApi().cameraDeviceName(i));
         } catch (Throwable ignored) {}
+    }
+
+    public String currentCameraLabel() {
+        if (cameraDevices.isEmpty() || config.cameraDeviceIndex < 0 || config.cameraDeviceIndex >= cameraDevices.size()) {
+            return "Default";
+        }
+        return cameraDevices.get(config.cameraDeviceIndex);
+    }
+
+    public void cycleCameraDevice() {
+        if (cameraDevices.isEmpty()) {
+            config.cameraDeviceIndex = -1;
+            return;
+        }
+        config.cameraDeviceIndex = (config.cameraDeviceIndex + 1 >= cameraDevices.size()) ? -1 : config.cameraDeviceIndex + 1;
+        if (config.videoEnabled) {
+            stopWebcam();
+            startWebcam();
+        }
+        config.save(configFile);
+    }
+
+    private void startWebcam() {
+        if (!nativeReady || core.nativeApi() == null || !cameraHandle.equals(MemorySegment.NULL)) return;
+        try {
+            MemorySegment h = core.nativeApi().cameraStart(config.cameraDeviceIndex, 192, 144);
+            if (!h.equals(MemorySegment.NULL)) {
+                this.cameraHandle = h;
+                core.nativeApi().cameraSetFaceMask(h, config.backgroundFaceMask);
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    private void stopWebcam() {
+        if (core.nativeApi() != null && !cameraHandle.equals(MemorySegment.NULL)) {
+            try { core.nativeApi().cameraStop(cameraHandle); } catch (Throwable ignored) {}
+        }
+        cameraHandle = MemorySegment.NULL;
     }
 
     public String currentInputDeviceLabel() {
@@ -399,6 +451,11 @@ public final class AtomNeoForgeClient {
     public void toggleCamera() {
         config.videoEnabled = !config.videoEnabled;
         core.hud.cameraEnabled = config.videoEnabled;
+        if (config.videoEnabled) {
+            startWebcam();
+        } else {
+            stopWebcam();
+        }
         config.save(configFile);
     }
 
@@ -574,6 +631,36 @@ public final class AtomNeoForgeClient {
             api.uiPollState(loopback, 0.05f, voiceLevel, core.hud.micMuted, core.hud.deafened, uiAnimState);
         }
 
+        // 1b) Capture & transmit webcam frame on Atom servers when camera is active
+        if (config.videoEnabled && !cameraHandle.equals(MemorySegment.NULL) && (tickCounter % Math.max(1, 20 / Math.max(1, config.videoMaxFps)) == 0)) {
+            try {
+                if (!api.clientIsVideoPaused(udpClient)) {
+                    int n = api.cameraPollFrame(cameraHandle, camOutW, camOutH, camRgbaScratch, 192 * 144 * 4);
+                    if (n > 0) {
+                        int cw = camOutW.get(ValueLayout.JAVA_INT, 0);
+                        int ch = camOutH.get(ValueLayout.JAVA_INT, 0);
+                        if (api.clientTakeKeyframeRequest(udpClient)) {
+                            api.cameraRequestKeyframe(cameraHandle);
+                        }
+                        int encodedLen = api.videoEncodeRgba(
+                                cameraHandle, cw, ch, camRgbaScratch, n,
+                                System.currentTimeMillis(), speaking, txVideoScratch, 65536);
+                        if (encodedLen > 0) {
+                            api.clientSendVideoFrame(
+                                    udpClient,
+                                    AtomHandshake.VIDEO_CODEC_H264,
+                                    AtomHandshake.SPATIAL_MID,
+                                    AtomHandshake.TEMPORAL_15_FPS,
+                                    true,
+                                    (int) (System.nanoTime() / 1000L),
+                                    txVideoScratch,
+                                    encodedLen);
+                        }
+                    }
+                }
+            } catch (Throwable ignored) {}
+        }
+
         // 2) Poll incoming peer audio frames -> 3D spatial mixer
         if (!loopback.equals(MemorySegment.NULL) && !core.hud.deafened) {
             try {
@@ -683,8 +770,76 @@ public final class AtomNeoForgeClient {
         }
         compatClient = MemorySegment.NULL;
         compatPeerIds.clear();
-        if ("SVC".equals(core.hud.activeProtocol)) {
+        if ("SVC".equals(core.hud.activeProtocol) || "PLASMO".equals(core.hud.activeProtocol)) {
             core.hud.activeProtocol = "NONE";
+        }
+    }
+
+    /** Connects standalone Plasmo Voice v2 compat backend when receiving server ConnectionPacket. */
+    public void onPlasmoPacket(PlasmoV2Payload packet) {
+        if (!nativeReady || core.nativeApi() == null || !compatClient.equals(MemorySegment.NULL) || packet == null || packet.raw() == null) {
+            return;
+        }
+        byte[] raw = packet.raw();
+        try {
+            String host = "127.0.0.1";
+            ServerData data = Minecraft.getInstance().getCurrentServer();
+            if (data != null && data.ip != null && !data.ip.isBlank()) {
+                String r = data.ip.trim();
+                int colon = r.lastIndexOf(':');
+                host = (colon > 0 && !r.contains("]")) ? r.substring(0, colon) : r;
+            }
+            int port = 0;
+            byte[] secret = null;
+            byte[] uuid = new byte[16];
+            var player = Minecraft.getInstance().player;
+            if (player != null) {
+                java.nio.ByteBuffer ub = java.nio.ByteBuffer.allocate(16);
+                ub.putLong(player.getUUID().getMostSignificantBits());
+                ub.putLong(player.getUUID().getLeastSignificantBits());
+                uuid = ub.array();
+            }
+            if (raw.length >= 23) {
+                int ipLen = ((raw[17] & 0xFF) << 8) | (raw[18] & 0xFF);
+                if (19 + ipLen + 4 == raw.length) {
+                    String parsedHost = new String(raw, 19, ipLen, java.nio.charset.StandardCharsets.UTF_8).trim();
+                    int pOff = 19 + ipLen;
+                    int parsedPort = ((raw[pOff] & 0xFF) << 24)
+                            | ((raw[pOff + 1] & 0xFF) << 16)
+                            | ((raw[pOff + 2] & 0xFF) << 8)
+                            | (raw[pOff + 3] & 0xFF);
+                    if (parsedPort > 0 && parsedPort <= 65535) {
+                        port = parsedPort;
+                        secret = java.util.Arrays.copyOfRange(raw, 1, 17);
+                        if (!parsedHost.isEmpty() && !"0.0.0.0".equals(parsedHost) && !"::".equals(parsedHost)) {
+                            host = parsedHost;
+                        }
+                    }
+                }
+            }
+            if (secret == null && raw.length >= 34) {
+                int off = (raw.length == 35) ? 1 : 0;
+                java.nio.ByteBuffer bb = java.nio.ByteBuffer.wrap(raw, off, 34);
+                port = Short.toUnsignedInt(bb.getShort());
+                secret = new byte[16];
+                uuid = new byte[16];
+                bb.get(secret);
+                bb.get(uuid);
+            }
+            if (secret != null && port > 0 && port <= 65535) {
+                ensureLoopback();
+                if (!loopback.equals(MemorySegment.NULL)) {
+                    core.nativeApi().loopbackSetOpusMode(loopback, true);
+                }
+                MemorySegment h = core.nativeApi().compatCreate(1, host, port, uuid, secret);
+                if (!h.equals(MemorySegment.NULL)) {
+                    this.compatClient = h;
+                    core.hud.activeProtocol = "PLASMO";
+                    core.nativeApi().compatSendKeepalive(h);
+                }
+            }
+        } catch (Throwable t) {
+            System.out.println("[Atom NeoForge] Plasmo connect failed: " + t.getMessage());
         }
     }
 

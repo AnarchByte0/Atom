@@ -29,6 +29,19 @@ public final class AtomNeoForgePayloads {
             BiConsumer<GroupSyncPayload, IPayloadContext> onGroupSync,
             BiConsumer<SvcSecretPayload, IPayloadContext> onSvcSecret
     ) {
+        register(event, onHello, onGroupAction, onSessionInit, onPeerKey, onGroupSync, onSvcSecret, null);
+    }
+
+    public static void register(
+            RegisterPayloadHandlersEvent event,
+            BiConsumer<ClientHelloPayload, IPayloadContext> onHello,
+            BiConsumer<GroupActionPayload, IPayloadContext> onGroupAction,
+            BiConsumer<SessionInitPayload, IPayloadContext> onSessionInit,
+            BiConsumer<PeerKeyPayload, IPayloadContext> onPeerKey,
+            BiConsumer<GroupSyncPayload, IPayloadContext> onGroupSync,
+            BiConsumer<SvcSecretPayload, IPayloadContext> onSvcSecret,
+            BiConsumer<PlasmoV2Payload, IPayloadContext> onPlasmoPacket
+    ) {
         PayloadRegistrar registrar = event.registrar("1").optional();
         registrar.playToServer(ClientHelloPayload.TYPE, ClientHelloPayload.CODEC, onHello::accept);
         registrar.playToServer(GroupActionPayload.TYPE, GroupActionPayload.CODEC, onGroupAction::accept);
@@ -38,6 +51,9 @@ public final class AtomNeoForgePayloads {
         if (!net.neoforged.fml.ModList.get().isLoaded("voicechat") && onSvcSecret != null) {
             registrar.playToServer(SvcRequestSecretPayload.TYPE, SvcRequestSecretPayload.CODEC, (p, c) -> {});
             registrar.playToClient(SvcSecretPayload.TYPE, SvcSecretPayload.CODEC, onSvcSecret::accept);
+        }
+        if (!net.neoforged.fml.ModList.get().isLoaded("plasmovoice") && onPlasmoPacket != null) {
+            registrar.playBidirectional(PlasmoV2Payload.TYPE, PlasmoV2Payload.CODEC, onPlasmoPacket::accept);
         }
     }
 
@@ -290,6 +306,24 @@ public final class AtomNeoForgePayloads {
                     String host = buf.readUtf(32767);
                     boolean allowRec = buf.readBoolean();
                     return new SvcSecretPayload(sec, port, uuid, codec, mtu, dist, ka, groups, host, allowRec);
+                }
+        );
+
+        @Override
+        public Type<? extends CustomPacketPayload> type() {
+            return TYPE;
+        }
+    }
+
+    public record PlasmoV2Payload(byte[] raw) implements CustomPacketPayload {
+        public static final Type<PlasmoV2Payload> TYPE =
+                new Type<>(Identifier.fromNamespaceAndPath("plasmo", "voice/v2"));
+        public static final StreamCodec<RegistryFriendlyByteBuf, PlasmoV2Payload> CODEC = StreamCodec.of(
+                (buf, p) -> buf.writeBytes(p.raw() == null ? new byte[0] : p.raw()),
+                buf -> {
+                    byte[] data = new byte[buf.readableBytes()];
+                    buf.readBytes(data);
+                    return new PlasmoV2Payload(data);
                 }
         );
 

@@ -35,13 +35,58 @@ pub fn detect_hw_backend() -> HwVideoBackend {
     }
 }
 
+/// Fast fixed-point BT.601 RGBA -> planar YUV420p converter (zero allocation when `out_yuv` is reused).
+pub fn rgba_to_yuv420_fast(w: u32, h: u32, rgba: &[u8], out_yuv: &mut Vec<u8>) {
+    let w = (w & !1) as usize;
+    let h = (h & !1) as usize;
+    if w == 0 || h == 0 || rgba.len() < w * h * 4 {
+        out_yuv.clear();
+        return;
+    }
+    let y_len = w * h;
+    let uv_len = (w / 2) * (h / 2);
+    out_yuv.clear();
+    out_yuv.resize(y_len + uv_len * 2, 0);
+    let (y_plane, uv_planes) = out_yuv.split_at_mut(y_len);
+    let (u_plane, v_plane) = uv_planes.split_at_mut(uv_len);
+
+    for row in 0..h {
+        let row_off = row * w * 4;
+        let y_off = row * w;
+        for col in 0..w {
+            let p = row_off + col * 4;
+            let r = rgba[p] as i32;
+            let g = rgba[p + 1] as i32;
+            let b = rgba[p + 2] as i32;
+            let y = ((66 * r + 129 * g + 25 * b + 128) >> 8) + 16;
+            y_plane[y_off + col] = y.clamp(16, 235) as u8;
+        }
+        if row % 2 == 0 {
+            let uv_row = (row / 2) * (w / 2);
+            for col in (0..w).step_by(2) {
+                let p = row_off + col * 4;
+                let r = rgba[p] as i32;
+                let g = rgba[p + 1] as i32;
+                let b = rgba[p + 2] as i32;
+                let u = ((-38 * r - 74 * g + 112 * b + 128) >> 8) + 128;
+                let v = ((112 * r - 94 * g - 18 * b + 128) >> 8) + 128;
+                let idx = uv_row + col / 2;
+                u_plane[idx] = u.clamp(16, 240) as u8;
+                v_plane[idx] = v.clamp(16, 240) as u8;
+            }
+        }
+    }
+}
+
 /// Unified video codec pipeline with automatic fallback:
 /// Hardware / AV1 (`Av1Decoder`) -> H.264 (`OpenH264Codec`) -> pure-Rust `CompactYuvCodec`.
 pub struct VideoCodecPipeline {
     backend: HwVideoBackend,
+    detected_hw: HwVideoBackend,
     av1: Av1Decoder,
     h264: OpenH264Codec,
     compact: CompactYuvCodec,
+    yuv_scratch: Vec<u8>,
 }
 
 impl Default for VideoCodecPipeline {
@@ -52,6 +97,7 @@ impl Default for VideoCodecPipeline {
 
 impl VideoCodecPipeline {
     pub fn new() -> Self {
+        let detected_hw = detect_hw_backend();
         let av1 = Av1Decoder::new();
         let h264 = OpenH264Codec::new();
         let backend = if h264.is_encoder_available() {
@@ -61,14 +107,31 @@ impl VideoCodecPipeline {
         };
         Self {
             backend,
+            detected_hw,
             av1,
             h264,
             compact: CompactYuvCodec::new(),
+            yuv_scratch: Vec::new(),
         }
     }
 
     pub fn active_backend(&self) -> HwVideoBackend {
         self.backend
+    }
+
+    pub fn detected_hw_backend(&self) -> HwVideoBackend {
+        self.detected_hw
+    }
+
+    pub fn is_hw_capable(&self) -> bool {
+        matches!(
+            self.detected_hw,
+            HwVideoBackend::VulkanVideo | HwVideoBackend::VideoToolbox
+        )
+    }
+
+    pub fn yuv_scratch_mut(&mut self) -> &mut Vec<u8> {
+        &mut self.yuv_scratch
     }
 
     pub fn is_av1_decode_available(&self) -> bool {
@@ -114,5 +177,11 @@ mod tests {
         let (dw, dh, decoded) = pipe.decode_to_rgba(&pkt).expect("decode");
         assert_eq!((dw, dh), (w, h));
         assert_eq!(decoded.len(), rgba.len());
+
+        let mut yuv = Vec::new();
+        rgba_to_yuv420_fast(w, h, &rgba, &mut yuv);
+        assert_eq!(yuv.len(), (w * h * 3 / 2) as usize);
+        let y_expected = ((66 * 30 + 129 * 180 + 25 * 90 + 128) >> 8) + 16;
+        assert_eq!(yuv[0], y_expected as u8);
     }
 }

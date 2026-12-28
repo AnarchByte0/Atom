@@ -31,7 +31,8 @@ public final class AtomNeoForgeMod {
                 (init, ctx) -> ctx.enqueueWork(() -> client.onSessionInit(init)),
                 (pk, ctx) -> ctx.enqueueWork(() -> client.onPeerKey(pk)),
                 (sync, ctx) -> ctx.enqueueWork(() -> client.onGroupSync(sync)),
-                (secret, ctx) -> ctx.enqueueWork(() -> client.onSvcSecret(secret))
+                (secret, ctx) -> ctx.enqueueWork(() -> client.onSvcSecret(secret)),
+                (plasmo, ctx) -> ctx.enqueueWork(() -> client.onPlasmoPacket(plasmo))
         );
     }
 

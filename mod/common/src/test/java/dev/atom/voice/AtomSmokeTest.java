@@ -314,6 +314,28 @@ public final class AtomSmokeTest {
             }
             mgrSrv.toggleBroadcast(bcUser);
 
+            // Verify /atom screen add|list|remove
+            var screenAdapter = new dev.atom.voice.server.AtomServerCommands.PlatformAdapter() {
+                @Override public java.util.UUID senderUuid() { return bcUser; }
+                @Override public String senderName() { return "Admin"; }
+                @Override public boolean isAdmin() { return true; }
+                @Override public double[] senderPosition() { return new double[]{10, 64, 20}; }
+                @Override public java.util.UUID findOnlinePlayerUuid(String name) { return null; }
+                @Override public String findOnlinePlayerName(java.util.UUID uuid) { return null; }
+                @Override public void sendFeedback(String message, boolean broadcastToOps) {}
+                @Override public void sendError(String message) { throw new AssertionError("Unexpected screen error: " + message); }
+                @Override public void sendToPlayer(java.util.UUID playerUuid, String message) {}
+            };
+            if (!dev.atom.voice.server.AtomServerCommands.execute(mgrSrv, screenAdapter, new String[]{"screen", "add", "stage", "6", "3.5"})
+                    || mgrSrv.listWorldScreens().size() != 1) {
+                throw new AssertionError("/atom screen add failed");
+            }
+            if (!dev.atom.voice.server.AtomServerCommands.execute(mgrSrv, screenAdapter, new String[]{"screen", "list"})
+                    || !dev.atom.voice.server.AtomServerCommands.execute(mgrSrv, screenAdapter, new String[]{"screen", "remove", "stage"})
+                    || !mgrSrv.listWorldScreens().isEmpty()) {
+                throw new AssertionError("/atom screen list/remove failed");
+            }
+
             if (!"NONE".equals(dev.atom.voice.api.AtomVoiceClientApi.activeProtocol())) {
                 throw new AssertionError("Expected unbound AtomVoiceClientApi protocol NONE");
             }
