@@ -318,7 +318,7 @@ public final class CompatPayloads {
 
     public record SvcJoinGroupPayload(UUID groupId, String password) implements CustomPacketPayload {
         public static final Type<SvcJoinGroupPayload> TYPE =
-                new Type<>(Identifier.fromNamespaceAndPath("voicechat", "join_group"));
+                new Type<>(Identifier.fromNamespaceAndPath("voicechat", "set_group"));
         public static final StreamCodec<RegistryFriendlyByteBuf, SvcJoinGroupPayload> CODEC = StreamCodec.of(
                 (buf, p) -> {
                     buf.writeUUID(p.groupId);
@@ -353,21 +353,32 @@ public final class CompatPayloads {
     }
 
     public record SvcPlayerState(boolean disabled, boolean disconnected, UUID uuid, String name, UUID group) {
+        private static final int FLAG_MUTED = 1 << 0;
+        private static final int FLAG_FORCE_MUTED = 1 << 1;
+        private static final int FLAG_DISABLED = 1 << 2;
+        private static final int FLAG_FORCE_DISABLED = 1 << 3;
+        private static final int FLAG_DISCONNECTED = 1 << 4;
+        private static final int FLAG_HAS_GROUP = 1 << 5;
+
         public static SvcPlayerState read(RegistryFriendlyByteBuf buf) {
-            boolean disabled = buf.readBoolean();
-            boolean disconnected = buf.readBoolean();
+            byte flags = buf.readByte();
+            boolean disabled = (flags & (FLAG_DISABLED | FLAG_FORCE_DISABLED)) != 0;
+            boolean disconnected = (flags & FLAG_DISCONNECTED) != 0;
+            boolean hasGroup = (flags & FLAG_HAS_GROUP) != 0;
             UUID uuid = buf.readUUID();
-            String name = buf.readUtf(32767);
-            UUID group = buf.readBoolean() ? buf.readUUID() : null;
+            String name = buf.readUtf(256);
+            UUID group = hasGroup ? buf.readUUID() : null;
             return new SvcPlayerState(disabled, disconnected, uuid, name, group);
         }
 
         public static void write(RegistryFriendlyByteBuf buf, SvcPlayerState st) {
-            buf.writeBoolean(st.disabled);
-            buf.writeBoolean(st.disconnected);
+            byte flags = 0;
+            if (st.disabled) flags |= FLAG_DISABLED;
+            if (st.disconnected) flags |= FLAG_DISCONNECTED;
+            if (st.group != null) flags |= FLAG_HAS_GROUP;
+            buf.writeByte(flags);
             buf.writeUUID(st.uuid);
-            buf.writeUtf(st.name == null ? "" : st.name, 32767);
-            buf.writeBoolean(st.group != null);
+            buf.writeUtf(st.name == null ? "" : st.name, 256);
             if (st.group != null) {
                 buf.writeUUID(st.group);
             }
@@ -376,7 +387,7 @@ public final class CompatPayloads {
 
     public record SvcPlayerStatePayload(SvcPlayerState state) implements CustomPacketPayload {
         public static final Type<SvcPlayerStatePayload> TYPE =
-                new Type<>(Identifier.fromNamespaceAndPath("voicechat", "player_state"));
+                new Type<>(Identifier.fromNamespaceAndPath("voicechat", "state"));
         public static final StreamCodec<RegistryFriendlyByteBuf, SvcPlayerStatePayload> CODEC = StreamCodec.of(
                 (buf, p) -> SvcPlayerState.write(buf, p.state),
                 buf -> new SvcPlayerStatePayload(SvcPlayerState.read(buf))
@@ -390,7 +401,7 @@ public final class CompatPayloads {
 
     public record SvcPlayerStatesPayload(List<SvcPlayerState> states) implements CustomPacketPayload {
         public static final Type<SvcPlayerStatesPayload> TYPE =
-                new Type<>(Identifier.fromNamespaceAndPath("voicechat", "player_states"));
+                new Type<>(Identifier.fromNamespaceAndPath("voicechat", "states"));
         public static final StreamCodec<RegistryFriendlyByteBuf, SvcPlayerStatesPayload> CODEC = StreamCodec.of(
                 (buf, p) -> {
                     buf.writeInt(p.states.size());
