@@ -41,6 +41,11 @@ pub const fn nvencapi_struct_version(struct_ver: u32, major: u32, minor: u32) ->
     nvencapi_version(major, minor) | (struct_ver << 16) | (0x7 << 28)
 }
 
+#[inline]
+pub const fn nvencapi_struct_version_ext(struct_ver: u32, major: u32, minor: u32) -> u32 {
+    nvencapi_struct_version(struct_ver, major, minor) | (1u32 << 31)
+}
+
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct NvEncGuid {
@@ -111,10 +116,12 @@ pub struct NvEncInitializeParams {
     pub encode_config: *mut c_void,
     pub max_encode_width: u32,
     pub max_encode_height: u32,
-    pub max_me_hint_counts_per_block: [u32; 2],
+    pub max_me_hint_counts_per_block: [u32; 8],
     pub tuning_info: u32,
     pub buffer_format: u32,
-    pub reserved1: [u32; 287],
+    pub num_state_buffers: u32,
+    pub output_stats_level: u32,
+    pub reserved1: [u32; 284],
     pub reserved2: [*mut c_void; 64],
 }
 
@@ -139,10 +146,12 @@ impl NvEncInitializeParams {
             encode_config: ptr::null_mut(),
             max_encode_width: width,
             max_encode_height: height,
-            max_me_hint_counts_per_block: [0; 2],
+            max_me_hint_counts_per_block: [0; 8],
             tuning_info: NV_ENC_TUNING_INFO_ULTRA_LOW_LATENCY,
             buffer_format: 0,
-            reserved1: [0u32; 287],
+            num_state_buffers: 0,
+            output_stats_level: 0,
+            reserved1: [0u32; 284],
             reserved2: [ptr::null_mut(); 64],
         }
     }
@@ -206,7 +215,7 @@ pub struct NvEncPicParams {
     pub picture_struct: u32,
     pub picture_type: u32,
     pub codec_pic_params: [u8; 1024],
-    pub reserved_bytes: [u8; 1024],
+    pub reserved_bytes: [u8; 2048],
 }
 
 #[repr(C)]
@@ -215,19 +224,32 @@ pub struct NvEncLockBitstream {
     pub flags: u32,
     pub output_bitstream: *mut c_void,
     pub slice_offsets: *mut u32,
+    pub frame_idx: u32,
+    pub hw_encode_status: u32,
+    pub num_slices: u32,
     pub bitstream_size_in_bytes: u32,
     pub output_time_stamp: u64,
     pub output_duration: u64,
     pub bitstream_buffer_ptr: *mut c_void,
     pub picture_type: u32,
-    pub num_slices: u32,
+    pub picture_struct: u32,
     pub frame_avg_qp: u32,
-    pub frame_idx: u32,
-    pub hw_encode_status: u32,
-    pub output_stats: u32,
+    pub frame_satd: u32,
+    pub ltr_frame_idx: u32,
+    pub ltr_frame_bitmap: u32,
+    pub temporal_id: u32,
+    pub intra_mb_count: u32,
+    pub inter_mb_count: u32,
+    pub average_mv_x: i32,
+    pub average_mv_y: i32,
+    pub alpha_layer_size_in_bytes: u32,
+    pub output_stats_ptr_size: u32,
+    pub reserved: u32,
     pub output_stats_ptr: *mut c_void,
-    pub reserved_int: [u32; 218],
-    pub reserved_ptr: [*mut c_void; 63],
+    pub frame_idx_display: u32,
+    pub reserved1: [u32; 219],
+    pub reserved2: [*mut c_void; 63],
+    pub reserved_internal: [u32; 8],
 }
 
 #[repr(C)]
@@ -235,7 +257,7 @@ pub struct NvEncPresetConfig {
     pub version: u32,
     pub reserved: u32,
     pub preset_cfg: [u8; 4096],
-    pub reserved1: [u32; 255],
+    pub reserved1: [u32; 256],
     pub reserved2: [*mut c_void; 64],
 }
 
@@ -496,24 +518,24 @@ impl NvencHardwareEncoder {
         }
 
         let mut init_params = NvEncInitializeParams::new(
-            nvencapi_struct_version(7, info.active_major, info.active_minor),
+            nvencapi_struct_version_ext(7, info.active_major, info.active_minor),
             width,
             height,
             fps,
         );
         let mut preset_cfg = NvEncPresetConfig {
-            version: nvencapi_struct_version(5, info.active_major, info.active_minor),
+            version: nvencapi_struct_version_ext(5, info.active_major, info.active_minor),
             reserved: 0,
             preset_cfg: [0u8; 4096],
-            reserved1: [0u32; 255],
+            reserved1: [0u32; 256],
             reserved2: [ptr::null_mut(); 64],
         };
         let mut got_preset = false;
         if let Some(get_preset_ex) = fns.nv_enc_get_encode_preset_config_ex {
-            let cfg_ver = nvencapi_struct_version(8, info.active_major, info.active_minor);
-            for pv in [5u32, 4, 1] {
-                preset_cfg.version = nvencapi_struct_version(pv, info.active_major, info.active_minor);
-                preset_cfg.preset_cfg[0..4].copy_from_slice(&cfg_ver.to_ne_bytes());
+            let cfg_ver = nvencapi_struct_version_ext(9, info.active_major, info.active_minor);
+            for (pv, cv) in [(5u32, cfg_ver), (5, nvencapi_struct_version_ext(8, info.active_major, info.active_minor)), (4, nvencapi_struct_version_ext(7, info.active_major, info.active_minor))] {
+                preset_cfg.version = nvencapi_struct_version_ext(pv, info.active_major, info.active_minor);
+                preset_cfg.preset_cfg[0..4].copy_from_slice(&cv.to_ne_bytes());
                 let prc = unsafe {
                     get_preset_ex(
                         encoder,
@@ -547,6 +569,23 @@ impl NvencHardwareEncoder {
         }
         let rc = unsafe { init_fn(encoder, &mut init_params) };
         if rc != NV_ENC_SUCCESS {
+            #[cfg(test)]
+            {
+                let msg = fns
+                    .nv_enc_get_last_error_string
+                    .and_then(|f| unsafe {
+                        let p = f(encoder);
+                        if p.is_null() {
+                            None
+                        } else {
+                            Some(std::ffi::CStr::from_ptr(p).to_string_lossy().into_owned())
+                        }
+                    })
+                    .unwrap_or_default();
+                eprintln!(
+                    "[nvenc_native] nvEncInitializeEncoder rc={rc} got_preset={got_preset} err={msg:?}"
+                );
+            }
             if let Some(destroy_fn) = fns.nv_enc_destroy_encoder {
                 unsafe { let _ = destroy_fn(encoder); }
             }
@@ -632,7 +671,7 @@ impl NvencHardwareEncoder {
             let tex = tex?;
 
             let mut reg = NvEncRegisterResource {
-                version: nvencapi_struct_version(4, self.info.active_major, self.info.active_minor),
+                version: nvencapi_struct_version(5, self.info.active_major, self.info.active_minor),
                 resource_type: NV_ENC_INPUT_RESOURCE_TYPE_DIRECTX,
                 width: w,
                 height: h,
@@ -671,7 +710,7 @@ impl NvencHardwareEncoder {
                 0
             };
             let mut pic = NvEncPicParams {
-                version: nvencapi_struct_version(6, self.info.active_major, self.info.active_minor),
+                version: nvencapi_struct_version_ext(7, self.info.active_major, self.info.active_minor),
                 input_width: w,
                 input_height: h,
                 input_pitch: w,
@@ -686,7 +725,7 @@ impl NvencHardwareEncoder {
                 picture_struct: NV_ENC_PIC_STRUCT_FRAME,
                 picture_type: 0,
                 codec_pic_params: [0u8; 1024],
-                reserved_bytes: [0u8; 1024],
+                reserved_bytes: [0u8; 2048],
             };
             self.frame_idx += 1;
 
@@ -694,23 +733,36 @@ impl NvencHardwareEncoder {
             let mut output = None;
             if enc_rc == NV_ENC_SUCCESS {
                 let mut lock = NvEncLockBitstream {
-                    version: nvencapi_struct_version(1, self.info.active_major, self.info.active_minor),
+                    version: nvencapi_struct_version_ext(2, self.info.active_major, self.info.active_minor),
                     flags: 0,
                     output_bitstream: self.bitstream_buf,
                     slice_offsets: ptr::null_mut(),
+                    frame_idx: 0,
+                    hw_encode_status: 0,
+                    num_slices: 0,
                     bitstream_size_in_bytes: 0,
                     output_time_stamp: 0,
                     output_duration: 0,
                     bitstream_buffer_ptr: ptr::null_mut(),
                     picture_type: 0,
-                    num_slices: 0,
+                    picture_struct: 0,
                     frame_avg_qp: 0,
-                    frame_idx: 0,
-                    hw_encode_status: 0,
-                    output_stats: 0,
+                    frame_satd: 0,
+                    ltr_frame_idx: 0,
+                    ltr_frame_bitmap: 0,
+                    temporal_id: 0,
+                    intra_mb_count: 0,
+                    inter_mb_count: 0,
+                    average_mv_x: 0,
+                    average_mv_y: 0,
+                    alpha_layer_size_in_bytes: 0,
+                    output_stats_ptr_size: 0,
+                    reserved: 0,
                     output_stats_ptr: ptr::null_mut(),
-                    reserved_int: [0; 218],
-                    reserved_ptr: [ptr::null_mut(); 63],
+                    frame_idx_display: 0,
+                    reserved1: [0; 219],
+                    reserved2: [ptr::null_mut(); 63],
+                    reserved_internal: [0; 8],
                 };
                 if lock_fn(self.encoder, &mut lock) == NV_ENC_SUCCESS
                     && !lock.bitstream_buffer_ptr.is_null()
@@ -777,10 +829,28 @@ mod tests {
             px.copy_from_slice(&[35, 165, 225, 255]);
         }
         let Some(pkt) = enc.encode_rgba(256, 144, &rgba) else {
-            eprintln!("[nvenc_native] nvEncEncodePicture returned None on driver {}.{}", enc.driver_info().active_major, enc.driver_info().active_minor);
-            return;
+            panic!(
+                "nvEncEncodePicture returned None on driver {}.{}",
+                enc.driver_info().active_major,
+                enc.driver_info().active_minor
+            );
         };
-        assert!(!pkt.is_empty());
-        eprintln!("[nvenc_native] REAL GPU NVENC H.264 encoded 256x144 frame: {} bytes!", pkt.len());
+        assert!(
+            pkt.starts_with(&[0, 0, 0, 1]) || pkt.starts_with(&[0, 0, 1]),
+            "expected Annex-B start code, got {:?}",
+            &pkt[..pkt.len().min(8)]
+        );
+        let mut dec = crate::codec::OpenH264Codec::new();
+        let (dw, dh, decoded_rgba) = dec
+            .decode_to_rgba(&pkt)
+            .expect("OpenH264 must decode GPU NVENC H.264 Annex-B IDR frame");
+        assert_eq!((dw, dh), (256, 144));
+        assert_eq!(decoded_rgba.len(), 256 * 144 * 4);
+        eprintln!(
+            "[nvenc_native] REAL GPU NVENC H.264 encoded 256x144 frame: {} bytes -> decoded back to {}x{} RGBA!",
+            pkt.len(),
+            dw,
+            dh
+        );
     }
 }
