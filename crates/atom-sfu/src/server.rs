@@ -1692,11 +1692,34 @@ mod tests {
             out.extend_from_slice(&ct);
             out
         };
-        // Real SVC 2.6.x AuthenticatePacket has an empty body: `[5]`.
-        let auth = vec![crate::svc_bridge::SVC_PKT_AUTHENTICATE];
-        svc_sock.send(&seal_svc_c2s(&auth, 1)).await.unwrap();
+        // Test BOTH real SVC 2.6.28 33-byte AuthenticatePacket `[5 | uuid | secret]`
+        // and compat >= 19 empty-body AuthenticatePacket `[5]`.
+        let mut auth_v26 = vec![crate::svc_bridge::SVC_PKT_AUTHENTICATE];
+        auth_v26.extend_from_slice(&svc_uuid);
+        auth_v26.extend_from_slice(&svc_secret);
+        svc_sock.send(&seal_svc_c2s(&auth_v26, 1)).await.unwrap();
         let mut buf = [0u8; 2048];
         use aes_gcm::aead::Aead;
+        let auth_pt_v26 = loop {
+            let n = tokio::time::timeout(Duration::from_secs(2), svc_sock.recv(&mut buf))
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(buf[0], crate::svc_bridge::SVC_MAGIC);
+            let enc_len = buf[1] as usize;
+            let iv: [u8; 12] = buf[2..14].try_into().unwrap();
+            let pt = svc_cipher
+                .decrypt(&aes_gcm::Nonce::from(iv), &buf[14..2 + enc_len])
+                .unwrap();
+            if pt.first() == Some(&crate::svc_bridge::SVC_PKT_AUTHENTICATE_ACK) {
+                break pt;
+            }
+            let _ = n;
+        };
+        assert_eq!(auth_pt_v26, vec![crate::svc_bridge::SVC_PKT_AUTHENTICATE_ACK]);
+
+        let auth = vec![crate::svc_bridge::SVC_PKT_AUTHENTICATE];
+        svc_sock.send(&seal_svc_c2s(&auth, 2)).await.unwrap();
         let auth_pt = loop {
             let n = tokio::time::timeout(Duration::from_secs(2), svc_sock.recv(&mut buf))
                 .await

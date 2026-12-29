@@ -220,8 +220,9 @@ public final class AtomFabricServerMod implements ModInitializer {
         var res = sessions.onSvcRequestSecret(uuid, player.getName().getString(), req.compatibilityVersion());
         if (res == null) return;
         if (ServerPlayNetworking.canSend(player, SvcSecretPayload.TYPE)) {
+            UUID connId = req.compatibilityVersion() >= 19 ? uuid : null;
             ServerPlayNetworking.send(player, new SvcSecretPayload(
-                    res.secret(), uuid, res.udpPort(), uuid, (byte) 0, 1024,
+                    res.secret(), connId, res.udpPort(), uuid, (byte) 0, 1024,
                     res.maxVoiceDistance(), 1000, false, res.udpHost() == null ? "" : res.udpHost(), res.allowRecording()));
         }
         PeerKeyPayload announce = PeerKeyPayload.fromCore(res.announceToAtomPeers());

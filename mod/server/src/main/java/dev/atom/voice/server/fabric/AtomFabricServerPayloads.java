@@ -62,7 +62,9 @@ public final class AtomFabricServerPayloads {
         public static final StreamCodec<RegistryFriendlyByteBuf, SvcSecretPayload> CODEC = StreamCodec.of(
                 (buf, p) -> {
                     buf.writeBytes(p.secret(), 0, 16);
-                    buf.writeUUID(p.connectionId());
+                    if (p.connectionId() != null) {
+                        buf.writeUUID(p.connectionId());
+                    }
                     buf.writeInt(p.serverPort());
                     buf.writeUUID(p.playerUuid());
                     buf.writeByte(p.codec());
@@ -76,7 +78,7 @@ public final class AtomFabricServerPayloads {
                 buf -> {
                     byte[] sec = new byte[16];
                     buf.readBytes(sec);
-                    return new SvcSecretPayload(sec, buf.readUUID(), buf.readInt(), buf.readUUID(), buf.readByte(), buf.readInt(),
+                    return new SvcSecretPayload(sec, null, buf.readInt(), buf.readUUID(), buf.readByte(), buf.readInt(),
                             buf.readDouble(), buf.readInt(), buf.readBoolean(), buf.readUtf(32767), buf.readBoolean());
                 }
         );
