@@ -221,5 +221,9 @@
     "Енкодер: AV1":  "Encoder: AV1",
     "Енкодер: H.264":  "Encoder: H.264",
     "Декодер: AV1":  "Decoder: AV1",
-    "Декодер: H.264":  "Decoder: H.264"
+    "Декодер: H.264":  "Decoder: H.264",
+    "Вимкнено":  "Deaktiveret",
+    "Вимкнути все відео":  "Deaktivér al video",
+    "Кодек: AV1":  "Codec: AV1",
+    "Кодек: H.264":  "Codec: H.264"
 }
