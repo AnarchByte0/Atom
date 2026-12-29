@@ -77,9 +77,6 @@ pub fn detect_hw_backend() -> HwVideoBackend {
         if crate::hw_vendors::probe_amd_amf().is_some() {
             return HwVideoBackend::AmdAmf;
         }
-        if crate::hw_vendors::probe_intel_qsv().is_some() {
-            return HwVideoBackend::IntelQsv;
-        }
     }
     #[cfg(target_os = "linux")]
     {
@@ -293,20 +290,12 @@ impl VideoCodecPipeline {
             None
         };
         #[cfg(target_os = "windows")]
-        let qsv_enc = if nvenc.is_none() && amf_enc.is_none() {
-            crate::qsv_hw::QsvHardwareEncoder::new(192, 144, 15, 240_000)
-        } else {
-            None
-        };
+        let qsv_enc: Option<crate::qsv_hw::QsvHardwareEncoder> = None;
         #[cfg(target_os = "windows")]
-        let (mf_enc, mf_dec) = (
-            if nvenc.is_none() && amf_enc.is_none() && qsv_enc.is_none() {
-                crate::mf_hw::MfHwH264Encoder::new(192, 144, 15, 240_000)
-            } else {
-                None
-            },
-            crate::mf_hw::MfHwH264Decoder::new(),
-        );
+        let (mf_enc, mf_dec): (
+            Option<crate::mf_hw::MfHwH264Encoder>,
+            Option<crate::mf_hw::MfHwH264Decoder>,
+        ) = (None, None);
         #[cfg(target_os = "linux")]
         let linux_nvenc = crate::linux_hw::LinuxNvencEncoder::new();
         #[cfg(target_os = "linux")]

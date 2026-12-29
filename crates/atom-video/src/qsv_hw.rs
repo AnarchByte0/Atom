@@ -93,7 +93,9 @@ struct MfxVideoParam {
 
 #[repr(C)]
 struct MfxFrameData {
-    reserved: [u32; 8],
+    ext_param: *mut *mut c_void,
+    num_ext_param: u16,
+    reserved: [u16; 9],
     mem_type: u16,
     pitch_high: u16,
     time_stamp: u64,
@@ -353,7 +355,9 @@ impl QsvHardwareEncoder {
                 reserved2: 0,
             },
             data: MfxFrameData {
-                reserved: [0; 8],
+                ext_param: ptr::null_mut(),
+                num_ext_param: 0,
+                reserved: [0; 9],
                 mem_type: 0,
                 pitch_high: 0,
                 time_stamp: 0,

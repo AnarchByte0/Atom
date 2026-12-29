@@ -35,7 +35,7 @@ impl Default for SfuConfig {
             max_speakers_per_viewer: 12,
             high_px_threshold: 120,
             mid_px_threshold: 56,
-            max_player_bitrate_kbps: 400,
+            max_player_bitrate_kbps: 1200,
             max_server_bitrate_mbps: 50,
         }
     }

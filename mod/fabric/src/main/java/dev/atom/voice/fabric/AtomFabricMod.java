@@ -660,6 +660,24 @@ public final class AtomFabricMod implements ClientModInitializer {
         return res;
     }
 
+    private void sendCameraOffSignal() {
+        if (client == null || client.nativeApi() == null || udpClientHandle.equals(MemorySegment.NULL)) return;
+        try {
+            byte[] sig = RemoteVideoManager.CAMERA_OFF_SENTINEL;
+            MemorySegment.copy(sig, 0, txVideoScratch, ValueLayout.JAVA_BYTE, 0L, sig.length);
+            int tsUs = (int) (System.nanoTime() / 1000L);
+            for (int i = 0; i < 2; i++) {
+                client.nativeApi().clientSendVideoFrame(
+                        udpClientHandle,
+                        AtomHandshake.VIDEO_CODEC_H264,
+                        AtomHandshake.SPATIAL_LOW,
+                        AtomHandshake.TEMPORAL_7_5_FPS,
+                        true, tsUs, txVideoScratch, sig.length
+                );
+            }
+        } catch (Throwable ignored) {}
+    }
+
     public void setCameraEnabled(boolean enabled) {
         config.videoEnabled = enabled;
         client.hud.cameraEnabled = enabled;
@@ -671,6 +689,7 @@ public final class AtomFabricMod implements ClientModInitializer {
             }
         } else {
             stopWebcamSafely();
+            sendCameraOffSignal();
             if (enabled && !nativeReady) {
                 lastError = "Rust engine offline";
             }
@@ -1970,6 +1989,7 @@ public final class AtomFabricMod implements ClientModInitializer {
         float listenerYaw = mc.player.getYRot();
         float listenerPitch = mc.player.getXRot();
         long tick = ++acousticTick;
+        boolean sendVis = (tickCounter % 4 == 0);
         // Compat mode uses SVC packet radii (see per-peer volume below);
         // maxDist only drives the native Atom SFU attenuation curve.
         boolean compatMode = !compatClientHandle.equals(MemorySegment.NULL);
@@ -2082,7 +2102,7 @@ public final class AtomFabricMod implements ClientModInitializer {
                 if (!loopbackHandle.equals(MemorySegment.NULL)) {
                     api.loopbackSetPeerSpatial3d(loopbackHandle, senderId, vol, pan, frontDot, elevDot, occlusion, peerRoom);
                 }
-                if (!udpClientHandle.equals(MemorySegment.NULL)) {
+                if (sendVis && !udpClientHandle.equals(MemorySegment.NULL)) {
                     // Report actual distance + own audio cutoff so the SFU can skip
                     // fan-out to viewers who cannot hear this sender anyway. When the
                     // user disabled distance reporting (Advanced tab), send legacy
@@ -2117,7 +2137,7 @@ public final class AtomFabricMod implements ClientModInitializer {
                                 : 0f;
                         api.loopbackSetPeerSpatial3d(loopbackHandle, sid, vol, 0f, 1f, 0f, 0f, 0f);
                     }
-                    if (!inGroup && !udpClientHandle.equals(MemorySegment.NULL)) {
+                    if (sendVis && !inGroup && !udpClientHandle.equals(MemorySegment.NULL)) {
                         api.clientSendVisibility(udpClientHandle, sid, 0, 255, 0, Integer.MAX_VALUE, maxDistMm);
                     }
                 } catch (Throwable ignored) {}

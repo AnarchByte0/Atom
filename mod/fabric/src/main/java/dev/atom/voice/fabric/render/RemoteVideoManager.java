@@ -18,7 +18,14 @@ import java.util.concurrent.ConcurrentHashMap;
  * Manages per-remote-player `DynamicTexture` video frames decoded from incoming UDP packets.
  */
 public final class RemoteVideoManager {
-    private static final long STALE_TIMEOUT_MS = 2500L;
+    /** 4-byte UDP video sentinel emitted when a sender explicitly turns their camera off. */
+    public static final byte[] CAMERA_OFF_SENTINEL = new byte[] { 'A', 'T', 'O', 0 };
+
+    public static boolean isCameraOffSentinel(byte[] data) {
+        return data != null && data.length == 4
+                && data[0] == 'A' && data[1] == 'T' && data[2] == 'O' && data[3] == 0;
+    }
+
     private static final java.util.concurrent.atomic.AtomicLong LAST_ERROR_LOG_MS =
             new java.util.concurrent.atomic.AtomicLong(0L);
     private static final int MAX_DECODE_PIXELS = 256 * 256 * 4;
@@ -89,6 +96,23 @@ public final class RemoteVideoManager {
         senderByUuid.put(uuid, senderId);
     }
 
+    public void clearPeerVideo(AtomNative api, int senderId) {
+        if (api != null) {
+            try { api.videoRemoveDecoder(senderId); } catch (Throwable ignored) {}
+        }
+        PeerVideo pv = peersBySender.get(senderId);
+        if (pv != null) {
+            peerByEntityId.values().removeIf(v -> v == pv);
+            if (pv.texture != null) {
+                try { pv.texture.close(); } catch (Throwable ignored) {}
+                pv.texture = null;
+            }
+            pv.texW = 0;
+            pv.texH = 0;
+            pv.lastFrameMs = 0L;
+        }
+    }
+
     public void removePeer(int senderId) {
         AtomNative api = lastApi;
         if (api != null) {
@@ -138,6 +162,10 @@ public final class RemoteVideoManager {
     public void onEncodedFrame(AtomNative api, int senderId, byte[] encoded) {
         PeerVideo pv = peersBySender.get(senderId);
         if (pv == null || api == null || encoded == null || encoded.length == 0) return;
+        if (isCameraOffSentinel(encoded)) {
+            clearPeerVideo(api, senderId);
+            return;
+        }
         this.lastApi = api;
         long now = System.currentTimeMillis();
         long minIntervalMs = 0L;
@@ -148,33 +176,35 @@ public final class RemoteVideoManager {
         } else if (pv.lastDistSq > LOD_MID_DIST_SQ) {
             minIntervalMs = LOD_MID_INTERVAL_MS;
         }
-        if (minIntervalMs > 0L && (now - pv.lastUploadMs) < minIntervalMs) {
-            return;
-        }
+        boolean shouldUpload = (minIntervalMs == 0L) || (now - pv.lastUploadMs >= minIntervalMs);
         try {
             // Fast path: Rust decodes straight to packed little-endian ABGR in off-heap MemorySegment
             // (zero Java YUV420p->ABGR math, zero intermediate heap byte[] copy).
+            // Always decode incoming frames so H.264/AV1 reference frames and IDR keyframes are never dropped;
+            // only throttle GPU texture uploads for far / off-screen peers.
             int abgrBytes = api.videoDecodeAbgrForPeer(senderId, encoded, outW, outH, rgbaBuf, MAX_DECODE_PIXELS);
             if (abgrBytes > 0) {
                 int w = outW.get(ValueLayout.JAVA_INT, 0);
                 int h = outH.get(ValueLayout.JAVA_INT, 0);
                 int byteLen = w * h * 4;
                 if (w > 0 && h > 0 && byteLen <= abgrBytes) {
-                    ensureTexture(pv, senderId, w, h);
-                    NativeImage img = pv.texture.pixels();
-                    if (img != null) {
-                        if (!McCompat.copyAbgrToNativeImage(img, rgbaBuf, byteLen)) {
-                            long off = 0L;
-                            for (int y = 0; y < h; y++) {
-                                for (int x = 0; x < w; x++) {
-                                    img.setPixelABGR(x, y, rgbaBuf.get(ValueLayout.JAVA_INT_UNALIGNED, off));
-                                    off += 4L;
+                    pv.lastFrameMs = now;
+                    if (shouldUpload || pv.texture == null) {
+                        ensureTexture(pv, senderId, w, h);
+                        NativeImage img = pv.texture.pixels();
+                        if (img != null) {
+                            if (!McCompat.copyAbgrToNativeImage(img, rgbaBuf, byteLen)) {
+                                long off = 0L;
+                                for (int y = 0; y < h; y++) {
+                                    for (int x = 0; x < w; x++) {
+                                        img.setPixelABGR(x, y, rgbaBuf.get(ValueLayout.JAVA_INT_UNALIGNED, off));
+                                        off += 4L;
+                                    }
                                 }
                             }
+                            pv.texture.upload();
+                            pv.lastUploadMs = now;
                         }
-                        pv.texture.upload();
-                        pv.lastFrameMs = now;
-                        pv.lastUploadMs = now;
                     }
                     return;
                 }
@@ -191,9 +221,12 @@ public final class RemoteVideoManager {
                 int ch = (h + 1) / 2;
                 int expectedYuv = w * h + cw * ch * 2;
                 if (w > 0 && h > 0 && yuvBytes >= expectedYuv) {
-                    MemorySegment.copy(yuvBuf, ValueLayout.JAVA_BYTE, 0, yuvScratch, 0, expectedYuv);
-                    uploadYuv420(pv, senderId, w, h, cw, ch, yuvScratch);
-                    pv.lastUploadMs = now;
+                    pv.lastFrameMs = now;
+                    if (shouldUpload || pv.texture == null) {
+                        MemorySegment.copy(yuvBuf, ValueLayout.JAVA_BYTE, 0, yuvScratch, 0, expectedYuv);
+                        uploadYuv420(pv, senderId, w, h, cw, ch, yuvScratch);
+                        pv.lastUploadMs = now;
+                    }
                     return;
                 }
             }
@@ -206,21 +239,23 @@ public final class RemoteVideoManager {
             int byteLen = w * h * 4;
             if (w <= 0 || h <= 0 || byteLen > bytes) return;
 
-            ensureTexture(pv, senderId, w, h);
-            NativeImage img = pv.texture.pixels();
-            if (img == null) return;
-            if (!McCompat.copyAbgrToNativeImage(img, rgbaBuf, byteLen)) {
-                long off = 0L;
-                for (int y = 0; y < h; y++) {
-                    for (int x = 0; x < w; x++) {
-                        img.setPixelABGR(x, y, rgbaBuf.get(ValueLayout.JAVA_INT_UNALIGNED, off));
-                        off += 4L;
+            pv.lastFrameMs = now;
+            if (shouldUpload || pv.texture == null) {
+                ensureTexture(pv, senderId, w, h);
+                NativeImage img = pv.texture.pixels();
+                if (img == null) return;
+                if (!McCompat.copyAbgrToNativeImage(img, rgbaBuf, byteLen)) {
+                    long off = 0L;
+                    for (int y = 0; y < h; y++) {
+                        for (int x = 0; x < w; x++) {
+                            img.setPixelABGR(x, y, rgbaBuf.get(ValueLayout.JAVA_INT_UNALIGNED, off));
+                            off += 4L;
+                        }
                     }
                 }
+                pv.texture.upload();
+                pv.lastUploadMs = now;
             }
-            pv.texture.upload();
-            pv.lastFrameMs = now;
-            pv.lastUploadMs = now;
         } catch (Throwable t) {
             long nowMs = System.currentTimeMillis();
             long lastLog = LAST_ERROR_LOG_MS.get();
@@ -304,9 +339,7 @@ public final class RemoteVideoManager {
                 }
             }
             if (cached != null) {
-                long now = System.currentTimeMillis();
-                if (now - cached.lastFrameMs > STALE_TIMEOUT_MS) return null;
-                cached.lastRenderedMs = now;
+                cached.lastRenderedMs = System.currentTimeMillis();
                 return cached.textureId;
             }
         }
@@ -319,7 +352,6 @@ public final class RemoteVideoManager {
         if (pv == null || pv.texture == null) return null;
         pv.lastRenderedMs = System.currentTimeMillis();
         peerByEntityId.put(entityId, pv);
-        if (System.currentTimeMillis() - pv.lastFrameMs > STALE_TIMEOUT_MS) return null;
         return pv.textureId;
     }
 }

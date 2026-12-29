@@ -31,8 +31,9 @@ use windows::Win32::Media::MediaFoundation::{
     MFT_ENUM_FLAG_SYNCMFT, MFT_MESSAGE_NOTIFY_BEGIN_STREAMING,
     MFT_MESSAGE_NOTIFY_START_OF_STREAM, MFT_MESSAGE_SET_D3D_MANAGER, MFT_OUTPUT_DATA_BUFFER,
     MFT_OUTPUT_STREAM_PROVIDES_SAMPLES, MFT_REGISTER_TYPE_INFO,
-    MEDIA_EVENT_GENERATOR_GET_EVENT_FLAGS, MF_E_TRANSFORM_NEED_MORE_INPUT,
-    MF_E_TRANSFORM_STREAM_CHANGE, MF_MT_AVG_BITRATE, MF_MT_FRAME_RATE, MF_MT_FRAME_SIZE,
+    MF_E_TRANSFORM_NEED_MORE_INPUT,
+    MF_E_TRANSFORM_STREAM_CHANGE, MF_EVENT_FLAG_NO_WAIT, MF_MT_AVG_BITRATE, MF_MT_FRAME_RATE,
+    MF_MT_FRAME_SIZE,
     MF_MT_INTERLACE_MODE, MF_MT_MAJOR_TYPE, MF_MT_PIXEL_ASPECT_RATIO, MF_MT_SUBTYPE,
     MF_TRANSFORM_ASYNC,
     MF_TRANSFORM_ASYNC_UNLOCK, MF_VERSION, MFSTARTUP_NOSOCKET,
@@ -259,6 +260,7 @@ unsafe fn activate_first_hw_mft(
     }
 }
 
+#[allow(dead_code)]
 unsafe fn create_d3d11_nv12_sample(
     device: &ID3D11Device,
     w: u32,
@@ -548,17 +550,11 @@ impl MfHwH264Encoder {
         self.frame_idx += 1;
 
         unsafe {
-            let sample = self
-                ._d3d_device
-                .as_ref()
-                .and_then(|dev| {
-                    create_d3d11_nv12_sample(dev, w, h, &self.nv12_scratch, pts, dur_100ns)
-                })
-                .or_else(|| create_sample_from_bytes(&self.nv12_scratch, pts, dur_100ns))?;
+            let sample = create_sample_from_bytes(&self.nv12_scratch, pts, dur_100ns)?;
             if let Some(ref eg) = self.event_gen {
                 let mut fed = false;
                 for _ in 0..8 {
-                    let Ok(ev) = eg.GetEvent(MEDIA_EVENT_GENERATOR_GET_EVENT_FLAGS(0)) else {
+                    let Ok(ev) = eg.GetEvent(MF_EVENT_FLAG_NO_WAIT) else {
                         break;
                     };
                     let Ok(ev_type) = ev.GetType() else {
@@ -669,7 +665,7 @@ impl MfHwH264Decoder {
             if let Some(ref eg) = self.event_gen {
                 let mut fed = false;
                 for _ in 0..8 {
-                    let Ok(ev) = eg.GetEvent(MEDIA_EVENT_GENERATOR_GET_EVENT_FLAGS(0)) else {
+                    let Ok(ev) = eg.GetEvent(MF_EVENT_FLAG_NO_WAIT) else {
                         break;
                     };
                     let Ok(ev_type) = ev.GetType() else {

@@ -46,7 +46,7 @@ pub struct PeerRateLimiter {
 
 impl Default for PeerRateLimiter {
     fn default() -> Self {
-        Self::with_video_kbps(400)
+        Self::with_video_kbps(1200)
     }
 }
 
@@ -64,7 +64,7 @@ impl PeerRateLimiter {
         Self {
             audio_pps: TokenBucket::new(120.0, 80.0), // up to 80 audio pkts/sec
             video_bps,
-            control_pps: TokenBucket::new(60.0, 30.0),
+            control_pps: TokenBucket::new(240.0, 120.0),
             last_pli: None,
             pli_cooldown: Duration::from_millis(500),
         }
