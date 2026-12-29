@@ -366,9 +366,10 @@ def main() -> None:
     run_javac("fabric", fabric_src, fabric_classes, fabric_cp, work_dir)
 
     neoforge_classes = work_dir / "neoforge-classes"
-    neoforge_src = list((repo / "mod" / "neoforge" / "src" / "main" / "java").rglob("*.java"))
+    neo_compat_src = list((repo / "mod" / "neoforge" / "src" / compat_name / "java").rglob("*.java"))
+    neoforge_src = list((repo / "mod" / "neoforge" / "src" / "main" / "java").rglob("*.java")) + neo_compat_src
     neoforge_cp = [common_classes, mc_jar, *srv_apis["neoforge"], *lib_jars]
-    print(f"[javac] mod/neoforge ({len(neoforge_src)} files)...")
+    print(f"[javac] mod/neoforge ({len(neoforge_src)} files, shim={compat_name})...")
     run_javac("neoforge", neoforge_src, neoforge_classes, neoforge_cp, work_dir)
 
     client_stage = work_dir / "stage-client"

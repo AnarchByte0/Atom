@@ -7,7 +7,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.player.AbstractClientPlayer;
-import net.neoforged.neoforge.client.event.RenderGuiEvent;
+import net.neoforged.neoforge.client.event.RenderHudEvent;
 
 import java.util.UUID;
 
@@ -26,7 +26,7 @@ public final class AtomNeoForgeHud {
         this.client = client;
     }
 
-    public void onRenderGui(RenderGuiEvent.Post event) {
+    public void onRenderGui(RenderHudEvent.Post event) {
         Minecraft mc = Minecraft.getInstance();
         if (mc == null || mc.player == null || mc.level == null) return;
         AtomConfig cfg = client.config();

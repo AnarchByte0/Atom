@@ -935,7 +935,11 @@ public final class AtomNeoForgeClient {
         Integer peerId = peerUuidToId.get(playerUuid);
         if (peerId == null) peerId = compatPeerIds.get(playerUuid);
         if (peerId == null) return false;
-        return core.nativeApi().clientEngineIsSpeaking(rustClientEngine, peerId, System.currentTimeMillis());
+        try {
+            return core.nativeApi().clientEngineIsSpeaking(rustClientEngine, peerId, System.currentTimeMillis());
+        } catch (Throwable ignored) {
+            return false;
+        }
     }
 
     public AtomNeoForgeVideo remoteVideo() { return remoteVideo; }
