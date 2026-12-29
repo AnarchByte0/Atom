@@ -1,8 +1,10 @@
 pub mod backend;
 pub mod client;
+pub mod detector;
 pub mod migration;
 pub mod plasmo;
 pub mod svc;
+pub mod tcp_packets;
 
 pub use backend::{BackendKind, IncomingVoice, OutgoingVoice, TransportBackend};
 pub use client::CompatUdpClient;

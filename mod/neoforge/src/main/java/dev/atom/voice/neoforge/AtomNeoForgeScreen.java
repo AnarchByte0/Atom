@@ -364,6 +364,43 @@ public final class AtomNeoForgeScreen extends Screen {
         y += gap;
 
         addRenderableWidget(Button.builder(
+                Component.literal("Mode: " + (client.config().hardwareVideoEncode ? "GPU (HW)" : "CPU (SW)")),
+                btn -> {
+                    client.config().hardwareVideoEncode = !client.config().hardwareVideoEncode;
+                    this.init();
+                }
+        ).bounds(cx - bw / 2, y, bw, bh).build());
+        y += gap;
+
+        int half = (bw - 6) / 2;
+        boolean hw = client.config().hardwareVideoEncode;
+        String encLabel = hw
+                ? "Enc: Auto (" + ("AV1".equals(client.core().hud.activeVideoCodec) ? "AV1" : "H.264") + ")"
+                : "Enc: " + (client.config().preferAv1 ? "AV1" : "H.264");
+        String decLabel = hw
+                ? "Dec: Auto"
+                : "Dec: " + (client.config().preferAv1Decode ? "AV1" : "H.264");
+        Button encBtn = Button.builder(
+                Component.literal(encLabel),
+                btn -> {
+                    client.config().preferAv1 = !client.config().preferAv1;
+                    btn.setMessage(Component.literal("Enc: " + (client.config().preferAv1 ? "AV1" : "H.264")));
+                }
+        ).bounds(cx - bw / 2, y, half, bh).build();
+        encBtn.active = !hw;
+        addRenderableWidget(encBtn);
+        Button decBtn = Button.builder(
+                Component.literal(decLabel),
+                btn -> {
+                    client.config().preferAv1Decode = !client.config().preferAv1Decode;
+                    btn.setMessage(Component.literal("Dec: " + (client.config().preferAv1Decode ? "AV1" : "H.264")));
+                }
+        ).bounds(cx - bw / 2 + half + 6, y, bw - half - 6, bh).build();
+        decBtn.active = !hw;
+        addRenderableWidget(decBtn);
+        y += gap;
+
+        addRenderableWidget(Button.builder(
                 Component.literal(client.isRecording() ? "Stop WAV Recording" : "Record WAV"),
                 btn -> {
                     boolean rec = client.toggleRecording();

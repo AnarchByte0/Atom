@@ -1,3 +1,4 @@
+pub mod commands;
 pub mod linux_batch;
 pub mod rate_limit;
 pub mod server;

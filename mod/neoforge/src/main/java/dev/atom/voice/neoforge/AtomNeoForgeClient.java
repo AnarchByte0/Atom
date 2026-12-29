@@ -91,6 +91,7 @@ public final class AtomNeoForgeClient {
     private volatile MemorySegment udpClient = MemorySegment.NULL;
     private volatile MemorySegment compatClient = MemorySegment.NULL;
     private volatile MemorySegment loopback = MemorySegment.NULL;
+    private volatile MemorySegment rustClientEngine = MemorySegment.NULL;
     private int tickCounter = 0;
 
     public AtomNeoForgeClient(Path gameDir) {
@@ -103,6 +104,11 @@ public final class AtomNeoForgeClient {
             core.initLocalOrDownload();
             core.nativeApi().verifyAbiVersion();
             this.nativeReady = true;
+            try {
+                this.rustClientEngine = core.nativeApi().clientEngineCreate();
+            } catch (Throwable ignored) {
+                this.rustClientEngine = MemorySegment.NULL;
+            }
             refreshDevices();
         } catch (Throwable t) {
             System.out.println("[Atom NeoForge] Native engine unavailable: " + t.getMessage());
@@ -124,7 +130,17 @@ public final class AtomNeoForgeClient {
                 if (!nativeReady || core.nativeApi() == null || loopback.equals(MemorySegment.NULL)) return 0f;
                 try { return core.nativeApi().loopbackLevel(loopback); } catch (Throwable t) { return 0f; }
             }
-            @Override public boolean isPlayerSpeaking(UUID playerUuid) { return false; }
+            @Override public boolean isPlayerSpeaking(UUID playerUuid) {
+                if (!nativeReady || core.nativeApi() == null || rustClientEngine.equals(MemorySegment.NULL)) return false;
+                Integer pid = peerUuidToId.get(playerUuid);
+                if (pid == null) pid = compatPeerIds.get(playerUuid);
+                if (pid == null) return false;
+                try {
+                    return core.nativeApi().clientEngineIsSpeaking(rustClientEngine, pid, System.currentTimeMillis());
+                } catch (Throwable t) {
+                    return false;
+                }
+            }
             @Override public boolean isPlayerConnected(UUID playerUuid) {
                 return peerUuidToId.containsKey(playerUuid) || compatPeerIds.containsKey(playerUuid);
             }
@@ -588,6 +604,9 @@ public final class AtomNeoForgeClient {
                         if (senderUuid != null) {
                             compatPeerIds.put(senderUuid, peerId);
                         }
+                        if (!rustClientEngine.equals(MemorySegment.NULL)) {
+                            api.clientEngineMarkSpeaking(rustClientEngine, peerId, System.currentTimeMillis());
+                        }
                         api.loopbackPushRxAudio(loopback, peerId, a.sequence(), a.payload());
                     }
                 } catch (Throwable ignored) {}
@@ -673,6 +692,9 @@ public final class AtomNeoForgeClient {
                 for (int i = 0; i < 16; i++) {
                     AtomNative.PolledAudio a = api.clientPollAudio(udpClient, 4096);
                     if (a == null) break;
+                    if (!rustClientEngine.equals(MemorySegment.NULL)) {
+                        api.clientEngineMarkSpeaking(rustClientEngine, a.senderId(), System.currentTimeMillis());
+                    }
                     api.loopbackPushRxAudio(loopback, a.senderId(), a.payload());
                 }
             } catch (Throwable ignored) {}

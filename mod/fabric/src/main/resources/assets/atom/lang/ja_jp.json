@@ -211,5 +211,15 @@
     "message.voicechat.player_already_in_group":  "%s はすでにこのグループに参加しています",
     "message.voicechat.player_no_voicechat":  "%s はボイスチャットを導入していません",
     "message.voicechat.player_not_connected":  "%s はボイスチャットに接続していません",
-    "message.voicechat.voice_chat_not_connected":  "ボイスチャットに接続されていません"
+    "message.voicechat.voice_chat_not_connected":  "ボイスチャットに接続されていません",
+    "НЛ":  "BL",
+    "НП":  "BR",
+    "ВЛ":  "TL",
+    "ВП":  "TR",
+    "Кодер: GPU (HW)":  "Encoder: GPU (HW)",
+    "Кодер: CPU (SW)":  "Encoder: CPU (SW)",
+    "Енкодер: AV1":  "Encoder: AV1",
+    "Енкодер: H.264":  "Encoder: H.264",
+    "Декодер: AV1":  "Decoder: AV1",
+    "Декодер: H.264":  "Decoder: H.264"
 }

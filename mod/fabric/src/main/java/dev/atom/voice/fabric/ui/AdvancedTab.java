@@ -11,6 +11,7 @@ import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 
 import java.nio.file.Path;
+import java.util.List;
 import java.util.Locale;
 
 /**
@@ -20,6 +21,9 @@ import java.util.Locale;
  * All changes are persisted to {@code config/atom.properties} via {@link AtomFabricMod#saveConfig()}.
  */
 public final class AdvancedTab implements AtomTab {
+    private static final String DD_MODE = "adv_codec_mode";
+    private static final String DD_ENC = "adv_codec_enc";
+    private static final String DD_DEC = "adv_codec_dec";
 
     private String migrationFeedback = "";
 
@@ -66,41 +70,96 @@ public final class AdvancedTab implements AtomTab {
                 })
                 .withEnabled(() -> mod.isRecording() || mod.isRecordingAllowed()));
 
-        // Card 1, Row 2: Video encoder mode (GPU HW vs CPU SW) + codec selector (H.264 vs AV1)
+        // Card 1, Row 2: Dropdown selectors matching AudioTab style.
+        // In GPU (HW) mode, hardware automatically prefers AV1 with H.264 fallback and locks Encoder/Decoder (greyed out).
         Path gameDir = FabricLoader.getInstance().getGameDir();
         boolean hasSvc = AtomMigration.hasSvcConfig(gameDir);
         boolean hasPlasmo = AtomMigration.hasPlasmoConfig(gameDir);
+        AtomDropdown dd = ctx.dropdown();
         int row2Y = y + 36;
-        Runnable toggleHw = () -> {
-            cfg.hardwareVideoEncode = !cfg.hardwareVideoEncode;
-            mod.saveConfig();
-            if (mod.isNativeReady() && mod.client().nativeApi() != null) {
-                mod.client().nativeApi().videoSetHwEncode(cfg.hardwareVideoEncode);
-            }
-        };
-        Runnable toggleAv1 = () -> {
-            cfg.preferAv1 = !cfg.preferAv1;
-            mod.saveConfig();
-            if (mod.isNativeReady() && mod.client().nativeApi() != null) {
-                mod.client().nativeApi().videoSetPreferAv1(cfg.preferAv1);
-            }
-        };
-        Runnable toggleAv1Dec = () -> {
-            cfg.preferAv1Decode = !cfg.preferAv1Decode;
-            mod.saveConfig();
-            if (mod.isNativeReady() && mod.client().nativeApi() != null) {
-                mod.client().nativeApi().videoSetPreferAv1Decode(cfg.preferAv1Decode);
-            }
-        };
-        ctx.addWidget().accept(AtomButton.toggleDot(cx, row2Y, btnW, 20,
-                () -> cfg.hardwareVideoEncode ? I18n.tr("Кодер: GPU (HW)") : I18n.tr("Кодер: CPU (SW)"),
-                () -> cfg.hardwareVideoEncode, toggleHw));
-        ctx.addWidget().accept(AtomButton.toggleDot(cx + btnW + gap, row2Y, btnW, 20,
-                () -> cfg.preferAv1 ? I18n.tr("Енкодер: AV1") : I18n.tr("Енкодер: H.264"),
-                () -> cfg.preferAv1, toggleAv1));
-        ctx.addWidget().accept(AtomButton.toggleDot(cx + (btnW + gap) * 2, row2Y, cw - (btnW + gap) * 2, 20,
-                () -> cfg.preferAv1Decode ? I18n.tr("Декодер: AV1") : I18n.tr("Декодер: H.264"),
-                () -> cfg.preferAv1Decode, toggleAv1Dec));
+        int col3W = cw - (btnW + gap) * 2;
+        int hwBackend = mod.isNativeReady() ? mod.client().nativeApi().videoHwBackend() : 0;
+        boolean hwHasAv1 = (hwBackend == 6 /* NVENC */);
+
+        ctx.addWidget().accept(AtomButton.textPill(cx, row2Y, btnW, 20,
+                () -> (dd.isOpen(DD_MODE) ? "▴ " : "▾ ") + (cfg.hardwareVideoEncode ? "GPU (HW)" : "CPU (SW)"),
+                true, () -> {
+                    List<AtomDropdown.Option> opts = List.of(
+                            new AtomDropdown.Option("GPU (HW)", cfg.hardwareVideoEncode, () -> {
+                                cfg.hardwareVideoEncode = true;
+                                mod.saveConfig();
+                                if (mod.isNativeReady() && mod.client().nativeApi() != null) {
+                                    mod.client().nativeApi().videoSetHwEncode(true);
+                                }
+                                dd.close();
+                                ctx.rebuild().run();
+                            }),
+                            new AtomDropdown.Option("CPU (SW)", !cfg.hardwareVideoEncode, () -> {
+                                cfg.hardwareVideoEncode = false;
+                                mod.saveConfig();
+                                if (mod.isNativeReady() && mod.client().nativeApi() != null) {
+                                    mod.client().nativeApi().videoSetHwEncode(false);
+                                }
+                                dd.close();
+                                ctx.rebuild().run();
+                            })
+                    );
+                    dd.toggle(DD_MODE, cx, row2Y + 22, btnW, ctx.screenW(), ctx.screenH(), opts);
+                }));
+
+        ctx.addWidget().accept(AtomButton.textPill(cx + btnW + gap, row2Y, btnW, 20,
+                () -> cfg.hardwareVideoEncode
+                        ? ("Auto (" + (hwHasAv1 ? "AV1" : "H.264") + ")")
+                        : ((dd.isOpen(DD_ENC) ? "▴ " : "▾ ") + (cfg.preferAv1 ? I18n.tr("Енкодер: AV1") : I18n.tr("Енкодер: H.264"))),
+                true, () -> {
+                    if (cfg.hardwareVideoEncode) return;
+                    List<AtomDropdown.Option> opts = List.of(
+                            new AtomDropdown.Option("H.264", !cfg.preferAv1, () -> {
+                                cfg.preferAv1 = false;
+                                mod.saveConfig();
+                                if (mod.isNativeReady() && mod.client().nativeApi() != null) {
+                                    mod.client().nativeApi().videoSetPreferAv1(false);
+                                }
+                                dd.close();
+                            }),
+                            new AtomDropdown.Option("AV1", cfg.preferAv1, () -> {
+                                cfg.preferAv1 = true;
+                                mod.saveConfig();
+                                if (mod.isNativeReady() && mod.client().nativeApi() != null) {
+                                    mod.client().nativeApi().videoSetPreferAv1(true);
+                                }
+                                dd.close();
+                            })
+                    );
+                    dd.toggle(DD_ENC, cx + btnW + gap, row2Y + 22, btnW, ctx.screenW(), ctx.screenH(), opts);
+                }).withEnabled(() -> !cfg.hardwareVideoEncode));
+
+        ctx.addWidget().accept(AtomButton.textPill(cx + (btnW + gap) * 2, row2Y, col3W, 20,
+                () -> cfg.hardwareVideoEncode
+                        ? ("Auto (" + (hwHasAv1 ? "AV1" : "H.264") + ")")
+                        : ((dd.isOpen(DD_DEC) ? "▴ " : "▾ ") + (cfg.preferAv1Decode ? I18n.tr("Декодер: AV1") : I18n.tr("Декодер: H.264"))),
+                true, () -> {
+                    if (cfg.hardwareVideoEncode) return;
+                    List<AtomDropdown.Option> opts = List.of(
+                            new AtomDropdown.Option("AV1", cfg.preferAv1Decode, () -> {
+                                cfg.preferAv1Decode = true;
+                                mod.saveConfig();
+                                if (mod.isNativeReady() && mod.client().nativeApi() != null) {
+                                    mod.client().nativeApi().videoSetPreferAv1Decode(true);
+                                }
+                                dd.close();
+                            }),
+                            new AtomDropdown.Option("H.264", !cfg.preferAv1Decode, () -> {
+                                cfg.preferAv1Decode = false;
+                                mod.saveConfig();
+                                if (mod.isNativeReady() && mod.client().nativeApi() != null) {
+                                    mod.client().nativeApi().videoSetPreferAv1Decode(false);
+                                }
+                                dd.close();
+                            })
+                    );
+                    dd.toggle(DD_DEC, cx + (btnW + gap) * 2, row2Y + 22, col3W, ctx.screenW(), ctx.screenH(), opts);
+                }).withEnabled(() -> !cfg.hardwareVideoEncode));
 
         // Optional Row 3: 1-click migration from SVC / Plasmo Voice
         int row3Y = y + 62;
@@ -205,9 +264,10 @@ public final class AdvancedTab implements AtomTab {
         ty += line + 2;
 
         // Row 5: Traffic | Video codec
+        int hwBackend = mod.isNativeReady() ? mod.client().nativeApi().videoHwBackend() : 0;
         String hwLabel = !mod.config().hardwareVideoEncode
                 ? "CPU (SW)"
-                : switch (mod.isNativeReady() ? mod.client().nativeApi().videoHwBackend() : 0) {
+                : switch (hwBackend) {
             case 1 -> "OpenH264";
             case 2 -> "Vulkan";
             case 3 -> "VideoToolbox";
@@ -219,7 +279,9 @@ public final class AdvancedTab implements AtomTab {
             case 9 -> "VA-API";
             default -> "CompactYUV";
         };
-        String codecDisplay = mod.config().preferAv1 ? "AV1" : hud.activeVideoCodec;
+        String codecDisplay = mod.config().hardwareVideoEncode
+                ? (hwBackend == 6 ? "AV1" : hud.activeVideoCodec)
+                : (mod.config().preferAv1 ? "AV1" : hud.activeVideoCodec);
         g.text(font, AtomUiDraw.truncate(font, I18n.tr("Трафік (RX / TX): ") + hud.rxBitrateKbps + " / " + hud.txBitrateKbps + I18n.tr(" кб/с"), halfW),
                 col1X, ty + 2, AtomUiDraw.TEXT_MUTED, true);
         g.text(font, AtomUiDraw.truncate(font, codecDisplay + " (" + hwLabel + ")", halfW),

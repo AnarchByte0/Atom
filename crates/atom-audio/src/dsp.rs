@@ -826,6 +826,28 @@ mod tests {
         assert_eq!(grp.volume, 1.0);
         assert_eq!(grp.pan, 0.0);
     }
+
+    #[test]
+    fn step_hud_anim_attacks_fast_and_pulses_rec() {
+        let (vu_up, rec0) = super::step_hud_anim(0.0, 1.0, 16.0, 0);
+        let (vu_down, rec500) = super::step_hud_anim(vu_up, 0.0, 16.0, 500);
+        assert!(vu_up > 0.3 && vu_up <= 1.0);
+        assert!(vu_down < vu_up && vu_down >= 0.0);
+        assert!((0.25..=1.0).contains(&rec0));
+        assert!((0.25..=1.0).contains(&rec500));
+    }
+}
+
+/// Computes smoothed HUD animation values `(vu_level, rec_dot_alpha)` in Rust.
+/// VU uses fast attack (~35 ms) and smooth decay (~140 ms); REC dot pulses at ~1 Hz (`0.25..=1.0`).
+pub fn step_hud_anim(prev_vu: f32, target_vu: f32, dt_ms: f32, time_ms: u64) -> (f32, f32) {
+    let dt = dt_ms.clamp(0.0, 200.0);
+    let tau = if target_vu > prev_vu { 35.0 } else { 140.0 };
+    let alpha = (1.0 - (-dt / tau).exp()).clamp(0.0, 1.0);
+    let vu = (prev_vu + (target_vu.clamp(0.0, 1.0) - prev_vu) * alpha).clamp(0.0, 1.0);
+    let phase = (time_ms % 1000) as f32 / 1000.0 * std::f32::consts::TAU;
+    let rec_alpha = 0.625 + 0.375 * phase.sin();
+    (vu, rec_alpha)
 }
 
 /// Complete 3D spatial output matching Java's former `AtomSpatialMath`.

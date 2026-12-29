@@ -211,5 +211,15 @@
     "message.voicechat.player_already_in_group":  "%s zit al in deze groep",
     "message.voicechat.player_no_voicechat":  "%s heeft geen voicechat geïnstalleerd",
     "message.voicechat.player_not_connected":  "%s is niet verbonden met voicechat",
-    "message.voicechat.voice_chat_not_connected":  "Voicechat is niet verbonden"
+    "message.voicechat.voice_chat_not_connected":  "Voicechat is niet verbonden",
+    "НЛ":  "BL",
+    "НП":  "BR",
+    "ВЛ":  "TL",
+    "ВП":  "TR",
+    "Кодер: GPU (HW)":  "Encoder: GPU (HW)",
+    "Кодер: CPU (SW)":  "Encoder: CPU (SW)",
+    "Енкодер: AV1":  "Encoder: AV1",
+    "Енкодер: H.264":  "Encoder: H.264",
+    "Декодер: AV1":  "Decoder: AV1",
+    "Декодер: H.264":  "Decoder: H.264"
 }

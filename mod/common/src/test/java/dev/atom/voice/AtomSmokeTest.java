@@ -339,6 +339,35 @@ public final class AtomSmokeTest {
             if (!"NONE".equals(dev.atom.voice.api.AtomVoiceClientApi.activeProtocol())) {
                 throw new AssertionError("Expected unbound AtomVoiceClientApi protocol NONE");
             }
+
+            // Verify new Rust FFI modules (SessionManager, AtomClientEngine, SVC migration, HUD anim)
+            java.lang.foreign.MemorySegment sm = nativeApi.sessionMgrCreate();
+            try {
+                int sid = nativeApi.sessionMgrJoin(sm, new byte[16], "SmokePeer");
+                if (sid <= 0 || nativeApi.sessionMgrPeerCount(sm) != 1) {
+                    throw new AssertionError("Rust SessionManager join/count failed");
+                }
+                if (!nativeApi.sessionMgrToggleBroadcast(sm, sid) || !nativeApi.sessionMgrLeave(sm, sid) || nativeApi.sessionMgrPeerCount(sm) != 0) {
+                    throw new AssertionError("Rust SessionManager broadcast/leave failed");
+                }
+            } finally {
+                nativeApi.sessionMgrDestroy(sm);
+            }
+            java.lang.foreign.MemorySegment eng = nativeApi.clientEngineCreate();
+            try {
+                long lod = nativeApi.clientEngineVideoLodMs(eng, 1, 1000L);
+                if (lod < 0) throw new AssertionError("Rust AtomClientEngine LOD failed");
+            } finally {
+                nativeApi.clientEngineDestroy(eng);
+            }
+            int svcCount = nativeApi.compatCountSvcVolumes("# comment\n12345678-1234-1234-1234-1234567890ab=1.2\n");
+            if (svcCount != 1) {
+                throw new AssertionError("Rust compatCountSvcVolumes expected 1, got " + svcCount);
+            }
+            float[] anim = nativeApi.audioHudAnimStep(0.0f, 1.0f, 16.0f, 250L);
+            if (anim[0] <= 0.2f || anim[1] < 0.25f || anim[1] > 1.0f) {
+                throw new AssertionError("Rust audioHudAnimStep out of range: " + anim[0] + ", " + anim[1]);
+            }
             java.util.concurrent.atomic.AtomicBoolean heardEvt = new java.util.concurrent.atomic.AtomicBoolean(false);
             dev.atom.voice.api.AtomVoiceClientApi.registerSpeakingListener((id, sp) -> {
                 if (bcUser.equals(id) && sp) heardEvt.set(true);

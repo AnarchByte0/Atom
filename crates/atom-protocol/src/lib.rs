@@ -1,8 +1,10 @@
+pub mod config;
 pub mod crypto;
 pub mod header;
 pub mod net;
 pub mod packet;
 
+pub use config::{AtomClientConfig, AtomServerConfig};
 pub use crypto::{Direction, MediaCipher, ReplayWindow, RotatingCipher, generate_key};
 pub use header::{
     AudioMeta, AudioMode, HEADER_LEN, MAX_UDP_PAYLOAD, MediaMeta, NONCE_LEN, PacketHeader,

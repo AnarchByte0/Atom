@@ -389,3 +389,83 @@ pub unsafe extern "C" fn atom_client_destroy(handle: *mut ClientHandle) {
         let _ = unsafe { Box::from_raw(handle) };
     });
 }
+
+/// Opaque handle to the unified Rust client state machine (`AtomClientEngine`).
+pub struct ClientEngineHandle(std::sync::Mutex<atom_client::AtomClientEngine>);
+
+#[unsafe(no_mangle)]
+pub extern "C" fn atom_client_engine_create() -> *mut ClientEngineHandle {
+    Box::into_raw(Box::new(ClientEngineHandle(std::sync::Mutex::new(
+        atom_client::AtomClientEngine::new(),
+    ))))
+}
+
+/// # Safety
+/// `handle` must be null or a valid pointer returned by `atom_client_engine_create`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn atom_client_engine_destroy(handle: *mut ClientEngineHandle) {
+    ffi_guard_void(|| {
+        if !handle.is_null() {
+            let _ = unsafe { Box::from_raw(handle) };
+        }
+    });
+}
+
+/// # Safety
+/// `handle` must be valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn atom_client_engine_mark_speaking(
+    handle: *mut ClientEngineHandle,
+    sender_id: u16,
+    now_ms: u64,
+) {
+    ffi_guard_void(|| {
+        if !handle.is_null()
+            && let Ok(mut eng) = unsafe { (*handle).0.lock() }
+        {
+            eng.mark_speaking(sender_id, now_ms);
+        }
+    });
+}
+
+/// # Safety
+/// `handle` must be valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn atom_client_engine_is_speaking(
+    handle: *const ClientEngineHandle,
+    sender_id: u16,
+    now_ms: u64,
+) -> i32 {
+    ffi_guard(|| {
+        if handle.is_null() {
+            return 0;
+        }
+        unsafe {
+            (*handle)
+                .0
+                .lock()
+                .map(|eng| i32::from(eng.is_speaking(sender_id, now_ms)))
+                .unwrap_or(0)
+        }
+    })
+}
+
+/// # Safety
+/// `handle` must be valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn atom_client_engine_video_lod_ms(
+    handle: *const ClientEngineHandle,
+    sender_id: u16,
+    now_ms: u64,
+) -> u64 {
+    if handle.is_null() {
+        return atom_client::engine::OFF_SCREEN_INTERVAL_MS;
+    }
+    unsafe {
+        (*handle)
+            .0
+            .lock()
+            .map(|eng| eng.video_lod_interval_ms(sender_id, now_ms))
+            .unwrap_or(atom_client::engine::OFF_SCREEN_INTERVAL_MS)
+    }
+}

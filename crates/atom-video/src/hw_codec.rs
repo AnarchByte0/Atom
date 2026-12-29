@@ -432,12 +432,20 @@ impl VideoCodecPipeline {
     }
 
     pub fn encode_rgba(&mut self, w: u32, h: u32, rgba: &[u8]) -> Option<Vec<u8>> {
-        if is_prefer_av1()
-            && let Some(pkt) = self.encode_av1_rgba(w, h, rgba)
-        {
-            return Some(pkt);
-        }
         if is_hw_encode_enabled() {
+            // Hardware mode automatically prefers HW AV1 when supported by the GPU,
+            // falling back seamlessly to HW H.264 (and then CPU OpenH264 / CompactYUV).
+            #[cfg(target_os = "windows")]
+            {
+                if self.nvenc_av1.is_none() {
+                    self.nvenc_av1 = crate::nvenc_native::NvencHardwareEncoder::new_av1(w, h, 15);
+                }
+                if let Some(enc) = self.nvenc_av1.as_mut()
+                    && let Some(pkt) = enc.encode_rgba(w, h, rgba)
+                {
+                    return Some(pkt);
+                }
+            }
             #[cfg(target_os = "windows")]
             if let Some(enc) = self.nvenc.as_mut()
                 && let Some(pkt) = enc.encode_rgba(w, h, rgba)
@@ -480,6 +488,10 @@ impl VideoCodecPipeline {
             {
                 return Some(pkt);
             }
+        } else if is_prefer_av1()
+            && let Some(pkt) = self.encode_av1_rgba(w, h, rgba)
+        {
+            return Some(pkt);
         }
         if self.h264.is_encoder_available()
             && let Some(pkt) = self.h264.encode_rgba(w, h, rgba)

@@ -1,11 +1,20 @@
 package dev.atom.voice.audio;
 
+import dev.atom.voice.nativeapi.AtomNative;
+
 /**
  * Shared 3D proximity audio attenuation, stereo panning, and video LOD math
  * used by both Fabric and NeoForge client adapters.
+ * Delegates to Rust {@code atom_audio_compute_spatial_3d} when native is bound.
  */
 public final class AtomSpatialMath {
+    private static volatile AtomNative NATIVE;
+
     private AtomSpatialMath() {}
+
+    public static void bindNative(AtomNative api) {
+        NATIVE = api;
+    }
 
     public record SpatialResult(float volume, float pan, double distance, int screenPx) {}
 
@@ -87,6 +96,17 @@ public final class AtomSpatialMath {
         double dy = ty - ly;
         double dz = tz - lz;
         double dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
+        AtomNative api = NATIVE;
+        if (api != null) {
+            float[] r = api.audioComputeSpatial3d(
+                    lx, ly, lz, listenerYawDeg, 0f,
+                    tx, ty, tz, radiusOrMaxDist, attenFactor, inGroup
+            );
+            if (r != null) {
+                float vol = locallyMuted ? 0f : r[0] * playerVolume;
+                return new SpatialResult(vol, r[1], dist, Math.round(r[4]));
+            }
+        }
         float pan = inGroup ? 0f : computePan(dx, dz, dist, listenerYawDeg);
         float baseVol = inGroup ? 1.0f : computeDistanceFalloff(dist, radiusOrMaxDist, attenFactor);
         float vol = locallyMuted ? 0f : baseVol * playerVolume;

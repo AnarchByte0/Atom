@@ -73,6 +73,8 @@ public final class AtomServerSessionManager {
 
     private volatile AtomNative nativeApi;
     private volatile MemorySegment sfuHandle = MemorySegment.NULL;
+    private volatile MemorySegment rustSessionMgr = MemorySegment.NULL;
+    private final Map<UUID, Integer> rustPeerIds = new ConcurrentHashMap<>();
     private volatile int sfuPort = 0;
     private volatile Path configFile;
 
@@ -112,6 +114,11 @@ public final class AtomServerSessionManager {
             this.nativeApi = api;
             this.sfuHandle = h;
             this.sfuPort = api.sfuLocalPort(h);
+            try {
+                this.rustSessionMgr = api.sessionMgrCreate();
+            } catch (Throwable ignored) {
+                this.rustSessionMgr = MemorySegment.NULL;
+            }
             applySfuLimits();
             System.out.println("[Atom Server] Rust SFU started on UDP port " + this.sfuPort
                     + " (maxSpeakers=" + config.maxSpeakersPerViewer
@@ -195,6 +202,23 @@ public final class AtomServerSessionManager {
         if (uuid == null) return false;
         String zoneKey = "__broadcast_" + uuid;
         boolean enabled;
+        AtomNative api = this.nativeApi;
+        MemorySegment rm = this.rustSessionMgr;
+        Integer rustId = rustPeerIds.get(uuid);
+        if (api != null && !rm.equals(MemorySegment.NULL) && rustId != null) {
+            try {
+                enabled = api.sessionMgrToggleBroadcast(rm, rustId);
+                if (enabled) {
+                    broadcastingPlayers.add(uuid);
+                    broadcastZones.put(zoneKey, new BroadcastZone(zoneKey, 0.0, 0.0, 0.0, 10_000.0));
+                } else {
+                    broadcastingPlayers.remove(uuid);
+                    broadcastZones.remove(zoneKey);
+                }
+                syncPeerAudioRadius(uuid, enabled ? -1 : 0);
+                return enabled;
+            } catch (Throwable ignored) {}
+        }
         if (broadcastingPlayers.remove(uuid)) {
             broadcastZones.remove(zoneKey);
             enabled = false;
@@ -350,10 +374,16 @@ public final class AtomServerSessionManager {
         groups.clear();
         playerGroup.clear();
         broadcastingPlayers.clear();
+        rustPeerIds.clear();
         AtomNative api = this.nativeApi;
         MemorySegment h = this.sfuHandle;
+        MemorySegment rm = this.rustSessionMgr;
         this.sfuHandle = MemorySegment.NULL;
+        this.rustSessionMgr = MemorySegment.NULL;
         this.sfuPort = 0;
+        if (api != null && !rm.equals(MemorySegment.NULL)) {
+            try { api.sessionMgrDestroy(rm); } catch (Throwable ignored) {}
+        }
         if (api != null && !h.equals(MemorySegment.NULL)) {
             try {
                 api.sfuStop(h);
@@ -413,6 +443,16 @@ public final class AtomServerSessionManager {
 
         AtomNative api = this.nativeApi;
         MemorySegment sfu = this.sfuHandle;
+        MemorySegment rm = this.rustSessionMgr;
+        if (api != null && !rm.equals(MemorySegment.NULL)) {
+            try {
+                java.nio.ByteBuffer ub = java.nio.ByteBuffer.allocate(16);
+                ub.putLong(uuid.getMostSignificantBits());
+                ub.putLong(uuid.getLeastSignificantBits());
+                int rsid = api.sessionMgrJoin(rm, ub.array(), name);
+                if (rsid > 0) rustPeerIds.put(uuid, rsid);
+            } catch (Throwable ignored) {}
+        }
         if (api != null && !sfu.equals(MemorySegment.NULL)) {
             try {
                 api.sfuRegisterPeer(sfu, senderId, controlKey, codecCaps);
@@ -456,6 +496,11 @@ public final class AtomServerSessionManager {
         }
         AtomNative api = this.nativeApi;
         MemorySegment sfu = this.sfuHandle;
+        MemorySegment rm = this.rustSessionMgr;
+        Integer rustId = rustPeerIds.remove(uuid);
+        if (api != null && !rm.equals(MemorySegment.NULL) && rustId != null) {
+            try { api.sessionMgrLeave(rm, rustId); } catch (Throwable ignored) {}
+        }
         if (api != null && !sfu.equals(MemorySegment.NULL)) {
             try {
                 api.sfuRemovePeer(sfu, removed.senderId());

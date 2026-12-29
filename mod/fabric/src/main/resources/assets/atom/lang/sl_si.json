@@ -211,5 +211,15 @@
     "message.voicechat.player_already_in_group":  "%s je že v tej skupini",
     "message.voicechat.player_no_voicechat":  "%s nima nameščenega glasovnega klepeta",
     "message.voicechat.player_not_connected":  "%s ni povezan v glasovni klepet",
-    "message.voicechat.voice_chat_not_connected":  "Glasovni klepet ni povezan"
+    "message.voicechat.voice_chat_not_connected":  "Glasovni klepet ni povezan",
+    "НЛ":  "BL",
+    "НП":  "BR",
+    "ВЛ":  "TL",
+    "ВП":  "TR",
+    "Кодер: GPU (HW)":  "Encoder: GPU (HW)",
+    "Кодер: CPU (SW)":  "Encoder: CPU (SW)",
+    "Енкодер: AV1":  "Encoder: AV1",
+    "Енкодер: H.264":  "Encoder: H.264",
+    "Декодер: AV1":  "Decoder: AV1",
+    "Декодер: H.264":  "Decoder: H.264"
 }

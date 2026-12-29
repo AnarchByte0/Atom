@@ -211,5 +211,15 @@
     "message.voicechat.player_already_in_group":  "%s님은 이미 이 그룹에 있습니다",
     "message.voicechat.player_no_voicechat":  "%s님에게 음성 채팅이 설치되어 있지 않습니다",
     "message.voicechat.player_not_connected":  "%s님이 음성 채팅에 연결되어 있지 않습니다",
-    "message.voicechat.voice_chat_not_connected":  "음성 채팅에 연결되어 있지 않습니다"
+    "message.voicechat.voice_chat_not_connected":  "음성 채팅에 연결되어 있지 않습니다",
+    "НЛ":  "BL",
+    "НП":  "BR",
+    "ВЛ":  "TL",
+    "ВП":  "TR",
+    "Кодер: GPU (HW)":  "Encoder: GPU (HW)",
+    "Кодер: CPU (SW)":  "Encoder: CPU (SW)",
+    "Енкодер: AV1":  "Encoder: AV1",
+    "Енкодер: H.264":  "Encoder: H.264",
+    "Декодер: AV1":  "Decoder: AV1",
+    "Декодер: H.264":  "Decoder: H.264"
 }

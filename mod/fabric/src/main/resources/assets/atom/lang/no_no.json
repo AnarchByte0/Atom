@@ -211,5 +211,15 @@
     "message.voicechat.player_already_in_group":  "%s er allerede i denne gruppen",
     "message.voicechat.player_no_voicechat":  "%s har ikke installert talechat",
     "message.voicechat.player_not_connected":  "%s er ikke koblet til talechat",
-    "message.voicechat.voice_chat_not_connected":  "Talechat er ikke tilkoblet"
+    "message.voicechat.voice_chat_not_connected":  "Talechat er ikke tilkoblet",
+    "НЛ":  "BL",
+    "НП":  "BR",
+    "ВЛ":  "TL",
+    "ВП":  "TR",
+    "Кодер: GPU (HW)":  "Encoder: GPU (HW)",
+    "Кодер: CPU (SW)":  "Encoder: CPU (SW)",
+    "Енкодер: AV1":  "Encoder: AV1",
+    "Енкодер: H.264":  "Encoder: H.264",
+    "Декодер: AV1":  "Decoder: AV1",
+    "Декодер: H.264":  "Decoder: H.264"
 }

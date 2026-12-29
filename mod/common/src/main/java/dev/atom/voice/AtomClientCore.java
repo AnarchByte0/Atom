@@ -1,5 +1,7 @@
 package dev.atom.voice;
 
+import dev.atom.voice.audio.AtomSpatialMath;
+import dev.atom.voice.config.AtomMigration;
 import dev.atom.voice.loader.GitHubModuleManager;
 import dev.atom.voice.loader.ModuleManifest;
 import dev.atom.voice.loader.Platform;
@@ -15,7 +17,7 @@ import java.nio.file.Path;
  */
 public final class AtomClientCore {
     public static final String DEFAULT_REPO = "AnarchByte0/Atom";
-    public static final String DEFAULT_VERSION = "2.4.0";
+    public static final String DEFAULT_VERSION = "2.4.1";
 
     public final AtomHudState hud = new AtomHudState();
     private final Path modulesRoot;
@@ -49,6 +51,8 @@ public final class AtomClientCore {
             AtomNative api = new AtomNative(local);
             api.verifyAbiVersion();
             this.nativeApi = api;
+            AtomSpatialMath.bindNative(api);
+            AtomMigration.bindNative(api);
             GitHubModuleManager.pruneOldVersions(modulesRoot, DEFAULT_VERSION);
             return true;
         }
@@ -66,6 +70,8 @@ public final class AtomClientCore {
         AtomNative api = new AtomNative(coreLib);
         api.verifyAbiVersion();
         this.nativeApi = api;
+        AtomSpatialMath.bindNative(api);
+        AtomMigration.bindNative(api);
     }
 
     public AtomNative nativeApi() {

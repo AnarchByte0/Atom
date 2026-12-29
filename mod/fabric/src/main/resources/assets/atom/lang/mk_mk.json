@@ -211,5 +211,15 @@
     "message.voicechat.player_already_in_group":  "%s е веќе во оваа група",
     "message.voicechat.player_no_voicechat":  "%s нема инсталирано гласовен разговор",
     "message.voicechat.player_not_connected":  "%s не е поврзан на гласовен разговор",
-    "message.voicechat.voice_chat_not_connected":  "Гласовниот разговор не е поврзан"
+    "message.voicechat.voice_chat_not_connected":  "Гласовниот разговор не е поврзан",
+    "НЛ":  "BL",
+    "НП":  "BR",
+    "ВЛ":  "TL",
+    "ВП":  "TR",
+    "Кодер: GPU (HW)":  "Encoder: GPU (HW)",
+    "Кодер: CPU (SW)":  "Encoder: CPU (SW)",
+    "Енкодер: AV1":  "Encoder: AV1",
+    "Енкодер: H.264":  "Encoder: H.264",
+    "Декодер: AV1":  "Decoder: AV1",
+    "Декодер: H.264":  "Decoder: H.264"
 }

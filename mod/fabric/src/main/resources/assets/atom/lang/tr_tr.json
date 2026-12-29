@@ -211,5 +211,15 @@
     "message.voicechat.player_already_in_group":  "%s zaten bu grupta",
     "message.voicechat.player_no_voicechat":  "%s sesli sohbeti kurmamış",
     "message.voicechat.player_not_connected":  "%s sesli sohbete bağlı değil",
-    "message.voicechat.voice_chat_not_connected":  "Sesli sohbet bağlı değil"
+    "message.voicechat.voice_chat_not_connected":  "Sesli sohbet bağlı değil",
+    "НЛ":  "BL",
+    "НП":  "BR",
+    "ВЛ":  "TL",
+    "ВП":  "TR",
+    "Кодер: GPU (HW)":  "Encoder: GPU (HW)",
+    "Кодер: CPU (SW)":  "Encoder: CPU (SW)",
+    "Енкодер: AV1":  "Encoder: AV1",
+    "Енкодер: H.264":  "Encoder: H.264",
+    "Декодер: AV1":  "Decoder: AV1",
+    "Декодер: H.264":  "Decoder: H.264"
 }

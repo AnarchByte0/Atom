@@ -211,5 +211,15 @@
     "message.voicechat.player_already_in_group":  "%s è già in questo gruppo",
     "message.voicechat.player_no_voicechat":  "%s non ha installato la chat vocale",
     "message.voicechat.player_not_connected":  "%s non è connesso alla chat vocale",
-    "message.voicechat.voice_chat_not_connected":  "La chat vocale non è connessa"
+    "message.voicechat.voice_chat_not_connected":  "La chat vocale non è connessa",
+    "НЛ":  "BL",
+    "НП":  "BR",
+    "ВЛ":  "TL",
+    "ВП":  "TR",
+    "Кодер: GPU (HW)":  "Encoder: GPU (HW)",
+    "Кодер: CPU (SW)":  "Encoder: CPU (SW)",
+    "Енкодер: AV1":  "Encoder: AV1",
+    "Енкодер: H.264":  "Encoder: H.264",
+    "Декодер: AV1":  "Decoder: AV1",
+    "Декодер: H.264":  "Decoder: H.264"
 }

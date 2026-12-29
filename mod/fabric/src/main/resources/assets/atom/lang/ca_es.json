@@ -211,5 +211,15 @@
     "message.voicechat.player_already_in_group":  "%s ja és en aquest grup",
     "message.voicechat.player_no_voicechat":  "%s no té instal·lat el xat de veu",
     "message.voicechat.player_not_connected":  "%s no està connectat al xat de veu",
-    "message.voicechat.voice_chat_not_connected":  "El xat de veu no està connectat"
+    "message.voicechat.voice_chat_not_connected":  "El xat de veu no està connectat",
+    "НЛ":  "BL",
+    "НП":  "BR",
+    "ВЛ":  "TL",
+    "ВП":  "TR",
+    "Кодер: GPU (HW)":  "Encoder: GPU (HW)",
+    "Кодер: CPU (SW)":  "Encoder: CPU (SW)",
+    "Енкодер: AV1":  "Encoder: AV1",
+    "Енкодер: H.264":  "Encoder: H.264",
+    "Декодер: AV1":  "Decoder: AV1",
+    "Декодер: H.264":  "Decoder: H.264"
 }

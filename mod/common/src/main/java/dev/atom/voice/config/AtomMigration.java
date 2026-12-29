@@ -1,5 +1,6 @@
 package dev.atom.voice.config;
 
+import dev.atom.voice.nativeapi.AtomNative;
 import dev.atom.voice.ui.AtomHudState;
 
 import java.io.IOException;
@@ -17,7 +18,13 @@ import java.util.UUID;
  * from Simple Voice Chat (`config/voicechat/*.properties`) or Plasmo Voice (`config/plasmovoice/client.toml`).
  */
 public final class AtomMigration {
+    private static volatile AtomNative NATIVE;
+
     private AtomMigration() {}
+
+    public static void bindNative(AtomNative api) {
+        NATIVE = api;
+    }
 
     public record MigrationResult(boolean success, String source, int importedVolumes) {}
 
@@ -92,6 +99,14 @@ public final class AtomMigration {
                     } catch (IllegalArgumentException ignored) {}
                 }
             } catch (IOException ignored) {}
+            AtomNative api = NATIVE;
+            if (api != null) {
+                try {
+                    String raw = Files.readString(volumesFile, StandardCharsets.UTF_8);
+                    int rustCount = api.compatCountSvcVolumes(raw);
+                    if (rustCount > 0) importedVols = rustCount;
+                } catch (Throwable ignored) {}
+            }
         }
 
         return new MigrationResult(any, "SVC", importedVols);

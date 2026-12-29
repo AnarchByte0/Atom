@@ -211,5 +211,15 @@
     "message.voicechat.player_already_in_group":  "Tá %s sa ghrúpa seo cheana féin",
     "message.voicechat.player_no_voicechat":  "Níl comhrá gutha suiteáilte ag %s",
     "message.voicechat.player_not_connected":  "Níl %s ceangailte le comhrá gutha",
-    "message.voicechat.voice_chat_not_connected":  "Níl comhrá gutha ceangailte"
+    "message.voicechat.voice_chat_not_connected":  "Níl comhrá gutha ceangailte",
+    "НЛ":  "BL",
+    "НП":  "BR",
+    "ВЛ":  "TL",
+    "ВП":  "TR",
+    "Кодер: GPU (HW)":  "Encoder: GPU (HW)",
+    "Кодер: CPU (SW)":  "Encoder: CPU (SW)",
+    "Енкодер: AV1":  "Encoder: AV1",
+    "Енкодер: H.264":  "Encoder: H.264",
+    "Декодер: AV1":  "Decoder: AV1",
+    "Декодер: H.264":  "Decoder: H.264"
 }

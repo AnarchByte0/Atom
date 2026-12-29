@@ -562,3 +562,28 @@ pub unsafe extern "C" fn atom_audio_compute_spatial_3d(
         }
     });
 }
+
+/// Steps smoothed HUD animations (VU fast-attack/smooth-decay + pulsing REC dot alpha) in Rust.
+///
+/// # Safety
+/// `out_vu` and `out_rec_alpha` must be valid writable pointers.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn atom_audio_hud_anim_step(
+    prev_vu: f32,
+    target_vu: f32,
+    dt_ms: f32,
+    time_ms: u64,
+    out_vu: *mut f32,
+    out_rec_alpha: *mut f32,
+) {
+    ffi_guard_void(|| {
+        if out_vu.is_null() || out_rec_alpha.is_null() {
+            return;
+        }
+        let (vu, rec) = atom_audio::dsp::step_hud_anim(prev_vu, target_vu, dt_ms, time_ms);
+        unsafe {
+            *out_vu = vu;
+            *out_rec_alpha = rec;
+        }
+    });
+}

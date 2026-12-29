@@ -95,6 +95,23 @@ public final class AtomNative {
     private final MethodHandle compatPollAudio;
     private final MethodHandle compatIsAuthenticated;
     private final MethodHandle compatDestroy;
+    private final MethodHandle compatCountSvcVolumes;
+
+    private final MethodHandle sessionMgrCreate;
+    private final MethodHandle sessionMgrDestroy;
+    private final MethodHandle sessionMgrJoin;
+    private final MethodHandle sessionMgrLeave;
+    private final MethodHandle sessionMgrToggleBroadcast;
+    private final MethodHandle sessionMgrPeerCount;
+
+    private final MethodHandle clientEngineCreate;
+    private final MethodHandle clientEngineDestroy;
+    private final MethodHandle clientEngineMarkSpeaking;
+    private final MethodHandle clientEngineIsSpeaking;
+    private final MethodHandle clientEngineVideoLodMs;
+
+    private final MethodHandle audioHudAnimStep;
+    private final MethodHandle audioComputeSpatial3d;
 
     public static final int EXPECTED_ABI_VERSION = 1;
     public static final int STATUS_OK = 0;
@@ -253,6 +270,41 @@ public final class AtomNative {
                 FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS));
         this.clientSendKeepalive = downcall("atom_client_send_keepalive",
                 FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS));
+
+        this.compatCountSvcVolumes = optionalDowncall("atom_compat_count_svc_volumes",
+                FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG));
+        this.sessionMgrCreate = optionalDowncall("atom_session_mgr_create",
+                FunctionDescriptor.of(ValueLayout.ADDRESS));
+        this.sessionMgrDestroy = optionalDowncall("atom_session_mgr_destroy",
+                FunctionDescriptor.ofVoid(ValueLayout.ADDRESS));
+        this.sessionMgrJoin = optionalDowncall("atom_session_mgr_join",
+                FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG));
+        this.sessionMgrLeave = optionalDowncall("atom_session_mgr_leave",
+                FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_SHORT));
+        this.sessionMgrToggleBroadcast = optionalDowncall("atom_session_mgr_toggle_broadcast",
+                FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_SHORT));
+        this.sessionMgrPeerCount = optionalDowncall("atom_session_mgr_peer_count",
+                FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS));
+        this.clientEngineCreate = optionalDowncall("atom_client_engine_create",
+                FunctionDescriptor.of(ValueLayout.ADDRESS));
+        this.clientEngineDestroy = optionalDowncall("atom_client_engine_destroy",
+                FunctionDescriptor.ofVoid(ValueLayout.ADDRESS));
+        this.clientEngineMarkSpeaking = optionalDowncall("atom_client_engine_mark_speaking",
+                FunctionDescriptor.ofVoid(ValueLayout.ADDRESS, ValueLayout.JAVA_SHORT, ValueLayout.JAVA_LONG));
+        this.clientEngineIsSpeaking = optionalDowncall("atom_client_engine_is_speaking",
+                FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_SHORT, ValueLayout.JAVA_LONG));
+        this.clientEngineVideoLodMs = optionalDowncall("atom_client_engine_video_lod_ms",
+                FunctionDescriptor.of(ValueLayout.JAVA_LONG, ValueLayout.ADDRESS, ValueLayout.JAVA_SHORT, ValueLayout.JAVA_LONG));
+        this.audioHudAnimStep = optionalDowncall("atom_audio_hud_anim_step",
+                FunctionDescriptor.ofVoid(ValueLayout.JAVA_FLOAT, ValueLayout.JAVA_FLOAT, ValueLayout.JAVA_FLOAT,
+                        ValueLayout.JAVA_LONG, ValueLayout.ADDRESS, ValueLayout.ADDRESS));
+        this.audioComputeSpatial3d = optionalDowncall("atom_audio_compute_spatial_3d",
+                FunctionDescriptor.ofVoid(
+                        ValueLayout.JAVA_DOUBLE, ValueLayout.JAVA_DOUBLE, ValueLayout.JAVA_DOUBLE,
+                        ValueLayout.JAVA_FLOAT, ValueLayout.JAVA_FLOAT,
+                        ValueLayout.JAVA_DOUBLE, ValueLayout.JAVA_DOUBLE, ValueLayout.JAVA_DOUBLE,
+                        ValueLayout.JAVA_FLOAT, ValueLayout.JAVA_FLOAT, ValueLayout.JAVA_BYTE,
+                        ValueLayout.ADDRESS));
         this.clientSendVisibility = downcall("atom_client_send_visibility",
                 FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_SHORT, ValueLayout.JAVA_SHORT, ValueLayout.JAVA_BYTE, ValueLayout.JAVA_BYTE, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT));
         this.clientSendAudio = downcall("atom_client_send_audio",
@@ -1037,6 +1089,117 @@ public final class AtomNative {
                     outWhisper.get(ValueLayout.JAVA_BYTE, 0) != 0,
                     pos
             );
+        }
+    }
+
+    public MemorySegment sessionMgrCreate() throws Throwable {
+        if (sessionMgrCreate == null) return MemorySegment.NULL;
+        return (MemorySegment) sessionMgrCreate.invokeExact();
+    }
+
+    public void sessionMgrDestroy(MemorySegment handle) throws Throwable {
+        if (sessionMgrDestroy == null || handle == null || handle.equals(MemorySegment.NULL)) return;
+        sessionMgrDestroy.invokeExact(handle);
+    }
+
+    public int sessionMgrJoin(MemorySegment handle, byte[] uuid16, String name) throws Throwable {
+        if (sessionMgrJoin == null || handle == null || handle.equals(MemorySegment.NULL)) return 0;
+        byte[] nameBytes = (name == null ? "" : name).getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment uSeg = arena.allocateFrom(ValueLayout.JAVA_BYTE, uuid16);
+            MemorySegment nSeg = nameBytes.length == 0
+                    ? MemorySegment.NULL
+                    : arena.allocateFrom(ValueLayout.JAVA_BYTE, nameBytes);
+            return (int) sessionMgrJoin.invokeExact(handle, uSeg, nSeg, (long) nameBytes.length);
+        }
+    }
+
+    public boolean sessionMgrLeave(MemorySegment handle, int senderId) throws Throwable {
+        if (sessionMgrLeave == null || handle == null || handle.equals(MemorySegment.NULL)) return false;
+        return (int) sessionMgrLeave.invokeExact(handle, (short) senderId) > 0;
+    }
+
+    public boolean sessionMgrToggleBroadcast(MemorySegment handle, int senderId) throws Throwable {
+        if (sessionMgrToggleBroadcast == null || handle == null || handle.equals(MemorySegment.NULL)) return false;
+        return (int) sessionMgrToggleBroadcast.invokeExact(handle, (short) senderId) > 0;
+    }
+
+    public int sessionMgrPeerCount(MemorySegment handle) throws Throwable {
+        if (sessionMgrPeerCount == null || handle == null || handle.equals(MemorySegment.NULL)) return 0;
+        return (int) sessionMgrPeerCount.invokeExact(handle);
+    }
+
+    public MemorySegment clientEngineCreate() throws Throwable {
+        if (clientEngineCreate == null) return MemorySegment.NULL;
+        return (MemorySegment) clientEngineCreate.invokeExact();
+    }
+
+    public void clientEngineDestroy(MemorySegment handle) throws Throwable {
+        if (clientEngineDestroy == null || handle == null || handle.equals(MemorySegment.NULL)) return;
+        clientEngineDestroy.invokeExact(handle);
+    }
+
+    public void clientEngineMarkSpeaking(MemorySegment handle, int senderId, long nowMs) throws Throwable {
+        if (clientEngineMarkSpeaking == null || handle == null || handle.equals(MemorySegment.NULL)) return;
+        clientEngineMarkSpeaking.invokeExact(handle, (short) senderId, nowMs);
+    }
+
+    public boolean clientEngineIsSpeaking(MemorySegment handle, int senderId, long nowMs) throws Throwable {
+        if (clientEngineIsSpeaking == null || handle == null || handle.equals(MemorySegment.NULL)) return false;
+        return (int) clientEngineIsSpeaking.invokeExact(handle, (short) senderId, nowMs) > 0;
+    }
+
+    public long clientEngineVideoLodMs(MemorySegment handle, int senderId, long nowMs) throws Throwable {
+        if (clientEngineVideoLodMs == null || handle == null || handle.equals(MemorySegment.NULL)) return 500L;
+        return (long) clientEngineVideoLodMs.invokeExact(handle, (short) senderId, nowMs);
+    }
+
+    public int compatCountSvcVolumes(String propertiesText) throws Throwable {
+        if (compatCountSvcVolumes == null || propertiesText == null || propertiesText.isEmpty()) return 0;
+        byte[] bytes = propertiesText.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment seg = arena.allocateFrom(ValueLayout.JAVA_BYTE, bytes);
+            return (int) compatCountSvcVolumes.invokeExact(seg, (long) bytes.length);
+        }
+    }
+
+    public float[] audioHudAnimStep(float prevVu, float targetVu, float dtMs, long timeMs) throws Throwable {
+        if (audioHudAnimStep == null) return new float[]{targetVu, 1.0f};
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment outVu = arena.allocate(ValueLayout.JAVA_FLOAT);
+            MemorySegment outRec = arena.allocate(ValueLayout.JAVA_FLOAT);
+            audioHudAnimStep.invokeExact(prevVu, targetVu, dtMs, timeMs, outVu, outRec);
+            return new float[]{outVu.get(ValueLayout.JAVA_FLOAT, 0), outRec.get(ValueLayout.JAVA_FLOAT, 0)};
+        }
+    }
+
+    /**
+     * Calls Rust `atom_audio_compute_spatial_3d` and returns `{volume, pan, frontDot, elevDot, screenPx}`,
+     * or {@code null} when the native symbol is unavailable.
+     */
+    public float[] audioComputeSpatial3d(
+            double lx, double ly, double lz,
+            float yawDeg, float pitchDeg,
+            double tx, double ty, double tz,
+            float radius, float attenFactor, boolean inGroup
+    ) {
+        if (audioComputeSpatial3d == null) return null;
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment out = arena.allocate(20); // 4 x f32 + 1 x i32
+            audioComputeSpatial3d.invokeExact(
+                    lx, ly, lz, yawDeg, pitchDeg,
+                    tx, ty, tz, radius, attenFactor,
+                    (byte) (inGroup ? 1 : 0), out
+            );
+            return new float[]{
+                    out.get(ValueLayout.JAVA_FLOAT, 0),
+                    out.get(ValueLayout.JAVA_FLOAT, 4),
+                    out.get(ValueLayout.JAVA_FLOAT, 8),
+                    out.get(ValueLayout.JAVA_FLOAT, 12),
+                    (float) out.get(ValueLayout.JAVA_INT, 16)
+            };
+        } catch (Throwable t) {
+            return null;
         }
     }
 }

@@ -211,5 +211,15 @@
     "message.voicechat.player_already_in_group":  "%s er nú þegar í þessum hópi",
     "message.voicechat.player_no_voicechat":  "%s er ekki með raddspjall uppsett",
     "message.voicechat.player_not_connected":  "%s er ekki tengdur við raddspjall",
-    "message.voicechat.voice_chat_not_connected":  "Raddspjall er ekki tengt"
+    "message.voicechat.voice_chat_not_connected":  "Raddspjall er ekki tengt",
+    "НЛ":  "BL",
+    "НП":  "BR",
+    "ВЛ":  "TL",
+    "ВП":  "TR",
+    "Кодер: GPU (HW)":  "Encoder: GPU (HW)",
+    "Кодер: CPU (SW)":  "Encoder: CPU (SW)",
+    "Енкодер: AV1":  "Encoder: AV1",
+    "Енкодер: H.264":  "Encoder: H.264",
+    "Декодер: AV1":  "Decoder: AV1",
+    "Декодер: H.264":  "Decoder: H.264"
 }

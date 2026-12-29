@@ -190,12 +190,14 @@ public final class AtomWidgets {
                             active ? AtomUiDraw.TEXT_PRIMARY : (hovered ? AtomUiDraw.TEXT_YELLOW : AtomUiDraw.TEXT_MUTED), true);
                 }
                 case TEXT_PILL -> {
-                    int fill = hovered ? AtomUiDraw.BG_HOVER : AtomUiDraw.BG_PANEL;
-                    AtomUiDraw.drawMcButton(g, x, y, w, h, fill, AtomUiDraw.BORDER_HI, AtomUiDraw.BORDER_LO, hovered, 0xFFFFFFFF);
+                    int fill = !enabled ? 0xFF232323 : (hovered ? AtomUiDraw.BG_HOVER : AtomUiDraw.BG_PANEL);
+                    int hi = !enabled ? 0xFF3A3A3A : AtomUiDraw.BORDER_HI;
+                    int textCol = !enabled ? 0xFF6B6B6B : AtomUiDraw.TEXT_PRIMARY;
+                    AtomUiDraw.drawMcButton(g, x, y, w, h, fill, hi, AtomUiDraw.BORDER_LO, hovered, 0xFFFFFFFF);
                     boolean leftAlign = iconSupplier.getAsInt() == 1;
                     String shown = truncate(font, label, leftAlign ? (w - 10) : (w - 4));
                     int tx = leftAlign ? (x + 6) : (x + (w - font.width(shown)) / 2);
-                    g.text(font, shown, tx, y + (h - 8) / 2, AtomUiDraw.TEXT_PRIMARY, true);
+                    g.text(font, shown, tx, y + (h - 8) / 2, textCol, true);
                 }
                 case PRIMARY -> {
                     int fill = hovered ? 0xFF3A7D56 : 0xFF2D6A4F;
