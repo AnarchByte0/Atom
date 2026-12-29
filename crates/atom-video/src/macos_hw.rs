@@ -213,49 +213,51 @@ unsafe extern "C" fn vt_encode_callback(
     if status != 0 || output_ref_con.is_null() || sample_buffer.is_null() {
         return;
     }
-    let state = &*(output_ref_con as *const VtCallbackState);
-    let mut annex_b = Vec::new();
+    unsafe {
+        let state = &*(output_ref_con as *const VtCallbackState);
+        let mut annex_b = Vec::new();
 
-    // Extract SPS & PPS parameter sets if available (emitted on IDR frames).
-    let fmt = (state.fn_get_fmt_desc)(sample_buffer);
-    if !fmt.is_null() {
-        for idx in 0..2 {
-            let mut ptr_out: *const u8 = ptr::null();
-            let mut size_out: usize = 0;
-            let mut count_out: usize = 0;
-            let mut nal_hdr_len: i32 = 0;
-            let rc = (state.fn_get_param_set)(
-                fmt,
-                idx,
-                &mut ptr_out,
-                &mut size_out,
-                &mut count_out,
-                &mut nal_hdr_len,
-            );
-            if rc == 0 && !ptr_out.is_null() && size_out > 0 {
-                annex_b.extend_from_slice(&[0, 0, 0, 1]);
-                annex_b.extend_from_slice(std::slice::from_raw_parts(ptr_out, size_out));
+        // Extract SPS & PPS parameter sets if available (emitted on IDR frames).
+        let fmt = (state.fn_get_fmt_desc)(sample_buffer);
+        if !fmt.is_null() {
+            for idx in 0..2 {
+                let mut ptr_out: *const u8 = ptr::null();
+                let mut size_out: usize = 0;
+                let mut count_out: usize = 0;
+                let mut nal_hdr_len: i32 = 0;
+                let rc = (state.fn_get_param_set)(
+                    fmt,
+                    idx,
+                    &mut ptr_out,
+                    &mut size_out,
+                    &mut count_out,
+                    &mut nal_hdr_len,
+                );
+                if rc == 0 && !ptr_out.is_null() && size_out > 0 {
+                    annex_b.extend_from_slice(&[0, 0, 0, 1]);
+                    annex_b.extend_from_slice(std::slice::from_raw_parts(ptr_out, size_out));
+                }
             }
         }
-    }
 
-    let block = (state.fn_get_data_buf)(sample_buffer);
-    if block.is_null() {
-        return;
-    }
-    let mut len_at_off: usize = 0;
-    let mut total_len: usize = 0;
-    let mut data_ptr: *const u8 = ptr::null();
-    if (state.fn_get_data_ptr)(block, 0, &mut len_at_off, &mut total_len, &mut data_ptr) == 0
-        && !data_ptr.is_null()
-        && total_len > 0
-    {
-        let avcc = std::slice::from_raw_parts(data_ptr, total_len);
-        annex_b.extend_from_slice(&avcc_to_annex_b(avcc));
-    }
+        let block = (state.fn_get_data_buf)(sample_buffer);
+        if block.is_null() {
+            return;
+        }
+        let mut len_at_off: usize = 0;
+        let mut total_len: usize = 0;
+        let mut data_ptr: *const u8 = ptr::null();
+        if (state.fn_get_data_ptr)(block, 0, &mut len_at_off, &mut total_len, &mut data_ptr) == 0
+            && !data_ptr.is_null()
+            && total_len > 0
+        {
+            let avcc = std::slice::from_raw_parts(data_ptr, total_len);
+            annex_b.extend_from_slice(&avcc_to_annex_b(avcc));
+        }
 
-    if !annex_b.is_empty() {
-        *state.latest_packet.lock() = Some(annex_b);
+        if !annex_b.is_empty() {
+            *state.latest_packet.lock() = Some(annex_b);
+        }
     }
 }
 
