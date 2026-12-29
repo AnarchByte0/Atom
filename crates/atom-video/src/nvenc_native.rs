@@ -510,6 +510,7 @@ pub struct NvencHardwareEncoder {
     width: u32,
     height: u32,
     frame_idx: u32,
+    force_idr: bool,
     nv12_scratch: Vec<u8>,
 }
 
@@ -652,12 +653,17 @@ impl NvencHardwareEncoder {
             width,
             height,
             frame_idx: 0,
+            force_idr: true,
             nv12_scratch: Vec::new(),
         })
     }
 
     pub fn driver_info(&self) -> NvencDriverInfo {
         self.info
+    }
+
+    pub fn request_keyframe(&mut self) {
+        self.force_idr = true;
     }
 
     pub fn encode_rgba(&mut self, w: u32, h: u32, rgba: &[u8]) -> Option<Vec<u8>> {
@@ -738,11 +744,12 @@ impl NvencHardwareEncoder {
                 return None;
             }
 
-            let flags = if self.frame_idx == 0 {
+            let flags = if self.frame_idx == 0 || self.force_idr || self.frame_idx.is_multiple_of(30) {
                 NV_ENC_PIC_FLAG_FORCEIDR | NV_ENC_PIC_FLAG_OUTPUT_SPSPPS
             } else {
                 0
             };
+            self.force_idr = false;
             let mut pic = NvEncPicParams {
                 version: nvencapi_struct_version_ext(7, self.info.active_major, self.info.active_minor),
                 input_width: w,

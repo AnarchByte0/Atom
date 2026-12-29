@@ -118,6 +118,15 @@ public final class RemoteVideoManager {
         return pv == null ? null : pv.uuid;
     }
 
+    /** Returns a snapshot of all registered {@code senderId -> UUID} peers. */
+    public Map<Integer, UUID> registeredPeersSnapshot() {
+        Map<Integer, UUID> out = new java.util.HashMap<>(peersBySender.size());
+        for (PeerVideo pv : peersBySender.values()) {
+            out.put(pv.senderId, pv.uuid);
+        }
+        return out;
+    }
+
     public void clear() {
         for (Integer id : peersBySender.keySet().toArray(new Integer[0])) {
             removePeer(id);

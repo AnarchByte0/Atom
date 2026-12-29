@@ -461,6 +461,15 @@ impl VideoCodecPipeline {
     }
 
     pub fn request_keyframe(&mut self) {
+        #[cfg(target_os = "windows")]
+        {
+            if let Some(enc) = self.nvenc.as_mut() {
+                enc.request_keyframe();
+            }
+            if let Some(enc) = self.nvenc_av1.as_mut() {
+                enc.request_keyframe();
+            }
+        }
         crate::codec::VideoCodec::request_keyframe(&mut self.h264);
     }
 
@@ -503,10 +512,11 @@ impl VideoCodecPipeline {
     /// game thread every frame and tank FPS whenever HW encode was enabled.
     #[allow(unused_variables)]
     fn encode_hw_rgba(&mut self, w: u32, h: u32, rgba: &[u8]) -> Option<Vec<u8>> {
-        // Hardware mode automatically prefers HW AV1 when supported by the GPU,
-        // falling back seamlessly to HW H.264.
+        // Default to HW H.264 so every client with built-in OpenH264 can decode without
+        // requiring an external dav1d.dll. Only prefer HW AV1 when explicitly opted in.
         #[cfg(target_os = "windows")]
-        if let Some(enc) = self.nvenc_av1.as_mut()
+        if is_prefer_av1()
+            && let Some(enc) = self.nvenc_av1.as_mut()
             && let Some(pkt) = enc.encode_rgba(w, h, rgba)
         {
             return Some(pkt);
@@ -531,6 +541,13 @@ impl VideoCodecPipeline {
         }
         #[cfg(target_os = "windows")]
         if let Some(enc) = self.mf_enc.as_mut()
+            && let Some(pkt) = enc.encode_rgba(w, h, rgba)
+        {
+            return Some(pkt);
+        }
+        #[cfg(target_os = "windows")]
+        if !is_prefer_av1()
+            && let Some(enc) = self.nvenc_av1.as_mut()
             && let Some(pkt) = enc.encode_rgba(w, h, rgba)
         {
             return Some(pkt);

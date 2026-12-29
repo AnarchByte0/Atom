@@ -1272,6 +1272,15 @@ public final class AtomFabricMod implements ClientModInitializer {
             if (!udpClientHandle.equals(MemorySegment.NULL)) {
                 try { api.clientAddPeerKey(udpClientHandle, pk.peerId(), pk.mediaKey()); } catch (Throwable ignored) {}
             }
+            if (!loopbackHandle.equals(MemorySegment.NULL)) {
+                // Prevent newly-joined peers far outside entity tracking range from playing
+                // at default volume=1.0 before the next runSceneScanner() pass runs.
+                boolean inGroup = atomGroupMembers.contains(pk.playerUuid());
+                float initVol = inGroup
+                        ? (config.mutedPlayers.contains(pk.playerUuid()) ? 0f : config.playerVolume(pk.playerUuid()))
+                        : 0f;
+                try { api.loopbackSetPeerSpatial3d(loopbackHandle, pk.peerId(), initVol, 0f, 1f, 0f, 0f, 0f); } catch (Throwable ignored) {}
+            }
         }
     }
 
@@ -1989,6 +1998,7 @@ public final class AtomFabricMod implements ClientModInitializer {
         int startIdx = playerCount == 0 ? 0 : Math.floorMod(acousticCursor, playerCount);
         int raycastsDone = 0;
         int nextCursor = startIdx;
+        java.util.HashSet<Integer> seenSenderIds = new java.util.HashSet<>();
 
         for (int i = 0; i < playerCount; i++) {
             int idx = (startIdx + i) % playerCount;
@@ -1998,6 +2008,7 @@ public final class AtomFabricMod implements ClientModInitializer {
                     ? compatPeerIds.get(p.getUUID())
                     : remoteVideo.senderIdForUuid(p.getUUID());
             if (senderId == null) continue;
+            seenSenderIds.add(senderId);
 
             Vec3 targetEye = p.getEyePosition();
             double dx = targetEye.x - eye.x;
@@ -2085,6 +2096,31 @@ public final class AtomFabricMod implements ClientModInitializer {
             } catch (Throwable ignored) {}
         }
         acousticCursor = nextCursor;
+
+        // Silence peers outside client entity tracking range / in another dimension
+        // (and tell the SFU they are out of range so it stops wasting bandwidth).
+        if (!compatMode) {
+            int maxDistMm = config.sendDistanceData
+                    ? (int) Math.min(Integer.MAX_VALUE, Math.round(maxDist * 1000.0))
+                    : 0;
+            for (java.util.Map.Entry<Integer, UUID> entry : remoteVideo.registeredPeersSnapshot().entrySet()) {
+                int sid = entry.getKey();
+                if (seenSenderIds.contains(sid)) continue;
+                UUID peerUuid = entry.getValue();
+                boolean inGroup = atomGroupMembers.contains(peerUuid);
+                try {
+                    if (!loopbackHandle.equals(MemorySegment.NULL)) {
+                        float vol = inGroup
+                                ? (config.mutedPlayers.contains(peerUuid) ? 0f : config.playerVolume(peerUuid))
+                                : 0f;
+                        api.loopbackSetPeerSpatial3d(loopbackHandle, sid, vol, 0f, 1f, 0f, 0f, 0f);
+                    }
+                    if (!inGroup && !udpClientHandle.equals(MemorySegment.NULL)) {
+                        api.clientSendVisibility(udpClientHandle, sid, 0, 255, 0, Integer.MAX_VALUE, maxDistMm);
+                    }
+                } catch (Throwable ignored) {}
+            }
+        }
     }
 
     private float estimateCaveRoomSize(Minecraft mc, BlockPos pos) {

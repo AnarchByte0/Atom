@@ -1,8 +1,8 @@
 use crate::status::{AtomStatus, ffi_guard, ffi_guard_ptr, ffi_guard_void};
 use atom_video::{
-    AvLipSync, CameraCapture, CompactYuvCodec, DynamicFpsController, InWorldScreenManager,
-    LipSyncAction, OpenH264Codec, VideoCodecPipeline, detect_hw_backend, has_hw_av1_encode,
-    list_camera_devices,
+    Av1Decoder, AvLipSync, CameraCapture, CompactYuvCodec, DynamicFpsController,
+    InWorldScreenManager, LipSyncAction, OpenH264Codec, VideoCodecPipeline, detect_hw_backend,
+    has_hw_av1_encode, list_camera_devices,
 };
 use std::collections::HashMap;
 use std::ptr;
@@ -15,8 +15,29 @@ pub struct CameraHandle {
     fallback_codec: Mutex<CompactYuvCodec>,
 }
 
-fn peer_h264_decoders() -> &'static Mutex<HashMap<u16, OpenH264Codec>> {
-    static DEC: OnceLock<Mutex<HashMap<u16, OpenH264Codec>>> = OnceLock::new();
+#[derive(Default)]
+struct PeerVideoDecoder {
+    h264: OpenH264Codec,
+    av1: Av1Decoder,
+}
+
+impl PeerVideoDecoder {
+    fn decode_to_rgba(&mut self, data: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
+        let is_annex_b = data.starts_with(&[0, 0, 0, 1]) || data.starts_with(&[0, 0, 1]);
+        if is_annex_b {
+            self.h264
+                .decode_to_rgba(data)
+                .or_else(|| self.av1.decode_to_rgba(data))
+        } else {
+            self.av1
+                .decode_to_rgba(data)
+                .or_else(|| self.h264.decode_to_rgba(data))
+        }
+    }
+}
+
+fn peer_video_decoders() -> &'static Mutex<HashMap<u16, PeerVideoDecoder>> {
+    static DEC: OnceLock<Mutex<HashMap<u16, PeerVideoDecoder>>> = OnceLock::new();
     DEC.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
@@ -289,7 +310,7 @@ pub unsafe extern "C" fn atom_video_decode_abgr_for_peer(
         let decoded = if data.first() == Some(&CompactYuvCodec::MAGIC) {
             CompactYuvCodec::decode_to_rgba(data)
         } else {
-            peer_h264_decoders()
+            peer_video_decoders()
                 .lock()
                 .ok()
                 .and_then(|mut map| map.entry(sender_id).or_default().decode_to_rgba(data))
@@ -333,7 +354,7 @@ pub unsafe extern "C" fn atom_video_decode_rgba_for_peer(
         let decoded = if data.first() == Some(&CompactYuvCodec::MAGIC) {
             CompactYuvCodec::decode_to_rgba(data)
         } else {
-            peer_h264_decoders()
+            peer_video_decoders()
                 .lock()
                 .ok()
                 .and_then(|mut map| map.entry(sender_id).or_default().decode_to_rgba(data))
@@ -373,9 +394,9 @@ pub unsafe extern "C" fn atom_video_decode_yuv420_for_peer(
             return AtomStatus::NullPtr as i32;
         }
         let data = unsafe { std::slice::from_raw_parts(data_ptr, data_len) };
-        let decoded = peer_h264_decoders().lock().ok().and_then(|mut map| {
+        let decoded = peer_video_decoders().lock().ok().and_then(|mut map| {
             let dec = map.entry(sender_id).or_default();
-            atom_video::VideoCodec::decode_to_i420(dec, data)
+            atom_video::VideoCodec::decode_to_i420(&mut dec.h264, data)
         });
         let Some((w, h, yuv)) = decoded else {
             return AtomStatus::InvalidArg as i32;
@@ -523,7 +544,7 @@ pub extern "C" fn atom_screen_remove(screen_id: u32) -> i32 {
 #[unsafe(no_mangle)]
 pub extern "C" fn atom_video_remove_decoder(sender_id: u16) -> i32 {
     ffi_guard(|| {
-        if let Ok(mut map) = peer_h264_decoders().lock() {
+        if let Ok(mut map) = peer_video_decoders().lock() {
             map.remove(&sender_id);
         }
         if let Ok(mut ls) = peer_lipsync_map().lock() {
@@ -622,14 +643,14 @@ mod tests {
         assert!(out2[1] > out2[0], "peer 102 should be green");
 
         {
-            let map = peer_h264_decoders().lock().unwrap();
+            let map = peer_video_decoders().lock().unwrap();
             assert!(map.contains_key(&101));
             assert!(map.contains_key(&102));
         }
 
         assert_eq!(atom_video_remove_decoder(101), AtomStatus::Ok as i32);
         assert_eq!(atom_video_remove_decoder(102), AtomStatus::Ok as i32);
-        let map = peer_h264_decoders().lock().unwrap();
+        let map = peer_video_decoders().lock().unwrap();
         assert!(!map.contains_key(&101));
         assert!(!map.contains_key(&102));
     }
