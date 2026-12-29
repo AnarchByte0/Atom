@@ -102,29 +102,29 @@ pub fn rgba_to_nv12(w: u32, h: u32, rgba: &[u8], out_nv12: &mut Vec<u8>) {
     out_nv12.clear();
     out_nv12.resize(y_len + uv_len, 0);
     let (y_plane, uv_plane) = out_nv12.split_at_mut(y_len);
+    let row_bytes = w * 4;
 
-    for row in 0..h {
-        let row_off = row * w * 4;
-        let y_off = row * w;
-        for col in 0..w {
-            let p = row_off + col * 4;
-            let r = rgba[p] as i32;
-            let g = rgba[p + 1] as i32;
-            let b = rgba[p + 2] as i32;
-            let y = ((66 * r + 129 * g + 25 * b + 128) >> 8) + 16;
-            y_plane[y_off + col] = y.clamp(16, 235) as u8;
+    for (row, (src_row, y_dst)) in rgba[..h * row_bytes]
+        .chunks_exact(row_bytes)
+        .zip(y_plane.chunks_exact_mut(w))
+        .enumerate()
+    {
+        let px_row = src_row.as_chunks::<4>().0;
+        for (px, y_out) in px_row.iter().zip(y_dst.iter_mut()) {
+            let r = px[0] as i32;
+            let g = px[1] as i32;
+            let b = px[2] as i32;
+            *y_out = (((66 * r + 129 * g + 25 * b + 128) >> 8) + 16).clamp(16, 235) as u8;
         }
         if row % 2 == 0 {
-            let uv_row = (row / 2) * w;
-            for col in (0..w).step_by(2) {
-                let p = row_off + col * 4;
-                let r = rgba[p] as i32;
-                let g = rgba[p + 1] as i32;
-                let b = rgba[p + 2] as i32;
-                let u = ((-38 * r - 74 * g + 112 * b + 128) >> 8) + 128;
-                let v = ((112 * r - 94 * g - 18 * b + 128) >> 8) + 128;
-                uv_plane[uv_row + col] = u.clamp(16, 240) as u8;
-                uv_plane[uv_row + col + 1] = v.clamp(16, 240) as u8;
+            let uv_dst = &mut uv_plane[(row / 2) * w..(row / 2 + 1) * w];
+            for (px_pair, uv_out) in px_row.as_chunks::<2>().0.iter().zip(uv_dst.as_chunks_mut::<2>().0.iter_mut()) {
+                let p = &px_pair[0];
+                let r = p[0] as i32;
+                let g = p[1] as i32;
+                let b = p[2] as i32;
+                uv_out[0] = (((-38 * r - 74 * g + 112 * b + 128) >> 8) + 128).clamp(16, 240) as u8;
+                uv_out[1] = (((112 * r - 94 * g - 18 * b + 128) >> 8) + 128).clamp(16, 240) as u8;
             }
         }
     }

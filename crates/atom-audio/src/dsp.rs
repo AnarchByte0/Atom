@@ -585,6 +585,52 @@ impl UiAnimState {
     }
 }
 
+/// C-ABI peer pose & acoustic descriptor for single-call batch 3D spatial updates.
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub struct PeerPoseInput {
+    pub peer_id: u16,
+    pub _pad: u16,
+    pub x: f32,
+    pub y: f32,
+    pub z: f32,
+    pub volume: f32,
+    pub occlusion: f32,
+    pub reverb: f32,
+    pub max_distance: f32,
+}
+
+/// Computes smoothed 3D `(gain, pan)` for a single peer relative to listener pose & yaw.
+pub fn compute_peer_spatial(
+    lx: f32,
+    ly: f32,
+    lz: f32,
+    yaw_deg: f32,
+    peer: &PeerPoseInput,
+) -> (f32, f32) {
+    let dx = peer.x - lx;
+    let dy = peer.y - ly;
+    let dz = peer.z - lz;
+    let dist = (dx * dx + dy * dy + dz * dz).sqrt();
+    let max_d = peer.max_distance.max(1.0);
+    if dist >= max_d {
+        return (0.0, 0.0);
+    }
+    let norm = (dist / max_d).clamp(0.0, 1.0);
+    // Smooth cosine rolloff to zero at max_distance (no hard cutoff pop).
+    let atten = 0.5 * (1.0 + (norm * std::f32::consts::PI).cos());
+    let occ_gain = 1.0 - peer.occlusion.clamp(0.0, 1.0) * 0.65;
+    let gain = (peer.volume.clamp(0.0, 4.0) * atten * occ_gain).clamp(0.0, 4.0);
+    if dist < 1e-4 {
+        return (gain, 0.0);
+    }
+    let yaw = yaw_deg.to_radians();
+    let right_x = -yaw.cos();
+    let right_z = -yaw.sin();
+    let pan = ((dx * right_x + dz * right_z) / dist).clamp(-1.0, 1.0);
+    (gain, pan)
+}
+
 /// Exponentially smooths per-peer acoustic occlusion & reverb targets without zipper noise.
 /// `dt_ms` is clamped to `[0.0, 250.0]` ms so tab-switches never overshoot.
 pub fn smooth_acoustics(
@@ -747,5 +793,26 @@ mod tests {
         let (occ2, rev2) = super::smooth_acoustics(occ1, 0.0, rev1, 0.0, 50.0);
         assert!(occ2 >= 0.0 && occ2 < occ1);
         assert!(rev2 >= 0.0 && rev2 < rev1);
+    }
+
+    #[test]
+    fn compute_peer_spatial_rolls_off_and_pans() {
+        let p = super::PeerPoseInput {
+            peer_id: 7,
+            _pad: 0,
+            x: 10.0,
+            y: 0.0,
+            z: 0.0,
+            volume: 1.0,
+            occlusion: 0.0,
+            reverb: 0.0,
+            max_distance: 48.0,
+        };
+        let (gain_near, pan_near) = super::compute_peer_spatial(0.0, 0.0, 0.0, 0.0, &p);
+        assert!(gain_near > 0.85 && gain_near <= 1.0);
+        assert!(pan_near.abs() > 0.9);
+        let p_far = super::PeerPoseInput { x: 60.0, ..p };
+        let (gain_far, _) = super::compute_peer_spatial(0.0, 0.0, 0.0, 0.0, &p_far);
+        assert_eq!(gain_far, 0.0);
     }
 }

@@ -53,6 +53,7 @@ public final class AtomNative {
     private final MethodHandle videoDecodeAbgrForPeer;
     private final MethodHandle videoDecodeYuv420ForPeer;
     private final MethodHandle audioSmoothAcoustics;
+    private final MethodHandle loopbackUpdatePeersBatch;
     private final MethodHandle videoRemoveDecoder;
     private final MethodHandle cameraRequestKeyframe;
     private final MethodHandle cameraStop;
@@ -195,6 +196,10 @@ public final class AtomNative {
         this.audioSmoothAcoustics = optionalDowncall("atom_audio_smooth_acoustics",
                 FunctionDescriptor.ofVoid(ValueLayout.JAVA_FLOAT, ValueLayout.JAVA_FLOAT, ValueLayout.JAVA_FLOAT,
                         ValueLayout.JAVA_FLOAT, ValueLayout.JAVA_FLOAT, ValueLayout.ADDRESS, ValueLayout.ADDRESS));
+        this.loopbackUpdatePeersBatch = optionalDowncall("atom_loopback_update_peers_batch",
+                FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_FLOAT,
+                        ValueLayout.JAVA_FLOAT, ValueLayout.JAVA_FLOAT, ValueLayout.JAVA_FLOAT,
+                        ValueLayout.ADDRESS, ValueLayout.JAVA_LONG));
         this.videoDecodeYuv420ForPeer = downcall("atom_video_decode_yuv420_for_peer",
                 FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.JAVA_SHORT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG,
                         ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG));
@@ -837,6 +842,23 @@ public final class AtomNative {
             return true;
         } catch (Throwable t) {
             return false;
+        }
+    }
+
+    public int loopbackUpdatePeersBatch(
+            MemorySegment handle,
+            float lx,
+            float ly,
+            float lz,
+            float yawDeg,
+            MemorySegment peersBuf,
+            long count
+    ) {
+        if (loopbackUpdatePeersBatch == null || handle == null || handle.equals(MemorySegment.NULL)) return 0;
+        try {
+            return (int) loopbackUpdatePeersBatch.invokeExact(handle, lx, ly, lz, yawDeg, peersBuf, count);
+        } catch (Throwable t) {
+            return 0;
         }
     }
 

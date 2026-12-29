@@ -108,23 +108,23 @@ pub fn yuv420_to_abgr_fast(w: u32, h: u32, yuv: &[u8], out_abgr: &mut [u8]) -> u
     let u_plane = &yuv[y_len..y_len + uv_len];
     let v_plane = &yuv[y_len + uv_len..y_len + uv_len * 2];
 
-    for py in 0..h {
-        let y_row = py * w;
+    for (py, (y_row, out_row)) in y_plane
+        .chunks_exact(w)
+        .zip(out_abgr[..out_len].chunks_exact_mut(w * 4))
+        .enumerate()
+    {
         let c_row = (py >> 1) * cw;
-        let out_row = py * w * 4;
-        for px in 0..w {
-            let y = (y_plane[y_row + px] as i32 - 16).max(0) * 298 + 128;
-            let c_idx = c_row + (px >> 1);
-            let u = u_plane[c_idx] as i32 - 128;
-            let v = v_plane[c_idx] as i32 - 128;
-            let r = ((y + 409 * v) >> 8).clamp(0, 255) as u8;
-            let g = ((y - 100 * u - 208 * v) >> 8).clamp(0, 255) as u8;
-            let b = ((y + 516 * u) >> 8).clamp(0, 255) as u8;
-            let o = out_row + px * 4;
-            out_abgr[o] = r;
-            out_abgr[o + 1] = g;
-            out_abgr[o + 2] = b;
-            out_abgr[o + 3] = 255;
+        let u_row = &u_plane[c_row..c_row + cw];
+        let v_row = &v_plane[c_row..c_row + cw];
+        for (px, (&yv, dst)) in y_row.iter().zip(out_row.as_chunks_mut::<4>().0.iter_mut()).enumerate() {
+            let y = (yv as i32 - 16).max(0) * 298 + 128;
+            let ci = px >> 1;
+            let u = u_row[ci] as i32 - 128;
+            let v = v_row[ci] as i32 - 128;
+            dst[0] = ((y + 409 * v) >> 8).clamp(0, 255) as u8;
+            dst[1] = ((y - 100 * u - 208 * v) >> 8).clamp(0, 255) as u8;
+            dst[2] = ((y + 516 * u) >> 8).clamp(0, 255) as u8;
+            dst[3] = 255;
         }
     }
     out_len
@@ -139,35 +139,42 @@ pub fn rgba_to_yuv420_fast(w: u32, h: u32, rgba: &[u8], out_yuv: &mut Vec<u8>) {
         return;
     }
     let y_len = w * h;
-    let uv_len = (w / 2) * (h / 2);
+    let cw = w / 2;
+    let uv_len = cw * (h / 2);
     out_yuv.clear();
     out_yuv.resize(y_len + uv_len * 2, 0);
     let (y_plane, uv_planes) = out_yuv.split_at_mut(y_len);
     let (u_plane, v_plane) = uv_planes.split_at_mut(uv_len);
+    let row_bytes = w * 4;
 
-    for row in 0..h {
-        let row_off = row * w * 4;
-        let y_off = row * w;
-        for col in 0..w {
-            let p = row_off + col * 4;
-            let r = rgba[p] as i32;
-            let g = rgba[p + 1] as i32;
-            let b = rgba[p + 2] as i32;
-            let y = ((66 * r + 129 * g + 25 * b + 128) >> 8) + 16;
-            y_plane[y_off + col] = y.clamp(16, 235) as u8;
+    for (row, (src_row, y_dst)) in rgba[..h * row_bytes]
+        .chunks_exact(row_bytes)
+        .zip(y_plane.chunks_exact_mut(w))
+        .enumerate()
+    {
+        let px_row = src_row.as_chunks::<4>().0;
+        for (px, y_out) in px_row.iter().zip(y_dst.iter_mut()) {
+            let r = px[0] as i32;
+            let g = px[1] as i32;
+            let b = px[2] as i32;
+            *y_out = (((66 * r + 129 * g + 25 * b + 128) >> 8) + 16).clamp(16, 235) as u8;
         }
         if row % 2 == 0 {
-            let uv_row = (row / 2) * (w / 2);
-            for col in (0..w).step_by(2) {
-                let p = row_off + col * 4;
-                let r = rgba[p] as i32;
-                let g = rgba[p + 1] as i32;
-                let b = rgba[p + 2] as i32;
-                let u = ((-38 * r - 74 * g + 112 * b + 128) >> 8) + 128;
-                let v = ((112 * r - 94 * g - 18 * b + 128) >> 8) + 128;
-                let idx = uv_row + col / 2;
-                u_plane[idx] = u.clamp(16, 240) as u8;
-                v_plane[idx] = v.clamp(16, 240) as u8;
+            let uv_off = (row / 2) * cw;
+            let u_dst = &mut u_plane[uv_off..uv_off + cw];
+            let v_dst = &mut v_plane[uv_off..uv_off + cw];
+            for (px_pair, (u_out, v_out)) in px_row
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .zip(u_dst.iter_mut().zip(v_dst.iter_mut()))
+            {
+                let p = &px_pair[0];
+                let r = p[0] as i32;
+                let g = p[1] as i32;
+                let b = p[2] as i32;
+                *u_out = (((-38 * r - 74 * g + 112 * b + 128) >> 8) + 128).clamp(16, 240) as u8;
+                *v_out = (((112 * r - 94 * g - 18 * b + 128) >> 8) + 128).clamp(16, 240) as u8;
             }
         }
     }

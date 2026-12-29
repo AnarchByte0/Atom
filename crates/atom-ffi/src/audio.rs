@@ -413,6 +413,55 @@ pub unsafe extern "C" fn atom_loopback_set_peer_spatial_3d(
     })
 }
 
+/// Updates full 3D HRTF spatial parameters for a batch of peers in a single FFI call.
+///
+/// # Safety
+/// `handle` must be valid, and `peers` must point to `count` initialized `PeerPoseInput` structs.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn atom_loopback_update_peers_batch(
+    handle: *mut LoopbackHandle,
+    lx: f32,
+    ly: f32,
+    lz: f32,
+    yaw_deg: f32,
+    peers: *const atom_audio::dsp::PeerPoseInput,
+    count: usize,
+) -> i32 {
+    ffi_guard(|| {
+        if handle.is_null() || (count > 0 && peers.is_null()) {
+            return AtomStatus::NullPtr as i32;
+        }
+        let slice = if count == 0 {
+            &[]
+        } else {
+            unsafe { std::slice::from_raw_parts(peers, count) }
+        };
+        let yaw = yaw_deg.to_radians();
+        let fwd_x = -yaw.sin();
+        let fwd_z = yaw.cos();
+        let engine = unsafe { &(*handle).0 };
+        for peer in slice {
+            let (gain, pan) = atom_audio::dsp::compute_peer_spatial(lx, ly, lz, yaw_deg, peer);
+            let dx = peer.x - lx;
+            let dy = peer.y - ly;
+            let dz = peer.z - lz;
+            let dist = (dx * dx + dy * dy + dz * dz).sqrt().max(1e-4);
+            let front_dot = ((dx * fwd_x + dz * fwd_z) / dist).clamp(-1.0, 1.0);
+            let elev_dot = (dy / dist).clamp(-1.0, 1.0);
+            engine.set_peer_spatial_3d(
+                peer.peer_id,
+                gain,
+                pan,
+                front_dot,
+                elev_dot,
+                peer.occlusion.clamp(0.0, 1.0),
+                peer.reverb.clamp(0.0, 1.0),
+            );
+        }
+        slice.len() as i32
+    })
+}
+
 /// Removes a remote peer from the 3D spatial playback mixer.
 ///
 /// # Safety
