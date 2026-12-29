@@ -28,6 +28,12 @@ public final class AtomHudOverlay {
     private static final int ABOVE_HOTBAR_CLEARANCE = 44;
 
     private static final float[] UI_STATE_BUF = new float[4];
+    private static final int[] SEL_X_BUF = new int[2];
+    private static boolean smoothScrollChecked = false;
+    private static boolean smoothScrollActive = false;
+    private static java.lang.reflect.Field smoothSelectorPosField = null;
+    private static java.lang.reflect.Field smoothStaticSelectorField = null;
+    private static java.lang.reflect.Field smoothHotbarSmoothnessField = null;
     private static float speakAnim = 0.0f;
     private static float muteAnim = 0.0f;
     private static float deafenAnim = 0.0f;
@@ -117,7 +123,8 @@ public final class AtomHudOverlay {
 
         if (cfg.hudPosition == AtomConfig.HudPosition.HOTBAR_ONLY) {
             int selectedSlot = mcRef.player != null ? mcRef.player.getInventory().getSelectedSlot() : -1;
-            drawHotbarOnlyIndicator(g, hotbarLeft, hotbarTop, HOTBAR_W, HOTBAR_H, selectedSlot, cfg, speakAnim, muteAnim, deafenAnim, camOn, now);
+            int selCount = computeSelectorXPositions(mcRef, hotbarLeft, HOTBAR_W, selectedSlot, SEL_X_BUF);
+            drawHotbarOnlyIndicator(g, hotbarLeft, hotbarTop, HOTBAR_W, HOTBAR_H, SEL_X_BUF, selCount, cfg, speakAnim, muteAnim, deafenAnim, camOn, now);
         } else if (cfg.hudPosition == AtomConfig.HudPosition.HOTBAR_DOCKED) {
             drawActivityGlowBar(g, hotbarLeft, hotbarTop - 1, HOTBAR_W, cfg, speakAnim, muteAnim, deafenAnim, now);
         } else if (cfg.hudPosition == AtomConfig.HudPosition.ABOVE_HOTBAR && count > 0) {
@@ -200,7 +207,8 @@ public final class AtomHudOverlay {
         }
 
         if (cfg.hudPosition == AtomConfig.HudPosition.HOTBAR_ONLY) {
-            drawHotbarOnlyIndicator(g, hbX, hbY, hbW, hbH, 0, cfg, sAnim, mAnim, dAnim, demoCamOn, now);
+            SEL_X_BUF[0] = hbX;
+            drawHotbarOnlyIndicator(g, hbX, hbY, hbW, hbH, SEL_X_BUF, 1, cfg, sAnim, mAnim, dAnim, demoCamOn, now);
         }
 
         boolean showCamIcon = cfg.hudShowCamera && videoSupported;
@@ -258,16 +266,102 @@ public final class AtomHudOverlay {
      * - All Sound OFF (Deafened): warm amber-crimson border + top-left amber L-bracket.
      * - Camera ON: pulsing top-right corner crimson viewfinder L-bracket.
      */
+    private static void resolveSmoothScroll(Object hudInstance) {
+        if (smoothScrollChecked || hudInstance == null) return;
+        smoothScrollChecked = true;
+        try {
+            if (!net.fabricmc.loader.api.FabricLoader.getInstance().isModLoaded("smoothscroll")) {
+                return;
+            }
+            Class<?> cls = hudInstance.getClass();
+            while (cls != null) {
+                try {
+                    java.lang.reflect.Field f = cls.getDeclaredField("smoothSelectorPos");
+                    f.setAccessible(true);
+                    smoothSelectorPosField = f;
+                    break;
+                } catch (NoSuchFieldException ignored) {
+                    cls = cls.getSuperclass();
+                }
+            }
+            if (smoothSelectorPosField == null) return;
+            try {
+                Class<?> cfgCls = Class.forName("io.github.smajloslovakian.smoothscroll.cfg.SmScCfg");
+                try {
+                    java.lang.reflect.Field f = cfgCls.getDeclaredField("staticSelector");
+                    f.setAccessible(true);
+                    smoothStaticSelectorField = f;
+                } catch (NoSuchFieldException ignored) {}
+                try {
+                    java.lang.reflect.Field f = cfgCls.getDeclaredField("hotbarSmoothness");
+                    f.setAccessible(true);
+                    smoothHotbarSmoothnessField = f;
+                } catch (NoSuchFieldException ignored) {}
+            } catch (Throwable ignored) {}
+            smoothScrollActive = true;
+        } catch (Throwable ignored) {
+            smoothScrollActive = false;
+        }
+    }
+
+    private static int computeSelectorXPositions(Minecraft mc, int hx, int hw, int selectedSlot, int[] outX) {
+        if (selectedSlot < 0 || selectedSlot >= 9) return 0;
+        if (hw != HOTBAR_W) {
+            outX[0] = hx + selectedSlot * (hw / 9);
+            return 1;
+        }
+        if (mc != null && mc.gui != null && mc.gui.hud != null) {
+            Object hud = mc.gui.hud;
+            if (!smoothScrollChecked) {
+                resolveSmoothScroll(hud);
+            }
+            if (smoothScrollActive && smoothSelectorPosField != null) {
+                try {
+                    if (smoothHotbarSmoothnessField != null && smoothHotbarSmoothnessField.getFloat(null) == 0.0f) {
+                        outX[0] = hx - 1 + selectedSlot * 20;
+                        return 1;
+                    }
+                    boolean staticSel = smoothStaticSelectorField != null && smoothStaticSelectorField.getBoolean(null);
+                    if (staticSel) {
+                        outX[0] = hx - 1 + 4 * 20;
+                        return 1;
+                    }
+                    int px = Math.round(smoothSelectorPosField.getFloat(hud));
+                    outX[0] = hx - 1 + px;
+                    if (px > 160) {
+                        outX[1] = hx - 1 + px - 184;
+                        return 2;
+                    }
+                    return 1;
+                } catch (Throwable ignored) {}
+            }
+        }
+        outX[0] = hx - 1 + selectedSlot * 20;
+        return 1;
+    }
+
+    private static void drawSelectedSlotCapGradient(
+            GuiGraphicsExtractor g, int hx, int hw, int hy, int[] selXs, int selCount, int selW,
+            int rgb, int peakAlpha, float edgeFloor, float power
+    ) {
+        int clipMin = hx - 1;
+        int clipMax = hx + hw + 1;
+        for (int i = 0; i < selCount; i++) {
+            int start = Math.max(clipMin, selXs[i]);
+            int end = Math.min(clipMax, selXs[i] + selW);
+            if (end > start) {
+                drawHorizontalGradientSlice(g, hx, hw, start, end - start, hy - 1, rgb, peakAlpha, edgeFloor, power);
+            }
+        }
+    }
+
     private static void drawHotbarOnlyIndicator(
-            GuiGraphicsExtractor g, int hx, int hy, int hw, int hh, int selectedSlot,
+            GuiGraphicsExtractor g, int hx, int hy, int hw, int hh, int[] selXs, int selCount,
             AtomConfig cfg, float speakA, float muteA, float deafenA, boolean camOn, long now
     ) {
         int hLen = Math.min(18, Math.max(10, hw / 10));
         int vLen = Math.min(11, Math.max(7, hh / 2));
         float mult = Math.max(0.30f, Math.min(2.0f, cfg.hudIntensity));
-        int selX = (selectedSlot >= 0 && selectedSlot < 9)
-                ? ((hw == HOTBAR_W) ? (hx - 1 + selectedSlot * 20) : (hx + selectedSlot * (hw / 9)))
-                : -1;
         int selW = (hw == HOTBAR_W) ? 24 : (hw / 9);
 
         float deafS = cfg.hudMuteTint ? smoothstep(deafenA) : 0.0f;
@@ -284,9 +378,9 @@ public final class AtomHudOverlay {
             drawHorizontalGradientRect(g, hx, hy - 1, hw, 1, 0x3BFF7A, scaledAlpha(105 * strength, mult), 0.10f, 1.35f);
             drawHorizontalGradientRect(g, hx, hy - 2, hw, 1, 0x22FF66, scaledAlpha(38 * strength, mult), 0.0f, 1.7f);
             drawHorizontalGradientRect(g, hx, hy + hh, hw, 1, 0x1FDD55, scaledAlpha(85 * strength, mult), 0.10f, 1.35f);
-            if (selX >= 0) {
-                drawHorizontalGradientSlice(g, hx, hw, selX, selW, hy - 1, 0x3BFF7A, scaledAlpha(230 * strength, mult), 0.22f, 1.15f);
-                drawHorizontalGradientSlice(g, hx, hw, selX, selW, hy - 1, 0xB8FFD4, scaledAlpha(120 * strength, mult), 0.0f, 2.8f);
+            if (selCount > 0) {
+                drawSelectedSlotCapGradient(g, hx, hw, hy, selXs, selCount, selW, 0x3BFF7A, scaledAlpha(230 * strength, mult), 0.22f, 1.15f);
+                drawSelectedSlotCapGradient(g, hx, hw, hy, selXs, selCount, selW, 0xB8FFD4, scaledAlpha(120 * strength, mult), 0.0f, 2.8f);
             }
         }
         if (muteS > 0.005f) {
@@ -295,9 +389,9 @@ public final class AtomHudOverlay {
             drawHorizontalGradientRect(g, hx, hy + hh - 1, hw, 1, 0xE84040, scaledAlpha(155 * muteS, mult), 0.04f, 1.85f);
             drawHorizontalGradientRect(g, hx, hy - 1, hw, 1, 0xFF4040, scaledAlpha(58 * muteS, mult), 0.0f, 2.0f);
             drawHorizontalGradientRect(g, hx, hy + hh, hw, 1, 0xDD3333, scaledAlpha(44 * muteS, mult), 0.0f, 2.0f);
-            if (selX >= 0) {
-                drawHorizontalGradientSlice(g, hx, hw, selX, selW, hy - 1, 0xFF5252, scaledAlpha(185 * muteS, mult), 0.04f, 1.85f);
-                drawHorizontalGradientSlice(g, hx, hw, selX, selW, hy - 1, 0xFFAAAA, scaledAlpha(72 * muteS, mult), 0.0f, 3.0f);
+            if (selCount > 0) {
+                drawSelectedSlotCapGradient(g, hx, hw, hy, selXs, selCount, selW, 0xFF5252, scaledAlpha(185 * muteS, mult), 0.04f, 1.85f);
+                drawSelectedSlotCapGradient(g, hx, hw, hy, selXs, selCount, selW, 0xFFAAAA, scaledAlpha(72 * muteS, mult), 0.0f, 3.0f);
             }
         }
         if (deafS > 0.005f) {
@@ -307,9 +401,9 @@ public final class AtomHudOverlay {
             drawHorizontalGradientRect(g, hx, hy + hh - 1, hw, 1, 0xE88A18, scaledAlpha(170 * deafS, mult), 0.20f, 1.2f);
             drawHorizontalGradientRect(g, hx, hy - 1, hw, 1, 0xFF5533, scaledAlpha(68 * deafS, mult), 0.08f, 1.4f);
             drawHorizontalGradientRect(g, hx, hy + hh, hw, 1, 0xCC3333, scaledAlpha(52 * deafS, mult), 0.08f, 1.4f);
-            if (selX >= 0) {
-                drawHorizontalGradientSlice(g, hx, hw, selX, selW, hy - 1, 0xFFB02E, scaledAlpha(195 * deafS, mult), 0.22f, 1.2f);
-                drawHorizontalGradientSlice(g, hx, hw, selX, selW, hy - 1, 0xFFE299, scaledAlpha(95 * deafS, mult), 0.0f, 2.8f);
+            if (selCount > 0) {
+                drawSelectedSlotCapGradient(g, hx, hw, hy, selXs, selCount, selW, 0xFFB02E, scaledAlpha(195 * deafS, mult), 0.22f, 1.2f);
+                drawSelectedSlotCapGradient(g, hx, hw, hy, selXs, selCount, selW, 0xFFE299, scaledAlpha(95 * deafS, mult), 0.0f, 2.8f);
             }
 
             // Top-left amber L-bracket mirroring the camera's top-right red bracket
