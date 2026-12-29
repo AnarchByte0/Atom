@@ -51,7 +51,8 @@ public final class AtomFabricServerMod implements ModInitializer {
                 acousticTickCounter = 0;
                 if (!sessions.listZones().isEmpty() || sessions.hasSvcPeers()) {
                     for (ServerPlayer sp : server.getPlayerList().getPlayers()) {
-                        sessions.updatePlayerPosition(sp.getUUID(), sp.getX(), sp.getY(), sp.getZ());
+                        int dimHash = sp.level().dimension().toString().hashCode();
+                        sessions.updatePlayerPosition(sp.getUUID(), sp.getX(), sp.getY(), sp.getZ(), dimHash);
                     }
                 }
                 if (sessions.config().sculkActivation) {
@@ -220,7 +221,7 @@ public final class AtomFabricServerMod implements ModInitializer {
         if (res == null) return;
         if (ServerPlayNetworking.canSend(player, SvcSecretPayload.TYPE)) {
             ServerPlayNetworking.send(player, new SvcSecretPayload(
-                    res.secret(), res.udpPort(), uuid, (byte) 0, 1024,
+                    res.secret(), uuid, res.udpPort(), uuid, (byte) 0, 1024,
                     res.maxVoiceDistance(), 1000, false, res.udpHost() == null ? "" : res.udpHost(), res.allowRecording()));
         }
         PeerKeyPayload announce = PeerKeyPayload.fromCore(res.announceToAtomPeers());

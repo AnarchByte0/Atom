@@ -89,6 +89,8 @@ struct PeerState {
     bridge_audio_nonce: std::sync::atomic::AtomicU64,
     /// World position in millimeters (updated by server tick when SVC peers or zones are active).
     pos_mm: Option<(i32, i32, i32)>,
+    /// Dimension identifier hash (`0` when unset) used to isolate cross-dimension SVC bridging.
+    dim_hash: u32,
 }
 
 impl PeerState {
@@ -305,6 +307,7 @@ impl SfuServer {
                 bridge_audio_seq: std::sync::atomic::AtomicU32::new(1),
                 bridge_audio_nonce: std::sync::atomic::AtomicU64::new(1),
                 pos_mm: None,
+                dim_hash: 0,
             },
         );
     }
@@ -375,6 +378,7 @@ impl SfuServer {
                 bridge_audio_seq: std::sync::atomic::AtomicU32::new(1),
                 bridge_audio_nonce: std::sync::atomic::AtomicU64::new(1),
                 pos_mm: None,
+                dim_hash: 0,
             },
         );
         drop(peers);
@@ -453,8 +457,21 @@ impl SfuServer {
 
     /// Updates a peer's 3D world position (in millimeters) in the O(1) spatial hash grid.
     pub fn update_peer_position(&self, sender_id: u16, x_mm: i32, y_mm: i32, z_mm: i32) {
+        self.update_peer_position_dim(sender_id, x_mm, y_mm, z_mm, 0);
+    }
+
+    /// Updates a peer's 3D world position (in millimeters) and dimension hash.
+    pub fn update_peer_position_dim(
+        &self,
+        sender_id: u16,
+        x_mm: i32,
+        y_mm: i32,
+        z_mm: i32,
+        dim_hash: u32,
+    ) {
         if let Some(peer) = self.inner.peers.write().get_mut(&sender_id) {
             peer.pos_mm = Some((x_mm, y_mm, z_mm));
+            peer.dim_hash = dim_hash;
         }
         self.inner.spatial.write().update(sender_id, x_mm, y_mm, z_mm);
     }
@@ -473,6 +490,8 @@ impl SfuServer {
         let mut buf = [0u8; MAX_UDP_PAYLOAD + 64];
         let mut flush_tick = tokio::time::interval(self.inner.config.coalesce_interval);
         flush_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        let mut svc_keepalive_tick = tokio::time::interval(Duration::from_secs(1));
+        svc_keepalive_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
 
         loop {
             tokio::select! {
@@ -480,12 +499,42 @@ impl SfuServer {
                 _ = flush_tick.tick() => {
                     self.flush_coalesced_audio().await;
                 }
+                _ = svc_keepalive_tick.tick() => {
+                    self.send_svc_keepalives().await;
+                }
                 recv = self.inner.socket.recv_from(&mut buf) => {
                     if let Ok((len, src)) = recv {
                         self.handle_datagram(&buf[..len], src).await;
                     }
                 }
             }
+        }
+    }
+
+    async fn send_svc_keepalives(&self) {
+        if self
+            .inner
+            .svc_peer_count
+            .load(std::sync::atomic::Ordering::Relaxed)
+            == 0
+        {
+            return;
+        }
+        let outgoing: Vec<(SocketAddr, Vec<u8>)> = {
+            let peers = self.inner.peers.read();
+            let mut out = Vec::new();
+            let ka_plain = crate::svc_bridge::encode_simple_ack(crate::svc_bridge::SVC_PKT_KEEPALIVE);
+            for peer in peers.values() {
+                if let (Some(addr), Some(crypto)) = (peer.addr, peer.svc_crypto.as_ref())
+                    && let Some(pkt) = crypto.encrypt_s2c(&ka_plain)
+                {
+                    out.push((addr, pkt));
+                }
+            }
+            out
+        };
+        if !outgoing.is_empty() {
+            let _ = crate::linux_batch::send_batch_async(&self.inner.socket, &outgoing).await;
         }
     }
 
@@ -584,8 +633,16 @@ impl SfuServer {
         };
         match pkt_type {
             SVC_PKT_AUTHENTICATE => {
-                // [5 | player_uuid(16B) | secret(16B)]
-                if plain.len() < 33 || plain[1..17] != uuid || plain[17..33] != crypto.secret {
+                // SVC 2.6.x sends empty body `[5]` (AES-128-GCM tag already proves secret);
+                // also accept legacy `[5 | player_uuid(16B) | secret(16B)]`.
+                let ok = if plain.len() == 1 {
+                    true
+                } else if plain.len() >= 33 {
+                    plain[1..17] == uuid && plain[17..33] == crypto.secret
+                } else {
+                    false
+                };
+                if !ok {
                     return;
                 }
                 if let Some(peer) = self.inner.peers.write().get_mut(&sender_id) {
@@ -671,7 +728,13 @@ impl SfuServer {
                         let Some(vaddr) = viewer.addr else {
                             continue;
                         };
-                        if !within_bridge_range(sender.pos_mm, viewer.pos_mm, dist) {
+                        if !within_bridge_range(
+                            sender.pos_mm,
+                            sender.dim_hash,
+                            viewer.pos_mm,
+                            viewer.dim_hash,
+                            dist,
+                        ) {
                             continue;
                         }
                         if let Some(ref vc) = viewer.svc_crypto {
@@ -842,7 +905,13 @@ impl SfuServer {
                         else {
                             continue;
                         };
-                        if !within_bridge_range(sender.pos_mm, viewer.pos_mm, dist) {
+                        if !within_bridge_range(
+                            sender.pos_mm,
+                            sender.dim_hash,
+                            viewer.pos_mm,
+                            viewer.dim_hash,
+                            dist,
+                        ) {
                             continue;
                         }
                         if let Some(pkt) =
@@ -1240,12 +1309,17 @@ impl SfuServer {
 #[inline]
 fn within_bridge_range(
     a: Option<(i32, i32, i32)>,
+    a_dim: u32,
     b: Option<(i32, i32, i32)>,
+    b_dim: u32,
     radius_blocks: f32,
 ) -> bool {
     let (Some((ax, ay, az)), Some((bx, by, bz))) = (a, b) else {
         return true;
     };
+    if a_dim != b_dim {
+        return false;
+    }
     let dx = (ax - bx) as i64;
     let dy = (ay - by) as i64;
     let dz = (az - bz) as i64;
@@ -1618,17 +1692,35 @@ mod tests {
             out.extend_from_slice(&ct);
             out
         };
-        let mut auth = vec![crate::svc_bridge::SVC_PKT_AUTHENTICATE];
-        auth.extend_from_slice(&svc_uuid);
-        auth.extend_from_slice(&svc_secret);
+        // Real SVC 2.6.x AuthenticatePacket has an empty body: `[5]`.
+        let auth = vec![crate::svc_bridge::SVC_PKT_AUTHENTICATE];
         svc_sock.send(&seal_svc_c2s(&auth, 1)).await.unwrap();
         let mut buf = [0u8; 2048];
-        let n = tokio::time::timeout(Duration::from_secs(2), svc_sock.recv(&mut buf))
-            .await
-            .unwrap()
-            .unwrap();
-        assert_eq!(buf[0], crate::svc_bridge::SVC_MAGIC);
-        assert!(n > 15);
+        use aes_gcm::aead::Aead;
+        let auth_pt = loop {
+            let n = tokio::time::timeout(Duration::from_secs(2), svc_sock.recv(&mut buf))
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(buf[0], crate::svc_bridge::SVC_MAGIC);
+            let enc_len = buf[1] as usize;
+            let iv: [u8; 12] = buf[2..14].try_into().unwrap();
+            let pt = svc_cipher
+                .decrypt(&aes_gcm::Nonce::from(iv), &buf[14..2 + enc_len])
+                .unwrap();
+            if pt.first() == Some(&crate::svc_bridge::SVC_PKT_AUTHENTICATE_ACK) {
+                break pt;
+            }
+            let _ = n;
+        };
+        assert_eq!(auth_pt, vec![crate::svc_bridge::SVC_PKT_AUTHENTICATE_ACK]);
+
+        // Verify range + dimension gating helper
+        assert!(within_bridge_range(Some((0, 0, 0)), 1, Some((47_000, 0, 0)), 1, 48.0));
+        assert!(!within_bridge_range(Some((0, 0, 0)), 1, Some((49_000, 0, 0)), 1, 48.0));
+        assert!(!within_bridge_range(Some((0, 0, 0)), 1, Some((0, 0, 0)), 2, 48.0));
+        sfu.update_peer_position_dim(1, 0, 0, 0, 1);
+        sfu.update_peer_position_dim(2, 10_000, 0, 0, 1);
 
         // 1) SVC -> Atom: Mic packet arrives sealed as Atom Audio
         let opus_from_svc = b"hello-from-svc";
@@ -1680,22 +1772,26 @@ mod tests {
         .unwrap();
         atom_sock.send(&apkt).await.unwrap();
 
-        let n = tokio::time::timeout(Duration::from_secs(2), svc_sock.recv(&mut buf))
-            .await
-            .unwrap()
-            .unwrap();
-        assert_eq!(buf[0], crate::svc_bridge::SVC_MAGIC);
-        let enc_len = buf[1] as usize;
-        use aes_gcm::aead::Aead;
-        let iv: [u8; 12] = buf[2..14].try_into().unwrap();
-        let pt = svc_cipher
-            .decrypt(&aes_gcm::Nonce::from(iv), &buf[14..2 + enc_len])
-            .unwrap();
+        let pt = loop {
+            let n = tokio::time::timeout(Duration::from_secs(2), svc_sock.recv(&mut buf))
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(buf[0], crate::svc_bridge::SVC_MAGIC);
+            let enc_len = buf[1] as usize;
+            let iv: [u8; 12] = buf[2..14].try_into().unwrap();
+            let pt = svc_cipher
+                .decrypt(&aes_gcm::Nonce::from(iv), &buf[14..2 + enc_len])
+                .unwrap();
+            if pt.first() == Some(&crate::svc_bridge::SVC_PKT_PLAYER_SOUND) {
+                break pt;
+            }
+            let _ = n;
+        };
         assert_eq!(pt[0], crate::svc_bridge::SVC_PKT_PLAYER_SOUND);
         assert_eq!(&pt[17..33], &atom_uuid);
         let olen = pt[33] as usize;
         assert_eq!(&pt[34..34 + olen], opus_from_atom);
-        let _ = n;
 
         sfu.shutdown();
         let _ = task.await;

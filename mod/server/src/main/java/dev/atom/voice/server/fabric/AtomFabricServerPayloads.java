@@ -54,7 +54,7 @@ public final class AtomFabricServerPayloads {
     }
 
     public record SvcSecretPayload(
-            byte[] secret, int serverPort, UUID playerUuid, byte codec, int mtuSize,
+            byte[] secret, UUID connectionId, int serverPort, UUID playerUuid, byte codec, int mtuSize,
             double voiceChatDistance, int keepAlive, boolean groupsEnabled, String voiceHost, boolean allowRecording
     ) implements CustomPacketPayload {
         public static final Type<SvcSecretPayload> TYPE =
@@ -62,6 +62,7 @@ public final class AtomFabricServerPayloads {
         public static final StreamCodec<RegistryFriendlyByteBuf, SvcSecretPayload> CODEC = StreamCodec.of(
                 (buf, p) -> {
                     buf.writeBytes(p.secret(), 0, 16);
+                    buf.writeUUID(p.connectionId());
                     buf.writeInt(p.serverPort());
                     buf.writeUUID(p.playerUuid());
                     buf.writeByte(p.codec());
@@ -75,7 +76,7 @@ public final class AtomFabricServerPayloads {
                 buf -> {
                     byte[] sec = new byte[16];
                     buf.readBytes(sec);
-                    return new SvcSecretPayload(sec, buf.readInt(), buf.readUUID(), buf.readByte(), buf.readInt(),
+                    return new SvcSecretPayload(sec, buf.readUUID(), buf.readInt(), buf.readUUID(), buf.readByte(), buf.readInt(),
                             buf.readDouble(), buf.readInt(), buf.readBoolean(), buf.readUtf(32767), buf.readBoolean());
                 }
         );

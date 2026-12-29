@@ -326,9 +326,30 @@ public final class AtomServerSessionManager {
         return enabled;
     }
 
-    /** Updates a player's SFU audio radius override based on active `/atom zone` areas. */
+    /** Updates a player's 3D world position and SFU audio radius override based on active `/atom zone` areas. */
     public void updatePlayerPosition(UUID uuid, double x, double y, double z) {
-        if (uuid == null || broadcastingPlayers.contains(uuid)) return;
+        updatePlayerPosition(uuid, x, y, z, 0);
+    }
+
+    /** Updates a player's 3D world position + dimension hash in the SFU and applies `/atom zone` radius overrides. */
+    public void updatePlayerPosition(UUID uuid, double x, double y, double z, int dimHash) {
+        if (uuid == null) return;
+        PeerSession session = sessions.get(uuid);
+        AtomNative api = this.nativeApi;
+        MemorySegment h = this.sfuHandle;
+        if (session != null && api != null && !h.equals(MemorySegment.NULL)) {
+            try {
+                api.sfuUpdatePeerPosition(
+                        h,
+                        session.senderId(),
+                        (int) Math.round(x * 1000.0),
+                        (int) Math.round(y * 1000.0),
+                        (int) Math.round(z * 1000.0),
+                        dimHash
+                );
+            } catch (Throwable ignored) {}
+        }
+        if (broadcastingPlayers.contains(uuid)) return;
         double radius = effectiveVoiceRadius(x, y, z);
         int overrideMm = radius > config.maxVoiceDistance
                 ? (int) Math.min(Integer.MAX_VALUE, Math.round(radius * 1000.0))

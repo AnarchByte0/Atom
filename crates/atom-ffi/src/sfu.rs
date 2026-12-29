@@ -245,6 +245,32 @@ pub unsafe extern "C" fn atom_sfu_register_peer(
     })
 }
 
+/// Updates a peer's 3D world position (in millimeters) and dimension hash in the SFU.
+///
+/// # Safety
+/// `handle` must be valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn atom_sfu_update_peer_position(
+    handle: *mut SfuHandle,
+    sender_id: u16,
+    x_mm: i32,
+    y_mm: i32,
+    z_mm: i32,
+    dim_hash: u32,
+) -> i32 {
+    ffi_guard(|| {
+        if handle.is_null() {
+            return AtomStatus::NullPtr as i32;
+        }
+        unsafe {
+            (*handle)
+                .server
+                .update_peer_position_dim(sender_id, x_mm, y_mm, z_mm, dim_hash);
+        }
+        AtomStatus::Ok as i32
+    })
+}
+
 /// # Safety
 /// `handle` must be valid.
 #[unsafe(no_mangle)]

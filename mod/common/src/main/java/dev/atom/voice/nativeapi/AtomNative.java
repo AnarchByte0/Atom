@@ -73,6 +73,7 @@ public final class AtomNative {
     private final MethodHandle sfuRegisterPeer;
     private final MethodHandle sfuSetPeerMediaKey;
     private final MethodHandle sfuRegisterSvcPeer;
+    private final MethodHandle sfuUpdatePeerPosition;
     private final MethodHandle sfuRemovePeer;
     private final MethodHandle sfuStop;
 
@@ -315,6 +316,8 @@ public final class AtomNative {
                 FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_SHORT, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.JAVA_BYTE));
         this.sfuRegisterSvcPeer = optionalDowncall("atom_sfu_register_svc_peer",
                 FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_SHORT, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.JAVA_BYTE));
+        this.sfuUpdatePeerPosition = optionalDowncall("atom_sfu_update_peer_position",
+                FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_SHORT, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT));
         this.sfuRemovePeer = downcall("atom_sfu_remove_peer",
                 FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_SHORT));
         this.sfuStop = downcall("atom_sfu_stop",
@@ -802,6 +805,15 @@ public final class AtomNative {
             MemorySegment sSeg = arena.allocateFrom(ValueLayout.JAVA_BYTE, secretBytes);
             MemorySegment kSeg = arena.allocateFrom(ValueLayout.JAVA_BYTE, mediaKey);
             return (int) sfuRegisterSvcPeer.invokeExact(sfu, (short) senderId, uSeg, sSeg, kSeg, keyEpoch);
+        }
+    }
+
+    public int sfuUpdatePeerPosition(MemorySegment handle, int senderId, int xMm, int yMm, int zMm, int dimHash) {
+        if (sfuUpdatePeerPosition == null || handle == null || handle.equals(MemorySegment.NULL)) return STATUS_OK;
+        try {
+            return (int) sfuUpdatePeerPosition.invokeExact(handle, (short) senderId, xMm, yMm, zMm, dimHash);
+        } catch (Throwable t) {
+            return STATUS_INTERNAL_PANIC;
         }
     }
 
