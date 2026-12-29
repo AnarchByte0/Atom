@@ -29,7 +29,6 @@ public final class RemoteVideoManager {
     private final MemorySegment yuvBuf = decodeArena.allocate(MAX_DECODE_YUV);
     private final byte[] yuvScratch = new byte[MAX_DECODE_YUV];
     private final MemorySegment rgbaBuf = decodeArena.allocate(MAX_DECODE_PIXELS);
-    private final byte[] heapScratch = new byte[MAX_DECODE_PIXELS];
 
     private static final class PeerVideo {
         final int senderId;

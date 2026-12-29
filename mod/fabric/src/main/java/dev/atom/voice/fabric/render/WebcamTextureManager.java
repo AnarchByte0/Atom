@@ -26,7 +26,6 @@ public final class WebcamTextureManager {
     private final MemorySegment outH = pollArena.allocate(ValueLayout.JAVA_INT);
     private final MemorySegment outSeq = pollArena.allocate(ValueLayout.JAVA_LONG);
     private final MemorySegment rgbaBuf = pollArena.allocate(MAX_BYTES);
-    private final byte[] heapScratch = new byte[MAX_BYTES];
 
     private MemorySegment cameraHandle = MemorySegment.NULL;
     private McCompat.DynTex dynamicTexture;
@@ -133,20 +132,15 @@ public final class WebcamTextureManager {
             this.lastFrameH = h;
             this.lastFrameBytes = w * h * 4;
 
-            MemorySegment.copy(rgbaBuf, ValueLayout.JAVA_BYTE, 0, heapScratch, 0, w * h * 4);
             ensureTexture(w, h);
             NativeImage img = dynamicTexture.pixels();
             if (img == null) return false;
 
-            int idx = 0;
+            long off = 0L;
             for (int y = 0; y < h; y++) {
                 for (int x = 0; x < w; x++) {
-                    int r = heapScratch[idx] & 0xFF;
-                    int g = heapScratch[idx + 1] & 0xFF;
-                    int b = heapScratch[idx + 2] & 0xFF;
-                    int a = heapScratch[idx + 3] & 0xFF;
-                    img.setPixelABGR(x, y, (a << 24) | (b << 16) | (g << 8) | r);
-                    idx += 4;
+                    img.setPixelABGR(x, y, rgbaBuf.get(ValueLayout.JAVA_INT_UNALIGNED, off));
+                    off += 4L;
                 }
             }
             dynamicTexture.upload();
