@@ -710,9 +710,10 @@ impl SfuServer {
 
             // Re-evaluate PAUSE_VIDEO / RESUME_VIDEO & dynamic SET_CODEC for every sender
             let sender_ids: Vec<u16> = peers.keys().copied().collect();
-            let mut out = Vec::new();
+            let mut out = Vec::with_capacity(peers.len());
+            let mut viewer_caps = Vec::with_capacity(peers.len());
             for sid in sender_ids {
-                let mut viewer_caps = Vec::new();
+                viewer_caps.clear();
                 let mut near_viewers = 0usize;
                 let mut far_viewers = 0usize;
                 let mid_px = self.inner.config.mid_px_threshold;
@@ -745,7 +746,9 @@ impl SfuServer {
                     2
                 };
 
-                let sender = peers.get_mut(&sid).unwrap();
+                let Some(sender) = peers.get_mut(&sid) else {
+                    continue;
+                };
                 if has_visible_viewer {
                     if desired_mode != sender.target_video_mode {
                         sender.target_video_mode = desired_mode;
@@ -753,7 +756,7 @@ impl SfuServer {
                             out.push(pkt);
                         }
                     }
-                    let best_codec = select_best_codec(sender.codec_caps, viewer_caps);
+                    let best_codec = select_best_codec(sender.codec_caps, viewer_caps.iter().copied());
                     if best_codec != sender.active_video_codec {
                         sender.active_video_codec = best_codec;
                         if let Some(pkt) = sender.build_control(StreamControlOpcode::SetCodec, sid, best_codec as u32) {

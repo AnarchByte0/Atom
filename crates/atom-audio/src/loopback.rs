@@ -354,7 +354,7 @@ impl AudioLoopback {
     pub fn push_rx_audio_sequenced(&self, peer_id: u16, sequence: i64, encoded: &[u8]) {
         let use_opus = self.params.opus_mode.load(Ordering::Relaxed);
         let out_rate = self.params.out_rate_hz.load(Ordering::Relaxed).max(8_000);
-        let mut out_samples = Vec::new();
+        let mut out_samples = Vec::with_capacity(960);
 
         // Perform all reordering, Opus decoding, FEC/PLC, occlusion low-pass,
         // and streaming resampling under `decoders.lock()` so the real-time
