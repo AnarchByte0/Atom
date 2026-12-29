@@ -125,7 +125,7 @@ public final class CameraTab implements AtomTab {
 
         ctx.addWidget().accept(AtomButton.textPill(rx + trackW + 4, y + 53, fpsW, 20,
                 () -> cfg.videoMaxFps + " FPS", false,
-                () -> { cfg.videoMaxFps = (cfg.videoMaxFps == 15 ? 30 : 15); mod.saveConfig(); }));
+                () -> { cfg.videoMaxFps = (cfg.videoMaxFps == 15 ? 20 : 15); mod.saveConfig(); }));
 
         // Card 2 (y+80, h=110): Format/Border + Toggles + Opacity/Distance sliders
         ctx.addWidget().accept(AtomButton.textPill(rx, y + 85, halfW, 18,
@@ -158,9 +158,9 @@ public final class CameraTab implements AtomTab {
 
         ctx.addWidget().accept(new AtomSlider(rx, y + 169, rw, 20,
                 I18n.tr("Дистанція"),
-                () -> (cfg.videoMaxDistance - 4) / 28.0,
+                () -> (cfg.videoMaxDistance - 4) / 60.0,
                 () -> cfg.videoMaxDistance + I18n.tr(" бл."),
-                f -> cfg.videoMaxDistance = 4 + (int) Math.round(f * 28.0),
+                f -> cfg.videoMaxDistance = 4 + (int) Math.round(f * 60.0),
                 mod::saveConfig));
     }
 

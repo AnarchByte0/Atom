@@ -105,7 +105,8 @@ async fn sfu_audio_fanout_visibility_and_codec_negotiation() {
     let (_, _, pt) = PacketEnvelope::open(&mc1, Direction::Media, &buf[..n]).unwrap();
     assert_eq!(pt, b"hello-atom-voice");
 
-    // 3. Peer 2 sees Peer 1 -> SFU should send SET_CODEC(AV1) and RESUME_VIDEO to Peer 1
+    // 3. Peer 2 sees Peer 1 -> SFU should send SET_CODEC(AV1), RESUME_VIDEO and a
+    //    guaranteed REQUEST_KEYFRAME to Peer 1
     let vis2 = VisibilityUpdate {
         entries: vec![VisibilityEntry {
             player_id: 1,
@@ -128,7 +129,8 @@ async fn sfu_audio_fanout_visibility_and_codec_negotiation() {
 
     let mut saw_av1 = false;
     let mut saw_resume = false;
-    for _ in 0..4 {
+    let mut saw_keyframe = false;
+    for _ in 0..6 {
         let Some(n) = recv_with_timeout(&c1, &mut buf).await else {
             break;
         };
@@ -140,12 +142,16 @@ async fn sfu_audio_fanout_visibility_and_codec_negotiation() {
         if ctrl.opcode == StreamControlOpcode::ResumeVideo {
             saw_resume = true;
         }
-        if saw_av1 && saw_resume {
+        if ctrl.opcode == StreamControlOpcode::RequestKeyframe {
+            saw_keyframe = true;
+        }
+        if saw_av1 && saw_resume && saw_keyframe {
             break;
         }
     }
     assert!(saw_av1, "expected SET_CODEC(AV1) for dav1d-only viewer");
     assert!(saw_resume, "expected RESUME_VIDEO when viewer appears");
+    assert!(saw_keyframe, "expected REQUEST_KEYFRAME on (re)activation");
 
     // 4. Legacy H264-only Peer 3 also looks at Peer 1 -> SFU downgrades Peer 1 to SET_CODEC(H264)
     c3.send(&make_control_pkt(

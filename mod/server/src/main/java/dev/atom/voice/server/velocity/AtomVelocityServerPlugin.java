@@ -34,7 +34,7 @@ import java.util.concurrent.TimeUnit;
 @Plugin(
         id = "atom",
         name = "Atom Server",
-        version = "3.0.13",
+        version = "3.0.14",
         description = "Unified Atom Voice and Video server mod/plugin (Fabric, NeoForge, Paper/Purpur, Velocity)",
         authors = {"AtomVoice"}
 )

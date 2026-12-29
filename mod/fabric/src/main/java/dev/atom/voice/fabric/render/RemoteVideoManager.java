@@ -159,12 +159,16 @@ public final class RemoteVideoManager {
         peerByEntityId.clear();
     }
 
-    public void onEncodedFrame(AtomNative api, int senderId, byte[] encoded) {
+    /**
+     * Decodes one encoded remote frame.
+     * @return 1 = decoded OK, 0 = skipped (no peer / camera-off sentinel), -1 = decode failed on all paths
+     */
+    public int onEncodedFrame(AtomNative api, int senderId, byte[] encoded) {
         PeerVideo pv = peersBySender.get(senderId);
-        if (pv == null || api == null || encoded == null || encoded.length == 0) return;
+        if (pv == null || api == null || encoded == null || encoded.length == 0) return 0;
         if (isCameraOffSentinel(encoded)) {
             clearPeerVideo(api, senderId);
-            return;
+            return 0;
         }
         this.lastApi = api;
         long now = System.currentTimeMillis();
@@ -206,11 +210,11 @@ public final class RemoteVideoManager {
                             pv.lastUploadMs = now;
                         }
                     }
-                    return;
+                    return 1;
                 }
                 // Decoder recognized the packet but reported inconsistent dimensions:
                 // do not pointlessly retry the same packet through YUV/RGBA decoders.
-                return;
+                return -1;
             }
 
             int yuvBytes = api.videoDecodeYuv420ForPeer(senderId, encoded, outW, outH, yuvBuf, MAX_DECODE_YUV);
@@ -227,23 +231,23 @@ public final class RemoteVideoManager {
                         uploadYuv420(pv, senderId, w, h, cw, ch, yuvScratch);
                         pv.lastUploadMs = now;
                     }
-                    return;
+                    return 1;
                 }
             }
 
             // Fallback to RGBA decoder reading straight from off-heap MemorySegment (no heapScratch copy).
             int bytes = api.videoDecodeRgbaForPeer(senderId, encoded, outW, outH, rgbaBuf, MAX_DECODE_PIXELS);
-            if (bytes <= 0) return;
+            if (bytes <= 0) return -1;
             int w = outW.get(ValueLayout.JAVA_INT, 0);
             int h = outH.get(ValueLayout.JAVA_INT, 0);
             int byteLen = w * h * 4;
-            if (w <= 0 || h <= 0 || byteLen > bytes) return;
+            if (w <= 0 || h <= 0 || byteLen > bytes) return -1;
 
             pv.lastFrameMs = now;
             if (shouldUpload || pv.texture == null) {
                 ensureTexture(pv, senderId, w, h);
                 NativeImage img = pv.texture.pixels();
-                if (img == null) return;
+                if (img == null) return 0;
                 if (!McCompat.copyAbgrToNativeImage(img, rgbaBuf, byteLen)) {
                     long off = 0L;
                     for (int y = 0; y < h; y++) {
@@ -256,12 +260,14 @@ public final class RemoteVideoManager {
                 pv.texture.upload();
                 pv.lastUploadMs = now;
             }
+            return 1;
         } catch (Throwable t) {
             long nowMs = System.currentTimeMillis();
             long lastLog = LAST_ERROR_LOG_MS.get();
             if (nowMs - lastLog >= 5000L && LAST_ERROR_LOG_MS.compareAndSet(lastLog, nowMs)) {
                 System.out.println("[Atom] Remote video decode error: " + t);
             }
+            return -1;
         }
     }
 
@@ -321,6 +327,14 @@ public final class RemoteVideoManager {
         }
         pv.texture.upload();
         pv.lastFrameMs = System.currentTimeMillis();
+    }
+
+    /** Returns the actual aspect ratio (width / height) of the remote player's decoded frame, or <=0 if unknown. */
+    public float aspectRatioForEntity(int entityId) {
+        PeerVideo pv = peerByEntityId.get(entityId);
+        if (pv == null || pv.texW <= 0 || pv.texH <= 0) return -1.0f;
+        float r = (float) pv.texW / (float) pv.texH;
+        return Math.max(0.5f, Math.min(2.5f, r));
     }
 
     /** Returns the active remote video texture for a player entity ID, or null if none / stale. */

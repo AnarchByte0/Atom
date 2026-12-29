@@ -82,11 +82,18 @@ public final class HeadVideoRenderLayer extends RenderLayer<AvatarRenderState, P
             poseStack.pushPose();
 
             float halfH = 0.36f * cfg.videoScale;
-            float halfW = halfH * cfg.videoAspectRatio.ratio();
+            float aspectRatio = cfg.videoAspectRatio.ratio();
+            if (!isSelf) {
+                float remoteAspect = mod.remoteVideo().aspectRatioForEntity(state.id);
+                if (remoteAspect > 0.0f) {
+                    aspectRatio = remoteAspect;
+                }
+            }
+            float halfW = halfH * aspectRatio;
 
             // In Minecraft entity model space, +Y points DOWN, so negative Y moves UP above the head.
             // Bottom-anchor the frame above the head/nametag so scaling grows upward cleanly.
-            float lift = -(0.50f + cfg.videoHeightOffset + halfH);
+            float lift = -(0.68f + cfg.videoHeightOffset + halfH);
             float ox = cfg.videoOffsetX;
             switch (cfg.videoTrackMode) {
                 case FOLLOW_HEAD -> {

@@ -392,6 +392,11 @@ impl VideoCodecPipeline {
         }
     }
 
+    /// True once sustained hardware-encode misses disabled HW and forced CPU fallback.
+    pub fn is_hw_disabled(&self) -> bool {
+        self.hw_disabled
+    }
+
     pub fn active_backend(&self) -> HwVideoBackend {
         self.backend
     }

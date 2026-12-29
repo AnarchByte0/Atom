@@ -125,6 +125,15 @@ public final class AtomFabricMod implements ClientModInitializer {
     private int serverMaxVideoFps = 30;
     private volatile boolean serverSyncedGroups = false;
     private final RemoteVideoManager remoteVideo = new RemoteVideoManager();
+    // Receiver-side PLI tracking: consecutive decode failures per sender.
+    private final Map<Integer, Integer> videoDecodeFailures = new HashMap<>();
+    private final Map<Integer, Long> lastPeerPliMs = new HashMap<>();
+    private long pliRequestsSent = 0L;
+    // Transition logging for server pause / HW-encoder fallback (counters, not spam).
+    private boolean lastVideoPausedState = false;
+    private boolean lastHwDisabledState = false;
+    private long videoPauseTransitions = 0L;
+    private long hwDisabledTransitions = 0L;
     private final InWorldScreenRenderer inWorldScreens = new InWorldScreenRenderer();
     private final SoundPhysicsBridge soundPhysics = new SoundPhysicsBridge();
     private final Arena netArena = Arena.ofShared();
@@ -661,6 +670,9 @@ public final class AtomFabricMod implements ClientModInitializer {
     }
 
     private void sendCameraOffSignal() {
+        // Never signal "camera off" while the camera is (again) enabled: setCameraEnabled
+        // also reaches this path when enabling without the native engine ready.
+        if (config.videoEnabled) return;
         if (client == null || client.nativeApi() == null || udpClientHandle.equals(MemorySegment.NULL)) return;
         try {
             byte[] sig = RemoteVideoManager.CAMERA_OFF_SENTINEL;
@@ -1746,6 +1758,28 @@ public final class AtomFabricMod implements ClientModInitializer {
         }
         tickCounter++;
 
+        // Surface SFU pause / HW-encoder fallback transitions instead of silently
+        // dropping webcam frames (transition-only log + counters).
+        try {
+            boolean pausedNow = api.clientIsVideoPaused(udpClientHandle);
+            if (pausedNow != lastVideoPausedState) {
+                lastVideoPausedState = pausedNow;
+                videoPauseTransitions++;
+                System.out.println("[Atom] Server video pause " + (pausedNow ? "ON (no viewers)" : "OFF (resumed)")
+                        + " (transitions=" + videoPauseTransitions + ")");
+            }
+            if (webcam.isRunning() && !webcam.cameraHandle().equals(MemorySegment.NULL)) {
+                boolean hwDisabledNow = api.videoIsHwDisabled(webcam.cameraHandle());
+                if (hwDisabledNow != lastHwDisabledState) {
+                    lastHwDisabledState = hwDisabledNow;
+                    hwDisabledTransitions++;
+                    System.out.println("[Atom] HW video encoder "
+                            + (hwDisabledNow ? "disabled after sustained failures, CPU fallback active" : "re-enabled")
+                            + " (transitions=" + hwDisabledTransitions + ")");
+                }
+            }
+        } catch (Throwable ignored) {}
+
         // 1) Drain outgoing mic audio frames when speaking
         if (!loopbackHandle.equals(MemorySegment.NULL)) {
             try {
@@ -1884,7 +1918,29 @@ public final class AtomFabricMod implements ClientModInitializer {
                 if (v == null) break;
                 UUID peerUuid = remoteVideo.uuidForSender(v.senderId());
                 if (peerUuid != null && config.hiddenVideoPlayers.contains(peerUuid)) continue;
-                remoteVideo.onEncodedFrame(api, v.senderId(), v.payload());
+                int decodeResult = remoteVideo.onEncodedFrame(api, v.senderId(), v.payload());
+                if (decodeResult < 0) {
+                    // Receiver-side PLI: after 3 consecutive decode failures ask the
+                    // sender for a fresh keyframe via the SFU (500 ms per-peer cooldown)
+                    // instead of waiting for the next periodic IDR.
+                    int fails = videoDecodeFailures.merge(v.senderId(), 1, Integer::sum);
+                    if (fails >= 3) {
+                        videoDecodeFailures.remove(v.senderId());
+                        long nowMs = System.currentTimeMillis();
+                        long lastPli = lastPeerPliMs.getOrDefault(v.senderId(), 0L);
+                        if (nowMs - lastPli >= 500L) {
+                            lastPeerPliMs.put(v.senderId(), nowMs);
+                            pliRequestsSent++;
+                            try {
+                                api.clientRequestKeyframeFrom(udpClientHandle, v.senderId());
+                            } catch (Throwable ignored) {}
+                            System.out.println("[Atom] Remote video decode failing for peer "
+                                    + v.senderId() + "; requested keyframe (PLI total=" + pliRequestsSent + ")");
+                        }
+                    }
+                } else if (decodeResult > 0) {
+                    videoDecodeFailures.remove(v.senderId());
+                }
             }
         } catch (Throwable ignored) {}
 

@@ -56,6 +56,8 @@ struct PeerState {
     congestion_level: u8,
     /// Whether the SFU currently considers this sender's video paused (`PAUSE_VIDEO` sent).
     video_paused: bool,
+    /// Elapsed ms (SFU start base) when ResumeVideo was last sent to this peer.
+    last_resume_ms: u64,
     /// Active video codec last commanded to this sender via `SET_CODEC`.
     active_video_codec: VideoCodecId,
     /// Demand-driven video stream mode:
@@ -267,6 +269,7 @@ impl SfuServer {
                 visibility: FxHashMap::default(),
                 congestion_level: 0,
                 video_paused: true,
+                last_resume_ms: 0,
                 active_video_codec: VideoCodecId::H264,
                 target_video_mode: 2,
                 last_audio_ms: std::sync::atomic::AtomicU64::new(0),
@@ -697,6 +700,7 @@ impl SfuServer {
     }
 
     async fn handle_visibility(&self, viewer_id: u16, raw: &[u8], src: SocketAddr) {
+        let now_ms = self.inner.start_instant.elapsed().as_millis().max(1) as u64;
         let controls: Vec<(SocketAddr, Vec<u8>)> = {
             let mut peers = self.inner.peers.write();
             let Some(viewer) = peers.get_mut(&viewer_id) else {
@@ -781,7 +785,23 @@ impl SfuServer {
                     }
                     if sender.video_paused {
                         sender.video_paused = false;
+                        sender.last_resume_ms = now_ms;
                         if let Some(pkt) = sender.build_control(StreamControlOpcode::ResumeVideo, sid, 0b111) {
+                            out.push(pkt);
+                        }
+                        // Guaranteed fresh keyframe on every (re)activation.
+                        if let Some(pkt) = sender.build_control(StreamControlOpcode::RequestKeyframe, sid, 0) {
+                            out.push(pkt);
+                        }
+                    } else if now_ms.saturating_sub(sender.last_resume_ms) >= 1500 {
+                        // ResumeVideo is a single UDP packet; if it was lost the sender
+                        // stays paused forever while the SFU thinks it resumed. Re-send
+                        // Resume + RequestKeyframe periodically while viewers exist.
+                        sender.last_resume_ms = now_ms;
+                        if let Some(pkt) = sender.build_control(StreamControlOpcode::ResumeVideo, sid, 0b111) {
+                            out.push(pkt);
+                        }
+                        if let Some(pkt) = sender.build_control(StreamControlOpcode::RequestKeyframe, sid, 0) {
                             out.push(pkt);
                         }
                     }

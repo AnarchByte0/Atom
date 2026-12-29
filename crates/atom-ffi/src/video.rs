@@ -96,8 +96,8 @@ pub extern "C" fn atom_camera_start(
         match CameraCapture::start(idx, target_w, target_h) {
             Ok(cam) => Box::into_raw(Box::new(CameraHandle {
                 cam,
-                fps_ctrl: Mutex::new(DynamicFpsController::new(3, 30, 3.5)),
-                fps_ctrl_low: Mutex::new(DynamicFpsController::new(3, 30, 3.5)),
+                fps_ctrl: Mutex::new(DynamicFpsController::new(3, 20, 3.5)),
+                fps_ctrl_low: Mutex::new(DynamicFpsController::new(3, 20, 3.5)),
                 pipeline: Mutex::new(VideoCodecPipeline::new()),
                 fallback_codec: Mutex::new(CompactYuvCodec::new()),
             })),
@@ -519,6 +519,22 @@ pub extern "C" fn atom_video_set_prefer_av1_decode(enabled: u8) {
 #[unsafe(no_mangle)]
 pub extern "C" fn atom_video_hw_backend() -> i32 {
     ffi_guard(|| detect_hw_backend() as i32)
+}
+
+/// Returns 1 if this camera sender's hardware encoder was disabled after sustained
+/// failures (CPU fallback active), 0 otherwise or for a null handle.
+///
+/// # Safety
+/// handle must be null or a valid pointer returned by atom_camera_start.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn atom_video_hw_disabled(handle: *const CameraHandle) -> i32 {
+    ffi_guard(|| {
+        if handle.is_null() {
+            return 0;
+        }
+        let pipeline = unsafe { (*handle).pipeline.lock() };
+        i32::from(pipeline.map(|p| p.is_hw_disabled()).unwrap_or(false))
+    })
 }
 
 /// Returns `1` if the active GPU supports hardware AV1 encoding, `0` otherwise.

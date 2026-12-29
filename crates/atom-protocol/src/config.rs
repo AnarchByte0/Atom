@@ -40,7 +40,7 @@ impl Default for AtomClientConfig {
             prefer_av1_decode: true,
             send_distance_data: true,
             show_debug_telemetry: false,
-            video_max_distance: 48.0,
+            video_max_distance: 24.0,
         }
     }
 }
@@ -132,7 +132,7 @@ impl AtomClientConfig {
                     if let Ok(f) = v.parse::<f32>()
                         && f.is_finite()
                     {
-                        cfg.video_max_distance = f.clamp(4.0, 256.0);
+                        cfg.video_max_distance = f.clamp(4.0, 64.0);
                     }
                 }
                 _ => {}

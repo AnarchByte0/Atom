@@ -76,6 +76,11 @@ struct TelemetryCounters {
     video_paused: AtomicBool,
     keyframe_requested: AtomicBool,
     target_video_mode: AtomicU8,
+    /// Pending PLI target (peer_id + 1; 0 = none), set by the RX thread when the
+    /// video reassembler evicts an incomplete frame.
+    pli_target: AtomicU32,
+    /// Elapsed ms (client start base) of the last PLI sent by the RX thread.
+    pli_last_ms: AtomicU64,
 }
 
 struct PeerCrypto {
@@ -93,8 +98,13 @@ pub struct AtomClient {
     sender_id: u16,
     media_cipher: MediaCipher,
     control_cipher: MediaCipher,
-    seq: u32,
-    nonce: u64,
+    /// Per-stream sequence counters: audio, video and control are independent so
+    /// interleaved streams no longer look like packet loss to the audio tracker.
+    audio_seq: u32,
+    video_seq: u32,
+    /// Control sequence and the AEAD nonce are shared with the RX thread (PLI sends).
+    control_seq: Arc<AtomicU32>,
+    nonce: Arc<AtomicU64>,
     fragmenter: VideoFragmenter,
     peer_keys: Arc<Mutex<FxHashMap<u16, PeerCrypto>>>,
     rx_audio_consumer: Consumer<ReceivedAudio>,
@@ -135,16 +145,26 @@ impl AtomClient {
         let rx_stats = stats.clone();
         let rx_start = start_instant;
         let rx_ctrl_cipher = MediaCipher::new(&config.control_key, config.key_epoch);
+        let rx_tx_ctrl_cipher = rx_ctrl_cipher.clone();
+        let control_seq = Arc::new(AtomicU32::new(1));
+        let nonce = Arc::new(AtomicU64::new(1));
+        let rx_control_seq = Arc::clone(&control_seq);
+        let rx_nonce = Arc::clone(&nonce);
+        let rx_sender_id = config.sender_id;
         let rx_thread = thread::spawn(move || {
             rx_loop(
                 rx_sock,
                 rx_ctrl_cipher,
+                rx_tx_ctrl_cipher,
                 rx_keys,
                 audio_prod,
                 video_prod,
                 rx_running,
                 rx_stats,
                 rx_start,
+                rx_sender_id,
+                rx_control_seq,
+                rx_nonce,
             );
         });
 
@@ -154,8 +174,10 @@ impl AtomClient {
             sender_id: config.sender_id,
             media_cipher: MediaCipher::new(&config.media_key, config.key_epoch),
             control_cipher: MediaCipher::new(&config.control_key, config.key_epoch),
-            seq: 1,
-            nonce: 1,
+            audio_seq: 1,
+            video_seq: 1,
+            control_seq,
+            nonce,
             fragmenter: VideoFragmenter::new(),
             peer_keys,
             rx_audio_consumer,
@@ -218,16 +240,32 @@ impl AtomClient {
         }
     }
 
-    fn next_seq_nonce(&mut self) -> (u32, u64) {
-        let seq = self.seq;
-        self.seq = self.seq.wrapping_add(1);
-        let nonce = self.nonce;
-        self.nonce = self.nonce.wrapping_add(1);
-        (seq, nonce)
+    fn next_nonce(&self) -> u64 {
+        // Nonce is transmitted explicitly in every packet and must never repeat for
+        // a given key/direction/sender, so it comes from one shared atomic counter
+        // (also used by the RX thread for PLI sends).
+        self.nonce.fetch_add(1, Ordering::Relaxed)
+    }
+
+    fn next_control_seq(&self) -> u32 {
+        self.control_seq.fetch_add(1, Ordering::Relaxed)
+    }
+
+    fn next_audio_seq(&mut self) -> u32 {
+        let seq = self.audio_seq;
+        self.audio_seq = self.audio_seq.wrapping_add(1);
+        seq
+    }
+
+    fn next_video_seq(&mut self) -> u32 {
+        let seq = self.video_seq;
+        self.video_seq = self.video_seq.wrapping_add(1);
+        seq
     }
 
     pub fn send_keepalive(&mut self) -> Result<(), ClientError> {
-        let (seq, nonce) = self.next_seq_nonce();
+        let seq = self.next_control_seq();
+        let nonce = self.next_nonce();
         let hdr = PacketHeader {
             version: PROTOCOL_VERSION,
             packet_type: PacketType::KeepAlive,
@@ -263,7 +301,8 @@ impl AtomClient {
         distance_mm: u32,
         max_audio_dist_mm: u32,
     ) -> Result<(), ClientError> {
-        let (seq, nonce) = self.next_seq_nonce();
+        let seq = self.next_control_seq();
+        let nonce = self.next_nonce();
         let hdr = PacketHeader {
             version: PROTOCOL_VERSION,
             packet_type: PacketType::VisibilityUpdate,
@@ -300,8 +339,41 @@ impl AtomClient {
         Ok(())
     }
 
+    /// Asks the SFU to relay a RequestKeyframe (PLI) to the target peer.
+    pub fn request_keyframe_from(&mut self, target_id: u16) -> Result<(), ClientError> {
+        let seq = self.next_control_seq();
+        let nonce = self.next_nonce();
+        let hdr = PacketHeader {
+            version: PROTOCOL_VERSION,
+            packet_type: PacketType::StreamControl,
+            flags: 0,
+            sender_id: self.sender_id,
+            seq,
+            media_meta: MediaMeta::Raw(0),
+        };
+        let payload = StreamControl {
+            opcode: StreamControlOpcode::RequestKeyframe,
+            target_player_id: target_id,
+            param: 0,
+        }
+        .encode();
+        let pkt = PacketEnvelope::seal(
+            &self.control_cipher,
+            Direction::ClientToServer,
+            &hdr,
+            nonce,
+            &payload,
+        )?;
+        self.stats
+            .tx_bytes_window
+            .fetch_add(pkt.len() as u64, Ordering::Relaxed);
+        self.socket.send_to(&pkt, self.server_addr)?;
+        Ok(())
+    }
+
     pub fn send_audio(&mut self, mode: AudioMode, payload: &[u8]) -> Result<(), ClientError> {
-        let (seq, nonce) = self.next_seq_nonce();
+        let seq = self.next_audio_seq();
+        let nonce = self.next_nonce();
         let hdr = PacketHeader {
             version: PROTOCOL_VERSION,
             packet_type: PacketType::Audio,
@@ -346,7 +418,8 @@ impl AtomClient {
             .store(codec as u8, Ordering::Relaxed);
         let frags = self.fragmenter.fragment(&frame, StreamType::VideoHead)?;
         for frag in frags {
-            let (seq, nonce) = self.next_seq_nonce();
+            let seq = self.next_video_seq();
+            let nonce = self.next_nonce();
             let hdr = PacketHeader {
                 version: PROTOCOL_VERSION,
                 packet_type: PacketType::Video,
@@ -410,12 +483,16 @@ impl Drop for AtomClient {
 fn rx_loop(
     sock: UdpSocket,
     control_cipher: MediaCipher,
+    tx_ctrl_cipher: MediaCipher,
     peer_keys: Arc<Mutex<FxHashMap<u16, PeerCrypto>>>,
     mut audio_prod: Producer<ReceivedAudio>,
     mut video_prod: Producer<ReceivedVideo>,
     running: Arc<AtomicBool>,
     stats: Arc<TelemetryCounters>,
     start_instant: Instant,
+    sender_id: u16,
+    control_seq: Arc<AtomicU32>,
+    nonce: Arc<AtomicU64>,
 ) {
     let mut buf = [0u8; MAX_UDP_PAYLOAD + 64];
     let mut control_replay = ReplayWindow::new();
@@ -438,7 +515,42 @@ fn rx_loop(
                 }
             }
             PacketType::Audio => try_accept_audio(datagram, &peer_keys, &mut audio_prod, &stats),
-            PacketType::Video => try_accept_video(datagram, &peer_keys, &mut video_prod, &stats),
+            PacketType::Video => {
+                try_accept_video(datagram, &peer_keys, &mut video_prod, &stats);
+                // Receiver-side PLI: the reassembler evicted an incomplete frame, so
+                // ask the sender for a fresh keyframe (cooldown 500 ms) instead of
+                // freezing until the next periodic IDR.
+                let pli = stats.pli_target.swap(0, Ordering::Relaxed);
+                if pli > 0 {
+                    let now_ms = start_instant.elapsed().as_millis() as u64;
+                    if now_ms.saturating_sub(stats.pli_last_ms.load(Ordering::Relaxed)) >= 500 {
+                        stats.pli_last_ms.store(now_ms, Ordering::Relaxed);
+                        let hdr = PacketHeader {
+                            version: PROTOCOL_VERSION,
+                            packet_type: PacketType::StreamControl,
+                            flags: 0,
+                            sender_id,
+                            seq: control_seq.fetch_add(1, Ordering::Relaxed),
+                            media_meta: MediaMeta::Raw(0),
+                        };
+                        let payload = StreamControl {
+                            opcode: StreamControlOpcode::RequestKeyframe,
+                            target_player_id: (pli - 1) as u16,
+                            param: 0,
+                        }
+                        .encode();
+                        if let Ok(pkt) = PacketEnvelope::seal(
+                            &tx_ctrl_cipher,
+                            Direction::ClientToServer,
+                            &hdr,
+                            nonce.fetch_add(1, Ordering::Relaxed),
+                            &payload,
+                        ) {
+                            let _ = sock.send(&pkt);
+                        }
+                    }
+                }
+            }
             PacketType::StreamControl => {
                 let sent_ms = stats.last_keepalive_sent_ms.load(Ordering::Relaxed);
                 if sent_ms > 0 {
@@ -552,7 +664,13 @@ fn try_accept_video(
     let MediaMeta::Video(vmeta) = opened_hdr.media_meta else {
         return;
     };
-    if let Ok(Some(frame)) = entry.video_reasm.push(vmeta, payload) {
+    let reassembled = entry.video_reasm.push(vmeta, payload);
+    if entry.video_reasm.take_dropped() > 0 {
+        stats
+            .pli_target
+            .store(opened_hdr.sender_id as u32 + 1, Ordering::Relaxed);
+    }
+    if let Ok(Some(frame)) = reassembled {
         stats
             .active_video_codec
             .store(frame.codec as u8, Ordering::Relaxed);

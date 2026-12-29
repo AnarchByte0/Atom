@@ -349,6 +349,24 @@ pub unsafe extern "C" fn atom_client_is_video_paused(handle: *const ClientHandle
     })
 }
 
+/// Sends a RequestKeyframe (PLI) for the target peer to the SFU (receiver-side recovery).
+///
+/// # Safety
+/// handle must be a valid pointer returned by atom_client_create or atom_client_create_addr.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn atom_client_request_keyframe(handle: *mut ClientHandle, target_id: u16) -> i32 {
+    ffi_guard(|| {
+        if handle.is_null() {
+            return AtomStatus::NullPtr as i32;
+        }
+        let client = unsafe { &mut (*handle).0 };
+        match client.request_keyframe_from(target_id) {
+            Ok(()) => AtomStatus::Ok as i32,
+            Err(_) => AtomStatus::NetworkError as i32,
+        }
+    })
+}
+
 /// Returns `1` if the SFU requested a keyframe (e.g. after `RESUME_VIDEO`), clearing the flag.
 ///
 /// # Safety

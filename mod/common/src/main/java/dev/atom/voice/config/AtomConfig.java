@@ -137,11 +137,11 @@ public final class AtomConfig {
     public float videoOffsetX = 0.0f;       // -1.0..+1.0 blocks horizontal offset
     public float videoScale = 1.2f;        // 0.4..1.8
     public float videoHeightOffset = 0.50f; // 0.05..1.2 blocks above head (clears nametag)
-    public int videoMaxDistance = 16;       // 4..32 blocks
+    public int videoMaxDistance = 24;       // 4..64 blocks
     public float videoOpacity = 0.95f;      // 0.3..1.0
     public boolean videoMirrored = false;
     public boolean videoVoiceGlow = true;
-    public int videoMaxFps = 30;        // 15 or 30
+    public int videoMaxFps = 20;        // 15 or 20 (motion); static scenes drop to ~3 FPS in the native DynamicFpsController
     public boolean showOwnVideoInThirdPerson = true;
     public boolean hideVideoWhenSneaking = false;
     public int maxVideoBitrateKbps = 250;
@@ -270,11 +270,11 @@ public final class AtomConfig {
         videoOffsetX = 0.0f;
         videoScale = 1.2f;
         videoHeightOffset = 0.50f;
-        videoMaxDistance = 16;
+        videoMaxDistance = 24;
         videoOpacity = 0.95f;
         videoMirrored = false;
         videoVoiceGlow = true;
-        videoMaxFps = 30;
+        videoMaxFps = 20;
         showOwnVideoInThirdPerson = true;
         hideVideoWhenSneaking = false;
         maxVideoBitrateKbps = 250;
@@ -327,7 +327,7 @@ public final class AtomConfig {
             videoOpacity = parseFloat(p, "videoOpacity", videoOpacity);
             videoMirrored = Boolean.parseBoolean(p.getProperty("videoMirrored", String.valueOf(videoMirrored)));
             videoVoiceGlow = Boolean.parseBoolean(p.getProperty("videoVoiceGlow", String.valueOf(videoVoiceGlow)));
-            videoMaxFps = parseInt(p, "videoMaxFps", videoMaxFps) <= 15 ? 15 : 30;
+            videoMaxFps = parseInt(p, "videoMaxFps", videoMaxFps) <= 15 ? 15 : 20;
             showOwnVideoInThirdPerson = Boolean.parseBoolean(p.getProperty("showOwnVideoInThirdPerson", String.valueOf(showOwnVideoInThirdPerson)));
             hideVideoWhenSneaking = Boolean.parseBoolean(p.getProperty("hideVideoWhenSneaking", String.valueOf(hideVideoWhenSneaking)));
             maxVideoBitrateKbps = parseInt(p, "maxVideoBitrateKbps", maxVideoBitrateKbps);

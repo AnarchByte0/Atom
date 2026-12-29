@@ -242,7 +242,7 @@ public final class AtomNeoForgeScreen extends NeoMcCompat.NeoBaseScreen {
         addRenderableWidget(Button.builder(
                 Component.literal("Distance: " + client.config().videoMaxDistance + " blocks"),
                 btn -> {
-                    int next = client.config().videoMaxDistance >= 32 ? 8 : client.config().videoMaxDistance + 8;
+                    int next = client.config().videoMaxDistance >= 64 ? 8 : client.config().videoMaxDistance + 8;
                     client.config().videoMaxDistance = next;
                     btn.setMessage(Component.literal("Distance: " + next + " blocks"));
                 }

@@ -26,6 +26,7 @@ public final class AtomNative {
     private final MethodHandle loopbackStopRecording;
     private final MethodHandle loopbackIsRecording;
     private final MethodHandle videoHwBackend;
+    private final MethodHandle videoHwDisabled;
     private final MethodHandle videoHwHasAv1Encode;
     private final MethodHandle videoSetHwEncode;
     private final MethodHandle videoSetPreferAv1;
@@ -85,6 +86,7 @@ public final class AtomNative {
     private final MethodHandle clientPollAudio;
     private final MethodHandle clientPollVideoFrame;
     private final MethodHandle clientIsVideoPaused;
+    private final MethodHandle clientRequestKeyframe;
     private final MethodHandle clientTakeKeyframeRequest;
     private final MethodHandle clientTargetVideoMode;
     private final MethodHandle clientDestroy;
@@ -147,6 +149,7 @@ public final class AtomNative {
             this.loopbackStopRecording = null;
             this.loopbackIsRecording = null;
             this.videoHwBackend = null;
+            this.videoHwDisabled = null;
             this.videoHwHasAv1Encode = null;
             this.videoSetHwEncode = null;
             this.videoSetPreferAv1 = null;
@@ -205,6 +208,8 @@ public final class AtomNative {
                 FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS));
         this.videoHwBackend = optionalDowncall("atom_video_hw_backend",
                 FunctionDescriptor.of(ValueLayout.JAVA_INT));
+        this.videoHwDisabled = optionalDowncall("atom_video_hw_disabled",
+                FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS));
         this.videoHwHasAv1Encode = optionalDowncall("atom_video_hw_has_av1_encode",
                 FunctionDescriptor.of(ValueLayout.JAVA_INT));
         this.videoSetHwEncode = optionalDowncall("atom_video_set_hw_encode",
@@ -343,6 +348,7 @@ public final class AtomNative {
             this.clientPollAudio = null;
             this.clientPollVideoFrame = null;
             this.clientIsVideoPaused = null;
+            this.clientRequestKeyframe = null;
             this.clientTakeKeyframeRequest = null;
             this.clientTargetVideoMode = null;
             this.clientDestroy = null;
@@ -400,6 +406,8 @@ public final class AtomNative {
                     FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG));
             this.clientIsVideoPaused = optionalDowncall("atom_client_is_video_paused",
                     FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS));
+            this.clientRequestKeyframe = optionalDowncall("atom_client_request_keyframe",
+                    FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_SHORT));
             this.clientTakeKeyframeRequest = optionalDowncall("atom_client_take_keyframe_request",
                     FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS));
             this.clientTargetVideoMode = optionalDowncall("atom_client_target_video_mode",
@@ -537,6 +545,16 @@ public final class AtomNative {
             return (int) videoHwBackend.invokeExact();
         } catch (Throwable t) {
             return 0;
+        }
+    }
+
+    /** Returns true if this camera's hardware encoder was disabled (CPU fallback active). */
+    public boolean videoIsHwDisabled(MemorySegment camHandle) {
+        if (videoHwDisabled == null || camHandle == null || camHandle.equals(MemorySegment.NULL)) return false;
+        try {
+            return (int) videoHwDisabled.invokeExact(camHandle) == 1;
+        } catch (Throwable t) {
+            return false;
         }
     }
 
@@ -1056,6 +1074,12 @@ public final class AtomNative {
 
     public boolean clientIsVideoPaused(MemorySegment client) throws Throwable {
         return (int) clientIsVideoPaused.invokeExact(client) == 1;
+    }
+
+    /** Sends a RequestKeyframe (PLI) for the given peer to the SFU. */
+    public void clientRequestKeyframeFrom(MemorySegment client, int peerId) throws Throwable {
+        if (clientRequestKeyframe == null || client == null || client.equals(MemorySegment.NULL)) return;
+        clientRequestKeyframe.invokeExact(client, (short) peerId);
     }
 
     public boolean clientTakeKeyframeRequest(MemorySegment client) throws Throwable {
