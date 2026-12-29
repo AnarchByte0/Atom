@@ -25,7 +25,7 @@ public final class CameraTab implements AtomTab {
     private static final String DD_CAMERA = "cam_dev";
     private static final String DD_TRACK = "cam_track";
 
-    private static final int STAGE_W = 191;
+    private static final int STAGE_W = 186;
     private static final int STAGE_H = 188;
     private static final int ENTITY_SCALE = 44;
     private static final float PX_PER_BLOCK = 35.5f;
@@ -73,23 +73,24 @@ public final class CameraTab implements AtomTab {
                     mod.saveConfig();
                 }));
 
-        // Right inspector column (standardized y+2..y+190 grid, h=20, rw=195 matching AudioTab)
-        int rx = x + STAGE_W + 10;
-        int rw = w - STAGE_W - 10;
+        // Right inspector column grouped into two standardized Dark Stone cards (matching General/Sound/Look)
+        int cardX = x + STAGE_W + 6;
+        int cardW = w - STAGE_W - 6;
+        int rx = cardX + 6;
+        int rw = cardW - 12;
         int halfW = (rw - 4) / 2;
 
-        // Row 1: Full-width unified Camera icon toggle (195x20 matching AudioTab Mic/Sound)
-        ctx.addWidget().accept(AtomButton.iconToggle(rx, y + 2, rw, 20,
+        // Card 1 (y+2, h=74): Camera toggle + Device + Mode/FPS
+        ctx.addWidget().accept(AtomButton.iconToggle(rx, y + 7, rw, 20,
                 () -> mod.isCameraEnabled() ? I18n.tr("Камера: ON") : I18n.tr("Камера: OFF"),
                 () -> mod.isCameraEnabled() ? AtomUiDraw.ICON_VIDEO : AtomUiDraw.ICON_VIDEO_OFF,
                 () -> mod.isCameraEnabled() ? AtomUiDraw.ACCENT_GREEN : AtomUiDraw.ACCENT_RED,
                 () -> true,
                 () -> mod.setCameraEnabled(!mod.isCameraEnabled())));
 
-        // Row 2: Camera device dropdown + Refresh (20x20)
         int refreshW = 20;
         int camW = rw - refreshW - 4;
-        ctx.addWidget().accept(AtomButton.textPill(rx, y + 25, camW, 20,
+        ctx.addWidget().accept(AtomButton.textPill(rx, y + 30, camW, 20,
                 () -> (dd.isOpen(DD_CAMERA) ? "▴ " : "▾ ") + I18n.tr("Кам.: ") + mod.currentCameraLabel(),
                 true, () -> {
                     List<AtomDropdown.Option> opts = new ArrayList<>();
@@ -101,16 +102,15 @@ public final class CameraTab implements AtomTab {
                         opts.add(new AtomDropdown.Option(cams.get(i), cfg.cameraDeviceIndex == idx,
                                 () -> mod.selectCameraDevice(idx)));
                     }
-                    dd.toggle(DD_CAMERA, rx, y + 47, Math.max(camW, 170), ctx.screenW(), ctx.screenH(), opts);
+                    dd.toggle(DD_CAMERA, rx, y + 52, Math.max(camW, 170), ctx.screenW(), ctx.screenH(), opts);
                 }));
 
-        ctx.addWidget().accept(AtomButton.vectorIcon(rx + rw - refreshW, y + 25, refreshW, 20,
+        ctx.addWidget().accept(AtomButton.vectorIcon(rx + rw - refreshW, y + 30, refreshW, 20,
                 () -> false, false, AtomUiDraw::drawRefreshIcon, () -> { dd.close(); mod.refreshDevices(); }));
 
-        // Row 3: Tracking mode dropdown + FPS toggle (52x20)
-        int fpsW = 52;
+        int fpsW = 48;
         int trackW = rw - fpsW - 4;
-        ctx.addWidget().accept(AtomButton.textPill(rx, y + 48, trackW, 20,
+        ctx.addWidget().accept(AtomButton.textPill(rx, y + 53, trackW, 20,
                 () -> (dd.isOpen(DD_TRACK) ? "▴ " : "▾ ") + I18n.tr("Режим: ") + I18n.tr(cfg.videoTrackMode.label()),
                 true, () -> {
                     List<AtomDropdown.Option> opts = new ArrayList<>();
@@ -120,45 +120,43 @@ public final class CameraTab implements AtomTab {
                             mod.saveConfig();
                         }));
                     }
-                    dd.toggle(DD_TRACK, rx, y + 70, rw, ctx.screenW(), ctx.screenH(), opts);
+                    dd.toggle(DD_TRACK, rx, y + 75, rw, ctx.screenW(), ctx.screenH(), opts);
                 }));
 
-        ctx.addWidget().accept(AtomButton.textPill(rx + trackW + 4, y + 48, fpsW, 20,
+        ctx.addWidget().accept(AtomButton.textPill(rx + trackW + 4, y + 53, fpsW, 20,
                 () -> cfg.videoMaxFps + " FPS", false,
                 () -> { cfg.videoMaxFps = (cfg.videoMaxFps == 15 ? 30 : 15); mod.saveConfig(); }));
 
-        // Row 4: Format | Border
-        ctx.addWidget().accept(AtomButton.textPill(rx, y + 71, halfW, 20,
+        // Card 2 (y+80, h=110): Format/Border + Toggles + Opacity/Distance sliders
+        ctx.addWidget().accept(AtomButton.textPill(rx, y + 85, halfW, 18,
                 () -> I18n.tr("Формат: ") + I18n.tr(cfg.videoAspectRatio.label()), false,
                 () -> { cfg.videoAspectRatio = cfg.videoAspectRatio.next(); mod.saveConfig(); }));
-        ctx.addWidget().accept(AtomButton.textPill(rx + halfW + 4, y + 71, rw - halfW - 4, 20,
+        ctx.addWidget().accept(AtomButton.textPill(rx + halfW + 4, y + 85, rw - halfW - 4, 18,
                 () -> I18n.tr("Рамка: ") + I18n.tr(cfg.videoBorderStyle.label()), false,
                 () -> { cfg.videoBorderStyle = cfg.videoBorderStyle.next(); mod.saveConfig(); }));
 
-        // Rows 5-6: clean toggles
-        ctx.addWidget().accept(AtomButton.toggleDot(rx, y + 94, halfW, 20,
+        ctx.addWidget().accept(AtomButton.toggleDot(rx, y + 106, halfW, 18,
                 () -> I18n.tr("Дзеркало"), () -> cfg.videoMirrored,
                 () -> { cfg.videoMirrored = !cfg.videoMirrored; mod.saveConfig(); }));
-        ctx.addWidget().accept(AtomButton.toggleDot(rx + halfW + 4, y + 94, rw - halfW - 4, 20,
+        ctx.addWidget().accept(AtomButton.toggleDot(rx + halfW + 4, y + 106, rw - halfW - 4, 18,
                 () -> I18n.tr("Своє (F5)"), () -> cfg.showOwnVideoInThirdPerson,
                 () -> { cfg.showOwnVideoInThirdPerson = !cfg.showOwnVideoInThirdPerson; mod.saveConfig(); }));
 
-        ctx.addWidget().accept(AtomButton.toggleDot(rx, y + 117, halfW, 20,
+        ctx.addWidget().accept(AtomButton.toggleDot(rx, y + 127, halfW, 18,
                 () -> I18n.tr("Ховати (Shift)"), () -> cfg.hideVideoWhenSneaking,
                 () -> { cfg.hideVideoWhenSneaking = !cfg.hideVideoWhenSneaking; mod.saveConfig(); }));
-        ctx.addWidget().accept(AtomButton.toggleDot(rx + halfW + 4, y + 117, rw - halfW - 4, 20,
+        ctx.addWidget().accept(AtomButton.toggleDot(rx + halfW + 4, y + 127, rw - halfW - 4, 18,
                 () -> I18n.tr("Підсвітка"), () -> cfg.videoVoiceGlow,
                 () -> { cfg.videoVoiceGlow = !cfg.videoVoiceGlow; mod.saveConfig(); }));
 
-        // Rows 7-8: 2 clean sliders (bottom y+190)
-        ctx.addWidget().accept(new AtomSlider(rx, y + 142, rw, 22,
+        ctx.addWidget().accept(new AtomSlider(rx, y + 148, rw, 20,
                 I18n.tr("Прозорість"),
                 () -> (cfg.videoOpacity - 0.3f) / 0.7f,
                 () -> Math.round(cfg.videoOpacity * 100) + "%",
                 f -> cfg.videoOpacity = 0.3f + (float) (f * 0.7),
                 mod::saveConfig));
 
-        ctx.addWidget().accept(new AtomSlider(rx, y + 168, rw, 22,
+        ctx.addWidget().accept(new AtomSlider(rx, y + 169, rw, 20,
                 I18n.tr("Дистанція"),
                 () -> (cfg.videoMaxDistance - 4) / 28.0,
                 () -> cfg.videoMaxDistance + I18n.tr(" бл."),
@@ -194,6 +192,11 @@ public final class CameraTab implements AtomTab {
         // Preview stage background (y+2..y+190 matching all other tabs)
         int sy = y + 2;
         AtomUiDraw.drawMcSlot(g, x, sy, STAGE_W, STAGE_H);
+        // Right inspector standardized Dark Stone cards
+        int cardX = x + STAGE_W + 6;
+        int cardW = w - STAGE_W - 6;
+        AtomUiDraw.drawMcSlot(g, cardX, y + 2, cardW, 74);
+        AtomUiDraw.drawMcSlot(g, cardX, y + 80, cardW, 110);
         int centerX = x + STAGE_W / 2;
 
         g.enableScissor(x + 2, sy + 2, x + STAGE_W - 2, sy + STAGE_H - 2);
