@@ -1923,11 +1923,12 @@ public final class AtomFabricMod implements ClientModInitializer {
                 api.loopbackSetPeerSpatial3d(loopbackHandle, peerId, 0f, 0f, 1f, 0f, 0f, 0f);
                 return;
             }
-            float pan = AtomSpatialMath.computePan(dx, dz, dist, mc.player.getYRot());
-            float frontDot = AtomSpatialMath.computeFrontDot(dx, dy, dz, dist, mc.player.getYRot(), mc.player.getXRot());
-            float elevDot = AtomSpatialMath.computeElevDot(dy, dist);
             float radius = compatRadiusByPeer.getOrDefault(peerId, svcVoiceChatDistance);
-            float vol = AtomSpatialMath.computeDistanceFalloff(dist, radius, soundPhysics.attenuationFactor());
+            AtomSpatialMath.FullSpatial3d sp = AtomSpatialMath.computeFullSpatial3d(
+                    eye.x, eye.y, eye.z, mc.player.getYRot(), mc.player.getXRot(),
+                    eye.x + dx, eye.y + dy, eye.z + dz,
+                    radius, soundPhysics.attenuationFactor(), false);
+            float vol = sp.volume();
             // Apply custom addon audio volume multiplier for SVC LocationSound packets
             // (AudioPlayer music discs, goat horns, note blocks, radio speakers).
             if (a.position() != null && a.position().length >= 3) {
@@ -1935,7 +1936,7 @@ public final class AtomFabricMod implements ClientModInitializer {
             }
             float occ = cachedOcclusionByPeer.getOrDefault(peerId, 0f);
             float room = cachedRoomSize;
-            api.loopbackSetPeerSpatial3d(loopbackHandle, peerId, vol * playerVol, pan, frontDot, elevDot, occ, room);
+            api.loopbackSetPeerSpatial3d(loopbackHandle, peerId, vol * playerVol, sp.pan(), sp.frontDot(), sp.elevDot(), occ, room);
         } catch (Throwable ignored) {}
     }
 
@@ -2007,24 +2008,19 @@ public final class AtomFabricMod implements ClientModInitializer {
 
             remoteVideo.updatePeerDistance(p.getUUID(), distSq);
 
-            float pan = AtomSpatialMath.computePan(dx, dz, dist, listenerYaw);
-            float frontDot = AtomSpatialMath.computeFrontDot(dx, dy, dz, dist, listenerYaw, listenerPitch);
-            float elevDot = AtomSpatialMath.computeElevDot(dy, dist);
-            float baseVol;
             boolean inAtomGroup = !compatMode && atomGroupMembers.contains(p.getUUID());
-            if ((compatMode && compatGroupPeers.contains(senderId)) || inAtomGroup) {
-                // SVC GroupSoundPacket or Atom group teammate: full volume at any distance, centered.
-                baseVol = 1.0f;
-                pan = 0f;
-            } else if (compatMode) {
-                // SVC proximity/whisper: perceptual falloff over the packet radius
-                // respecting Sound Physics Remastered's attenuationFactor.
-                float radius = compatRadiusByPeer.getOrDefault(senderId, svcVoiceChatDistance);
-                baseVol = AtomSpatialMath.computeDistanceFalloff(dist, radius, attenFactor);
-            } else {
-                baseVol = AtomSpatialMath.computeDistanceFalloff(dist, maxDist, attenFactor);
-            }
-            float vol = config.mutedPlayers.contains(p.getUUID()) ? 0f : baseVol * config.playerVolume(p.getUUID());
+            boolean inGroup = (compatMode && compatGroupPeers.contains(senderId)) || inAtomGroup;
+            float effRadius = compatMode
+                    ? compatRadiusByPeer.getOrDefault(senderId, svcVoiceChatDistance)
+                    : maxDist;
+            AtomSpatialMath.FullSpatial3d sp = AtomSpatialMath.computeFullSpatial3d(
+                    eye.x, eye.y, eye.z, listenerYaw, listenerPitch,
+                    targetEye.x, targetEye.y, targetEye.z,
+                    effRadius, attenFactor, inGroup);
+            float pan = sp.pan();
+            float frontDot = sp.frontDot();
+            float elevDot = sp.elevDot();
+            float vol = config.mutedPlayers.contains(p.getUUID()) ? 0f : sp.volume() * config.playerVolume(p.getUUID());
 
             float occlusion = 0f;
             float peerRoom = inAtomGroup ? 0f : roomSize;
@@ -2065,7 +2061,7 @@ public final class AtomFabricMod implements ClientModInitializer {
                 peerRoom = cache.reverb;
             }
 
-            int screenPx = AtomSpatialMath.computeScreenPx(dist);
+            int screenPx = sp.screenPx();
             int visFlags = config.hiddenVideoPlayers.contains(p.getUUID()) ? 1 : 0;
 
             try {

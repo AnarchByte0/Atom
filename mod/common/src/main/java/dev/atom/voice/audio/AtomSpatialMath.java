@@ -18,6 +18,8 @@ public final class AtomSpatialMath {
 
     public record SpatialResult(float volume, float pan, double distance, int screenPx) {}
 
+    public record FullSpatial3d(float volume, float pan, float frontDot, float elevDot, int screenPx) {}
+
     public static float computePan(double dx, double dz, double dist, float listenerYawDeg) {
         if (dist <= 0.01) return 0f;
         double yawRad = Math.toRadians(listenerYawDeg);
@@ -46,18 +48,6 @@ public final class AtomSpatialMath {
     public static float computeElevDot(double dy, double dist) {
         if (dist <= 0.01) return 0f;
         return (float) Math.max(-1.0, Math.min(1.0, dy / dist));
-    }
-
-    public static float computeLinearFalloff(double dist, float radius) {
-        if (radius <= 0f) return 1.0f;
-        return Math.max(0f, 1.0f - (float) Math.min(dist, radius) / radius);
-    }
-
-    public static float computeAtomFalloff(double dist, float maxDist, float attenFactor) {
-        if (maxDist <= 0f) return 1.0f;
-        double normDist = Math.max(0.0, Math.min(1.0, dist / maxDist));
-        double exp = attenFactor > 0f ? (1.0 / attenFactor) : 1.0;
-        return Math.max(0f, 1.0f - (float) Math.pow(normDist, exp));
     }
 
     /**
@@ -111,5 +101,33 @@ public final class AtomSpatialMath {
         float baseVol = inGroup ? 1.0f : computeDistanceFalloff(dist, radiusOrMaxDist, attenFactor);
         float vol = locallyMuted ? 0f : baseVol * playerVolume;
         return new SpatialResult(vol, pan, dist, computeScreenPx(dist));
+    }
+
+    /** Computes full 3D spatial parameters via Rust {@code atom_audio_compute_spatial_3d} (with Java fallback). */
+    public static FullSpatial3d computeFullSpatial3d(
+            double lx, double ly, double lz,
+            float yawDeg, float pitchDeg,
+            double tx, double ty, double tz,
+            float radius, float attenFactor, boolean inGroup
+    ) {
+        AtomNative api = NATIVE;
+        if (api != null) {
+            float[] r = api.audioComputeSpatial3d(
+                    lx, ly, lz, yawDeg, pitchDeg,
+                    tx, ty, tz, radius, attenFactor, inGroup
+            );
+            if (r != null && r.length >= 5) {
+                return new FullSpatial3d(r[0], r[1], r[2], r[3], Math.round(r[4]));
+            }
+        }
+        double dx = tx - lx;
+        double dy = ty - ly;
+        double dz = tz - lz;
+        double dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
+        float pan = inGroup ? 0f : computePan(dx, dz, dist, yawDeg);
+        float frontDot = computeFrontDot(dx, dy, dz, dist, yawDeg, pitchDeg);
+        float elevDot = computeElevDot(dy, dist);
+        float vol = inGroup ? 1.0f : computeDistanceFalloff(dist, radius, attenFactor);
+        return new FullSpatial3d(vol, pan, frontDot, elevDot, computeScreenPx(dist));
     }
 }

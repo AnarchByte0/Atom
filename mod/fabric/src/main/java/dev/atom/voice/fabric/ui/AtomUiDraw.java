@@ -122,22 +122,28 @@ public final class AtomUiDraw {
         g.fill(x0 + 6, y0 + 4, x0 + 8, y0 + 6, col);
     }
 
-    /** Bold 10x10 pixel-art circular refresh icon centered at `(cx, cy)` (2px thick strokes). */
+    /** Crisp 11x11 pixel-art clockwise refresh arrow (↻) centered at `(cx, cy)`. */
     public static void drawRefreshIcon(GuiGraphicsExtractor g, int cx, int cy, int col) {
         int x0 = cx - 5;
         int y0 = cy - 5;
-        // Top & bottom arcs (2px thick)
-        g.fill(x0 + 2, y0 + 1, x0 + 8, y0 + 3, col);
-        g.fill(x0 + 2, y0 + 7, x0 + 8, y0 + 9, col);
-        // Left & right sides
-        g.fill(x0 + 1, y0 + 2, x0 + 3, y0 + 6, col);
-        g.fill(x0 + 7, y0 + 4, x0 + 9, y0 + 8, col);
-        // Crisp 3x3 top-right arrowhead
-        g.fill(x0 + 7, y0, x0 + 9, y0 + 4, col);
-        g.fill(x0 + 5, y0 + 2, x0 + 9, y0 + 4, col);
-        // Crisp 3x3 bottom-left arrowhead
-        g.fill(x0 + 1, y0 + 6, x0 + 3, y0 + 10, col);
-        g.fill(x0 + 1, y0 + 6, x0 + 5, y0 + 8, col);
+        // Top & bottom arcs (open circular ring with wide 5x5 center)
+        g.fill(x0 + 3, y0,     x0 + 8, y0 + 2, col);
+        g.fill(x0 + 2, y0 + 1, x0 + 4, y0 + 3, col);
+        g.fill(x0 + 3, y0 + 9, x0 + 8, y0 + 11, col);
+        g.fill(x0 + 2, y0 + 8, x0 + 4, y0 + 10, col);
+        // Left vertical arc
+        g.fill(x0,     y0 + 3, x0 + 2, y0 + 8, col);
+        g.fill(x0 + 1, y0 + 2, x0 + 3, y0 + 4, col);
+        g.fill(x0 + 1, y0 + 7, x0 + 3, y0 + 9, col);
+        // Bottom-right tail (with clear gap above it)
+        g.fill(x0 + 7, y0 + 8, x0 + 9, y0 + 10, col);
+        g.fill(x0 + 8, y0 + 7, x0 + 10, y0 + 9, col);
+        // Crisp top-right arrowhead pointing clockwise (down-right)
+        g.fill(x0 + 7, y0 + 1, x0 + 9, y0 + 3, col);
+        g.fill(x0 + 10, y0 + 1, x0 + 11, y0 + 5, col);
+        g.fill(x0 + 9, y0 + 2, x0 + 11, y0 + 5, col);
+        g.fill(x0 + 7, y0 + 4, x0 + 11, y0 + 5, col);
+        g.fill(x0 + 8, y0 + 3, x0 + 10, y0 + 4, col);
     }
 
     /** Classic vanilla Minecraft Dark Stone slider with recessed groove and rectangular handle. */

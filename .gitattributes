@@ -1,0 +1,7 @@
+# Exclude tests, build tools, CI scripts, MC version compat shims, and FFM ABI bindings
+# from GitHub Linguist language bar statistics.
+mod/**/src/test/** linguist-detectable=false
+mod/build/** linguist-detectable=false
+mod/**/src/mc26_*/** linguist-generated=true
+mod/common/src/main/java/dev/atom/voice/nativeapi/AtomNative.java linguist-generated=true
+scripts/** linguist-detectable=false
