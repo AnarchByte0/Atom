@@ -26,6 +26,7 @@ public final class AtomNative {
     private final MethodHandle loopbackStopRecording;
     private final MethodHandle loopbackIsRecording;
     private final MethodHandle videoHwBackend;
+    private final MethodHandle videoHwHasAv1Encode;
     private final MethodHandle videoSetHwEncode;
     private final MethodHandle videoSetPreferAv1;
     private final MethodHandle videoSetPreferAv1Decode;
@@ -146,6 +147,7 @@ public final class AtomNative {
             this.loopbackStopRecording = null;
             this.loopbackIsRecording = null;
             this.videoHwBackend = null;
+            this.videoHwHasAv1Encode = null;
             this.videoSetHwEncode = null;
             this.videoSetPreferAv1 = null;
             this.videoSetPreferAv1Decode = null;
@@ -202,6 +204,8 @@ public final class AtomNative {
         this.loopbackIsRecording = optionalDowncall("atom_loopback_is_recording",
                 FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS));
         this.videoHwBackend = optionalDowncall("atom_video_hw_backend",
+                FunctionDescriptor.of(ValueLayout.JAVA_INT));
+        this.videoHwHasAv1Encode = optionalDowncall("atom_video_hw_has_av1_encode",
                 FunctionDescriptor.of(ValueLayout.JAVA_INT));
         this.videoSetHwEncode = optionalDowncall("atom_video_set_hw_encode",
                 FunctionDescriptor.ofVoid(ValueLayout.JAVA_BYTE));
@@ -533,6 +537,16 @@ public final class AtomNative {
             return (int) videoHwBackend.invokeExact();
         } catch (Throwable t) {
             return 0;
+        }
+    }
+
+    /** Returns {@code true} if the GPU actually supports hardware AV1 encoding (e.g. RTX 40/50). */
+    public boolean videoHwHasAv1Encode() {
+        if (videoHwHasAv1Encode == null) return false;
+        try {
+            return ((int) videoHwHasAv1Encode.invokeExact()) != 0;
+        } catch (Throwable t) {
+            return false;
         }
     }
 

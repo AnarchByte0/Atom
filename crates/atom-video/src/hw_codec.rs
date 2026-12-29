@@ -114,6 +114,22 @@ pub fn detect_hw_backend() -> HwVideoBackend {
     }
 }
 
+/// Probes once (and caches) whether this GPU actually supports hardware AV1 encoding
+/// (e.g. RTX 40/50 return `true`, RTX 20/30 return `false` and fall back to HW H.264).
+pub fn has_hw_av1_encode() -> bool {
+    static CACHED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *CACHED.get_or_init(|| {
+        #[cfg(target_os = "windows")]
+        {
+            crate::nvenc_native::NvencHardwareEncoder::new_av1(192, 144, 15).is_some()
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            false
+        }
+    })
+}
+
 /// Converts RGBA8888 bytes to packed little-endian ABGR (`0xAABBGGRR`, native `NativeImage` order) in-place.
 /// Actually on little-endian hosts `R, G, B, A` bytes ALREADY represent `0xAABBGGRR` as a `u32`,
 /// so this helper normalizes alpha to opaque when needed and ensures 4-byte aligned copy semantics.

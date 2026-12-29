@@ -1,7 +1,8 @@
 use crate::status::{AtomStatus, ffi_guard, ffi_guard_ptr, ffi_guard_void};
 use atom_video::{
     AvLipSync, CameraCapture, CompactYuvCodec, DynamicFpsController, InWorldScreenManager,
-    LipSyncAction, OpenH264Codec, VideoCodecPipeline, detect_hw_backend, list_camera_devices,
+    LipSyncAction, OpenH264Codec, VideoCodecPipeline, detect_hw_backend, has_hw_av1_encode,
+    list_camera_devices,
 };
 use std::collections::HashMap;
 use std::ptr;
@@ -462,6 +463,12 @@ pub extern "C" fn atom_video_hw_backend() -> i32 {
     ffi_guard(|| detect_hw_backend() as i32)
 }
 
+/// Returns `1` if the active GPU supports hardware AV1 encoding, `0` otherwise.
+#[unsafe(no_mangle)]
+pub extern "C" fn atom_video_hw_has_av1_encode() -> i32 {
+    ffi_guard(|| if has_hw_av1_encode() { 1 } else { 0 })
+}
+
 /// Decodes a video frame into RGBA8888 pixels for an In-World screen keyed by `screen_id`.
 /// Returns bytes written `>0` or `<0` on error.
 ///
@@ -639,6 +646,8 @@ mod tests {
     fn hw_backend_and_in_world_screen_ffi_roundtrip() {
         let backend = atom_video_hw_backend();
         assert!((0..=9).contains(&backend));
+        let av1 = atom_video_hw_has_av1_encode();
+        assert!(av1 == 0 || av1 == 1);
 
         let (w, h) = (16u32, 16u32);
         let rgba = vec![128u8; (w * h * 4) as usize];

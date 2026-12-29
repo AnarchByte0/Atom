@@ -285,7 +285,8 @@ public final class AtomHudOverlay {
             drawHorizontalGradientRect(g, hx, hy - 2, hw, 1, 0x22FF66, scaledAlpha(38 * strength, mult), 0.0f, 1.7f);
             drawHorizontalGradientRect(g, hx, hy + hh, hw, 1, 0x1FDD55, scaledAlpha(85 * strength, mult), 0.10f, 1.35f);
             if (selX >= 0) {
-                g.fill(selX, hy - 1, selX + selW, hy, (scaledAlpha(230 * strength, mult) << 24) | 0x3BFF7A);
+                drawHorizontalGradientSlice(g, hx, hw, selX, selW, hy - 1, 0x3BFF7A, scaledAlpha(230 * strength, mult), 0.22f, 1.15f);
+                drawHorizontalGradientSlice(g, hx, hw, selX, selW, hy - 1, 0xB8FFD4, scaledAlpha(120 * strength, mult), 0.0f, 2.8f);
             }
         }
         if (muteS > 0.005f) {
@@ -295,7 +296,8 @@ public final class AtomHudOverlay {
             drawHorizontalGradientRect(g, hx, hy - 1, hw, 1, 0xFF4040, scaledAlpha(58 * muteS, mult), 0.0f, 2.0f);
             drawHorizontalGradientRect(g, hx, hy + hh, hw, 1, 0xDD3333, scaledAlpha(44 * muteS, mult), 0.0f, 2.0f);
             if (selX >= 0) {
-                g.fill(selX, hy - 1, selX + selW, hy, (scaledAlpha(215 * muteS, mult) << 24) | 0xFF5252);
+                drawHorizontalGradientSlice(g, hx, hw, selX, selW, hy - 1, 0xFF5252, scaledAlpha(185 * muteS, mult), 0.04f, 1.85f);
+                drawHorizontalGradientSlice(g, hx, hw, selX, selW, hy - 1, 0xFFAAAA, scaledAlpha(72 * muteS, mult), 0.0f, 3.0f);
             }
         }
         if (deafS > 0.005f) {
@@ -306,7 +308,8 @@ public final class AtomHudOverlay {
             drawHorizontalGradientRect(g, hx, hy - 1, hw, 1, 0xFF5533, scaledAlpha(68 * deafS, mult), 0.08f, 1.4f);
             drawHorizontalGradientRect(g, hx, hy + hh, hw, 1, 0xCC3333, scaledAlpha(52 * deafS, mult), 0.08f, 1.4f);
             if (selX >= 0) {
-                g.fill(selX, hy - 1, selX + selW, hy, (scaledAlpha(215 * deafS, mult) << 24) | 0xFFB02E);
+                drawHorizontalGradientSlice(g, hx, hw, selX, selW, hy - 1, 0xFFB02E, scaledAlpha(195 * deafS, mult), 0.22f, 1.2f);
+                drawHorizontalGradientSlice(g, hx, hw, selX, selW, hy - 1, 0xFFE299, scaledAlpha(95 * deafS, mult), 0.0f, 2.8f);
             }
 
             // Top-left amber L-bracket mirroring the camera's top-right red bracket
@@ -355,6 +358,23 @@ public final class AtomHudOverlay {
             int a = Math.max(0, Math.min(255, Math.round(peakAlpha * weight)));
             if (a > 0 && ex > sx) {
                 g.fill(sx, y, ex, y + h, (a << 24) | rgb);
+            }
+        }
+    }
+
+    private static void drawHorizontalGradientSlice(
+            GuiGraphicsExtractor g, int barX, int barW, int sliceX, int sliceW, int y,
+            int rgb, int peakAlpha, float edgeFloor, float power
+    ) {
+        if (peakAlpha <= 0 || barW <= 0 || sliceW <= 0) return;
+        for (int px = sliceX; px < sliceX + sliceW; px++) {
+            float norm = ((px - barX + 0.5f) / barW) * 2.0f - 1.0f;
+            float center = Math.max(0.0f, 1.0f - norm * norm);
+            float shaped = (float) Math.pow(center, power);
+            float weight = edgeFloor + (1.0f - edgeFloor) * shaped;
+            int a = Math.max(0, Math.min(255, Math.round(peakAlpha * weight)));
+            if (a > 0) {
+                g.fill(px, y, px + 1, y + 1, (a << 24) | (rgb & 0x00FFFFFF));
             }
         }
     }

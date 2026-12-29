@@ -34,9 +34,9 @@ pub use codec::{
 };
 pub use fragment::{VideoFragment, VideoFragmenter, VideoReassembler};
 pub use hw_codec::{
-    HwVideoBackend, VideoCodecPipeline, detect_hw_backend, is_hw_encode_enabled, is_prefer_av1,
-    is_prefer_av1_decode, rgba_to_abgr_in_place, set_hw_encode_enabled, set_prefer_av1,
-    set_prefer_av1_decode, yuv420_to_abgr_fast,
+    HwVideoBackend, VideoCodecPipeline, detect_hw_backend, has_hw_av1_encode, is_hw_encode_enabled,
+    is_prefer_av1, is_prefer_av1_decode, rgba_to_abgr_in_place, set_hw_encode_enabled,
+    set_prefer_av1, set_prefer_av1_decode, yuv420_to_abgr_fast,
 };
 pub use lipsync::{AvLipSync, LipSyncAction};
 pub use motion::DynamicFpsController;

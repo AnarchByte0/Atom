@@ -78,8 +78,9 @@ public final class AdvancedTab implements AtomTab {
         AtomDropdown dd = ctx.dropdown();
         int row2Y = y + 36;
         int col3W = cw - (btnW + gap) * 2;
-        int hwBackend = mod.isNativeReady() ? mod.client().nativeApi().videoHwBackend() : 0;
-        boolean hwHasAv1 = (hwBackend == 6 /* NVENC */);
+        boolean hwHasAv1Encode = mod.isNativeReady()
+                && mod.client().nativeApi() != null
+                && mod.client().nativeApi().videoHwHasAv1Encode();
 
         ctx.addWidget().accept(AtomButton.textPill(cx, row2Y, btnW, 20,
                 () -> (dd.isOpen(DD_MODE) ? "▴ " : "▾ ") + (cfg.hardwareVideoEncode ? "GPU (HW)" : "CPU (SW)"),
@@ -109,7 +110,7 @@ public final class AdvancedTab implements AtomTab {
 
         ctx.addWidget().accept(AtomButton.textPill(cx + btnW + gap, row2Y, btnW, 20,
                 () -> cfg.hardwareVideoEncode
-                        ? ("Auto (" + (hwHasAv1 ? "AV1" : "H.264") + ")")
+                        ? ("Auto (" + (hwHasAv1Encode ? "AV1" : "H.264") + ")")
                         : ((dd.isOpen(DD_ENC) ? "▴ " : "▾ ") + (cfg.preferAv1 ? I18n.tr("Енкодер: AV1") : I18n.tr("Енкодер: H.264"))),
                 true, () -> {
                     if (cfg.hardwareVideoEncode) return;
@@ -136,7 +137,7 @@ public final class AdvancedTab implements AtomTab {
 
         ctx.addWidget().accept(AtomButton.textPill(cx + (btnW + gap) * 2, row2Y, col3W, 20,
                 () -> cfg.hardwareVideoEncode
-                        ? ("Auto (" + (hwHasAv1 ? "AV1" : "H.264") + ")")
+                        ? "Auto (AV1)"
                         : ((dd.isOpen(DD_DEC) ? "▴ " : "▾ ") + (cfg.preferAv1Decode ? I18n.tr("Декодер: AV1") : I18n.tr("Декодер: H.264"))),
                 true, () -> {
                     if (cfg.hardwareVideoEncode) return;
@@ -279,8 +280,11 @@ public final class AdvancedTab implements AtomTab {
             case 9 -> "VA-API";
             default -> "CompactYUV";
         };
+        boolean hwHasAv1Encode = mod.isNativeReady()
+                && mod.client().nativeApi() != null
+                && mod.client().nativeApi().videoHwHasAv1Encode();
         String codecDisplay = mod.config().hardwareVideoEncode
-                ? (hwBackend == 6 ? "AV1" : hud.activeVideoCodec)
+                ? (hwHasAv1Encode ? "AV1" : hud.activeVideoCodec)
                 : (mod.config().preferAv1 ? "AV1" : hud.activeVideoCodec);
         g.text(font, AtomUiDraw.truncate(font, I18n.tr("Трафік (RX / TX): ") + hud.rxBitrateKbps + " / " + hud.txBitrateKbps + I18n.tr(" кб/с"), halfW),
                 col1X, ty + 2, AtomUiDraw.TEXT_MUTED, true);

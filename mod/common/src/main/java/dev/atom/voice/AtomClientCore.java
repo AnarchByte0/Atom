@@ -17,7 +17,7 @@ import java.nio.file.Path;
  */
 public final class AtomClientCore {
     public static final String DEFAULT_REPO = "AnarchByte0/Atom";
-    public static final String DEFAULT_VERSION = "3.0.6";
+    public static final String DEFAULT_VERSION = "3.0.7";
 
     public final AtomHudState hud = new AtomHudState();
     private final Path modulesRoot;
