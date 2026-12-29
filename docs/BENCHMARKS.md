@@ -1,91 +1,103 @@
-# Atom vs Simple Voice Chat vs Plasmo Voice — Benchmarks & Comparison
+# Atom Benchmarks & Test Results
 
-Real release-mode measurements executed with:
+All measurements below were collected on real hardware in **release** mode (`opt-level = 3`, `lto = "fat"`, `codegen-units = 1`, `strip = true`, `panic = "unwind"`).
 
-```powershell
-cargo run --release -p atom-ffi --example bench_comparison
-```
+## Test Environment
 
-Baseline: **64-byte Opus voice frame**, **50 pkt/s** (20 ms frames @ 48 kHz), `--release` profile, **Atom `v0.1.5`**.
-
----
-
-## 1. Wire Overhead & Encryption Speed (100,000 encode+decode roundtrips)
-
-| Protocol | Wire Size (64 B Opus) | Header + Auth Overhead | Latency (enc+dec) | Throughput |
-| --- | ---: | ---: | ---: | ---: |
-| **Atom Native** (`ChaCha20-Poly1305`) | **100 B** | **36 B** | 2,093.1 ns/pkt | 0.48M pkt/s |
-| **SVC 2.6.x** (`AES-128-GCM`) | 121 B | 57 B | **352.4 ns/pkt** | **2.84M pkt/s** |
-| **Plasmo Voice v2** (compat) | 123 B | 59 B | 361.0 ns/pkt | 2.77M pkt/s |
-
-**Key takeaway:**
-- Atom's custom binary header cuts protocol overhead by **36.8% vs SVC** and **39.0% vs Plasmo**.
-- On x86_64 CPUs with AES-NI, `AES-128-GCM` is **~5.9× faster** than pure-Rust `ChaCha20-Poly1305`. Even so, Atom's `0.48M pkt/s` still covers ~9,600 concurrent active speakers on a single core (and `ChaCha20-Poly1305` wins on ARM/mobile CPUs without AES-NI).
+* **OS:** Windows (`x86_64`), PowerShell, Java 25 (`--enable-native-access=ALL-UNNAMED`)
+* **GPU:** NVIDIA GeForce RTX 5070 (`nvEncodeAPI64.dll` = NVENC API 13.1) + AMD iGPU
+* **Dedicated Server:** Fabric `26.4.1` + `fabric-api 0.170.1+26.4.1`, `-Xmx1G -Xms256M`
 
 ---
 
-## 2. Audio Wire Bandwidth (excl. IPv4/UDP 28 B headers)
+## 1. Dedicated Server Cold-Boot RAM & Footprint
 
-| Protocol | 1 active speaker | 10 active speakers | 50 active speakers | Savings vs SVC |
-| --- | ---: | ---: | ---: | ---: |
-| **Atom Native** | **40.0 kbps** | **400.0 kbps** | **2,000.0 kbps** | **−17.4%** |
-| **SVC 2.6.x** | 48.4 kbps | 484.0 kbps | 2,420.0 kbps | baseline |
-| **Plasmo Voice v2** | 49.2 kbps | 492.0 kbps | 2,460.0 kbps | +1.7% |
+Measured peak OS Working Set (`PeakWorkingSet64`) during cold boot through `Done (...)!` and SFU socket bind.
 
----
-
-## 3. Audio Pipeline CPU Cost (20 ms real-time budget @ 48 kHz)
-
-| Stage | Time / 20 ms | % of 1 CPU Core (real-time) | Notes |
-| --- | ---: | ---: | --- |
-| **Opus encode + decode** (`opus-pure`) | 46.1 µs | **0.23%** | avg 81.0 B/frame (32.4 kbps raw) |
-| **RNNoise AI Denoiser + VAD** (`nnnoiseless`) | 50.0 µs | **0.25%** | neural speech probability + noise suppression |
-| **BinauralHrtf** (1 speaker) | 5.8 µs | **0.029%** | ITD + ILD 3D spatialization |
-| **BinauralHrtf** (10 speakers) | 58.1 µs | **0.29%** | scales linearly in Rust |
-| **BinauralHrtf** (50 speakers) | 290.6 µs | **1.45%** | 50 simultaneous 3D speakers < 1.5% core |
-
-Total client voice stack (Opus + RNNoise + 10 3D speakers) uses **~0.77%** of a single core's 20 ms budget.
+| Server Setup | Artifact Size | Peak RAM | Notes |
+| :--- | :--- | ---: | :--- |
+| **Atom Server (`atom_server_core` SFU-only)** | **`167 KB` JAR + `628 KB` native** | **`844.3 MB`** | Bounded 2-worker 512 KB Tokio runtime + `serverOnly` Panama FFM |
+| Simple Voice Chat `2.6.28` | `5.43 MB` | `865.0 MB` | `+20.7 MB` vs Atom SFU-only |
+| Baseline (vanilla Fabric + Fabric API) | — | `882.0 MB` | No voice mod installed |
+| Plasmo Voice `2.2.2` | `13.73 MB` | `959.8 MB` | `+115.5 MB` vs Atom SFU-only |
+| Atom Server (full `atom_core` client DLL) | `167 KB` JAR + `5.17 MB` native | `1,033.4 MB` | Superseded by `atom_server_core` |
 
 ---
 
-## 4. Video Pipeline (192×144 @ 15 FPS — Atom Exclusive)
+## 2. Cryptography & Replay Protection (80 B voice packet, enc + dec)
 
-| Codec / Mode | Time / frame (enc+dec) | Avg Frame Size | Bitrate @ 15 FPS |
-| --- | ---: | ---: | ---: |
-| **H.264** (`openh264`, per-peer decoder) | 1.21 ms | 3,567 B | 428.1 kbps |
-| **CompactYUV** (pure-Rust fallback) | 170.9 µs | 7,933 B | 951.9 kbps |
-| **`PAUSE_VIDEO` idle** (no viewers) | **0.00 ms** | **0 B** | **0.0 kbps** |
-
-*Note: synthetic moving test pattern is high-entropy; real webcam video with static backgrounds typically compresses 2–4× smaller.*
-
----
-
-## 5. Artifact Sizes (`v0.1.5`)
-
-- `atom-0.1.5-fabric.jar`: **336,569 B** (~329 KB, thin pure-Java mod, zero bundled natives)
-- `atom_core.dll` (`windows-x86_64`): **4,123,648 B** (~3.93 MB, monolithic Rust audio+video+compat engine)
+| Primitive | Latency / Packet | Throughput | Notes |
+| :--- | ---: | ---: | :--- |
+| **`AES-128-GCM` (`MediaCipher::new_fast`)** | **`0.277 µs`** | **`3.61M pkt/s`** | Hardware AES-NI / ARMv8 Crypto |
+| `AES-128-GCM` (explicit suite) | `0.280 µs` | `3.57M pkt/s` | Constant-time authenticated encryption |
+| `ChaCha20-Poly1305` (fallback) | `2.421 µs` | `413k pkt/s` | Used when hardware AES is unavailable |
+| `ReplayWindow` check | **`0.58 ns`** | — | Lock-free sliding bitmask |
 
 ---
 
-## 6. Feature & Architecture Comparison
+## 3. Audio DSP (`atom-audio`, 20 ms frame @ 48 kHz)
 
-| Feature | Atom | Simple Voice Chat | Plasmo Voice v2 |
-| --- | :---: | :---: | :---: |
-| 3D Proximity Voice (Opus 48 kHz) | Yes | Yes | Yes |
-| Binaural HRTF (ITD/ILD) in Rust | Yes | No (OpenAL) | No (OpenAL) |
-| Live 3D Overhead Webcams | **Yes** | No | No |
-| `PAUSE_VIDEO` Zero-Upload | **Yes** | No | No |
-| AI Voice Activity Detection (RNNoise VAD) | **Yes** | Threshold / PTT | Optional addon |
-| RNNoise Noise Suppression | Yes | Yes | Yes |
-| Push-to-Talk & 1–3 Key Combo Hotkeys | **Yes** | Single key | Single key |
-| Whispering | Yes | Yes | Yes |
-| Password Groups + Normal/Open/Isolated | Yes | Yes | Yes |
-| Standalone SVC & Plasmo Server Compat | **Yes** | SVC only | Plasmo only |
-| Sound Physics Remastered Integration | Yes | Yes | Yes |
-| Built-in Languages | **46** | Community | Community |
-| Encryption | ChaCha20-Poly1305 / AES-128-GCM | AES-128-GCM | AES |
-| Zero-GC Native Audio/Video Engine (FFM) | **Yes** | No (JVM/OpenAL) | No (JVM/OpenAL) |
-| Automatic Mic Gain (AGC) | No (planned) | Yes | Optional |
-| Multi-track Audio Recording | No | Yes (addon) | Yes (addon) |
-| Legacy Loaders (Forge / Quilt / Bungee) | No | Yes | Yes |
-| Addon Ecosystem | Early (`AtomVoiceApi`) | Large | Large |
+| Operation | Latency | % of 20 ms Budget |
+| :--- | ---: | ---: |
+| SIMD 3D stereo mix — **10 speakers** | **`1.00 µs`** | `0.005%` |
+| SIMD 3D stereo mix — **30 speakers** | **`3.00 µs`** | `0.015%` |
+| SIMD 3D stereo mix — **100 speakers** | **`9.91 µs`** | `0.050%` |
+| `RNNoise` AI noise suppression | **`34.26 µs`** | `0.171%` |
+| `IMA-ADPCM` codec roundtrip | `4.73 µs` | `0.024%` |
+| `compute_peer_spatial_3d` (100 peers) | **`2.31 µs`** | `0.012%` |
+
+---
+
+## 4. SFU Routing & Scaling (`atom-sfu`)
+
+| Operation | Latency | Complexity |
+| :--- | ---: | :--- |
+| `SpatialHashGrid` query (`r = 48 m`) — **50 players** | **`0.672 µs`** | $O(1)$ cell lookup |
+| `SpatialHashGrid` query (`r = 48 m`) — **200 players** | **`0.725 µs`** | $O(1)$ cell lookup |
+| `SpatialHashGrid` query (`r = 48 m`) — **500 players** | **`0.801 µs`** | $O(1)$ cell lookup |
+| `SpatialHashGrid` query (`r = 48 m`) — **1,000 players** | **`0.809 µs`** | $O(1)$ cell lookup |
+| `SessionManager` join/broadcast/leave lifecycle | **`52.0 ns`** | In-memory |
+| `atom-compat` packet framing | **`27.01 ns`** | Zero-copy slice |
+
+---
+
+## 5. Video Pipeline (RTX 5070)
+
+| Operation | Latency | Notes |
+| :--- | ---: | :--- |
+| `resize_rgba_cover` (`640×480 → 192×144`) + face mask | `0.578 ms` | CPU preprocessing |
+| `NVENC` encode (`192×144`, warmup frame) | `1.481 ms` | Initial session warmup |
+| `NVENC` encode (`192×144`, steady state) | **`0.173 ms`** | Hardware H.264 / AV1 |
+
+---
+
+## 6. Java 25 Panama FFM Call Overhead (post-JIT)
+
+| FFM Downcall | Latency / Call | Rate |
+| :--- | ---: | ---: |
+| `protocolVersion()` | **`9.4 ns`** | `106M calls/s` |
+| `clientEngineIsSpeaking()` | **`16.6 ns`** | `60M calls/s` |
+| `audioComputeSpatial3d()` | **`94.1 ns`** | `10.6M calls/s` |
+| `audioHudAnimStep()` | **`109.1 ns`** | `9.2M calls/s` |
+
+---
+
+## 7. Automated Verification & Reproducing
+
+1. **Rust unit & integration tests (all crates):**
+   ```powershell
+   cargo clippy --workspace --all-targets -- -D warnings
+   cargo test --workspace
+   ```
+   Includes live RTX 5070 NVENC H.264/AV1 tests, Media Foundation H.264 decode fallback test, AES-128-GCM / ChaCha20 roundtrips, SFU E2E fanout, Opus PLC/FEC, and Plasmo v2 UDP loopback.
+
+2. **Java 25 FFM + live 2-player SFU smoke test (`AtomSmokeTest`):**
+   ```powershell
+   cargo build --release -p atom-ffi
+   javac --release 25 -d mod/build/classes/main (Get-ChildItem -Recurse -Filter *.java mod/common/src/main/java).FullName
+   javac --release 25 -cp mod/build/classes/main -d mod/build/classes/test mod/common/src/test/java/dev/atom/voice/AtomSmokeTest.java
+   java --enable-native-access=ALL-UNNAMED -cp "mod/build/classes/main;mod/build/classes/test" dev.atom.voice.AtomSmokeTest target/release/atom_ffi.dll
+   ```
+   Verifies SHA-256 download integrity, stale cache pruning, ABI version check, real OS audio/camera enumeration, 2-player encrypted audio & 2,500 B fragmented video roundtrip, protocol detection priority, server commands/zones/screens, Rust `SessionManager` / `AtomClientEngine` / `audioHudAnimStep`, and both `AtomVoiceClientApi` and `AtomVoiceServerApi`.
+
+3. **Build-time note:** Live physical tests on macOS (VideoToolbox) and Linux AMD/Intel (VA-API) are not available on the Windows benchmark host; those backends are compile-verified and covered by safe fallback probes.

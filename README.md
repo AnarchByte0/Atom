@@ -106,7 +106,7 @@ Check `logs/latest.log` for `[Atom]` lines and [open an issue on GitHub](https:/
 <summary><b>Build from Source, Addon APIs & Docs</b></summary>
 
 * **Public Addon APIs:** `AtomVoiceClientApi` (speaking events, voice state) and `AtomVoiceServerApi` (custom volume categories, audio discs/radios/horns, connect/disconnect listeners).
-* **Docs:** [Architecture](docs/ARCHITECTURE.md) • [UDP Protocol](docs/PROTOCOL.md) • [Server Setup](docs/SERVER_SETUP.md)
+* **Docs:** [Documentation Index](docs/README.md) • [Benchmarks & Tests](docs/BENCHMARKS.md) • [Addon APIs](docs/ADDON_API.md) • [Compatibility](docs/COMPATIBILITY.md) • [Architecture](docs/ARCHITECTURE.md) • [UDP Protocol](docs/PROTOCOL.md) • [Server Setup](docs/SERVER_SETUP.md)
 
 ```powershell
 cargo clippy --workspace --all-targets -- -D warnings
