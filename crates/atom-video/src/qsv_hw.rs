@@ -155,7 +155,6 @@ pub struct QsvHardwareEncoder {
     width: u32,
     height: u32,
     fps: u32,
-    bitrate_kbps: u16,
     nv12_scratch: Vec<u8>,
     bs_buf: Vec<u8>,
     fn_unload: Option<FnMfxUnload>,
@@ -291,7 +290,6 @@ impl QsvHardwareEncoder {
                     width,
                     height,
                     fps,
-                    bitrate_kbps,
                     nv12_scratch: Vec::new(),
                     bs_buf: vec![0u8; 512 * 1024],
                     fn_unload,
@@ -313,7 +311,10 @@ impl QsvHardwareEncoder {
         let w = w & !1;
         let h = h & !1;
         if w != self.width || h != self.height {
-            *self = Self::new(w, h, self.fps, self.bitrate_kbps as u32 * 1000)?;
+            // Fixed-size HW session: never destroy/recreate it on the encode path
+            // (simulcast LOW/MID alternation would recreate it every frame).
+            // The pipeline falls back to CPU for non-native sizes.
+            return None;
         }
         rgba_to_nv12(w, h, rgba, &mut self.nv12_scratch);
         let y_len = (w * h) as usize;

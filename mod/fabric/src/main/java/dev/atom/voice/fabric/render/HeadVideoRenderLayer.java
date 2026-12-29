@@ -115,11 +115,13 @@ public final class HeadVideoRenderLayer extends RenderLayer<AvatarRenderState, P
                     poseStack.translate(ox, lift + crouchShift, 0.0f);
                     // Cancel LivingEntityRenderer's scale(-1, -1, 1) first so axes are upright
                     McCompat.rotateAxis(poseStack, Axis.ZP, 180.0f);
-                    // Cancel entity body yaw rotation to return to world space
-                    McCompat.rotateAxis(poseStack, Axis.YP, state.bodyRot - 180.0f);
-                    // Align parallel to the active camera (exact billboard like vanilla nametags)
-                    if (mc.gameRenderer != null && mc.gameRenderer.mainCamera() != null) {
-                        poseStack.rotateAround(mc.gameRenderer.mainCamera().rotation(), 0.0f, 0.0f, 0.0f);
+                    if (!inGuiPreview) {
+                        // Cancel entity body yaw rotation to return to world space
+                        McCompat.rotateAxis(poseStack, Axis.YP, state.bodyRot - 180.0f);
+                        // Align parallel to the active camera (exact billboard like vanilla nametags)
+                        if (mc.gameRenderer != null && mc.gameRenderer.mainCamera() != null) {
+                            poseStack.rotateAround(mc.gameRenderer.mainCamera().rotation(), 0.0f, 0.0f, 0.0f);
+                        }
                     }
                 }
             }

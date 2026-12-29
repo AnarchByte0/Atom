@@ -393,7 +393,10 @@ impl VideoToolboxEncoder {
         let w = (w & !1).max(16);
         let h = (h & !1).max(16);
         if w != self.width || h != self.height {
-            *self = Self::new(w, h)?;
+            // Fixed-size HW session: never destroy/recreate it on the encode path
+            // (simulcast LOW/MID alternation would recreate it every frame).
+            // The pipeline falls back to CPU for non-native sizes.
+            return None;
         }
         rgba_to_nv12_macos(w, h, rgba, &mut self.nv12_scratch);
         let y_len = (w * h) as usize;

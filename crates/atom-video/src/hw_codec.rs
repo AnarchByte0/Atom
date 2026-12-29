@@ -244,6 +244,12 @@ pub struct VideoCodecPipeline {
     h264: OpenH264Codec,
     compact: CompactYuvCodec,
     yuv_scratch: Vec<u8>,
+    /// True when a hardware encoder session exists (created once in new(), fixed 192x144).
+    hw_present: bool,
+    /// Consecutive native-size frames where HW encode produced no packet.
+    hw_misses: u32,
+    /// Set after sustained HW misses; encoding then falls back to CPU permanently.
+    hw_disabled: bool,
 }
 
 impl Default for VideoCodecPipeline {
@@ -259,6 +265,11 @@ impl VideoCodecPipeline {
         let h264 = OpenH264Codec::new();
         #[cfg(target_os = "windows")]
         let nvenc = crate::nvenc_native::NvencHardwareEncoder::new(192, 144, 15);
+        // Probe/create AV1 NVENC once here. Retrying this per frame (old behavior) ran a
+        // full driver session open+init on the game thread on every frame whenever AV1
+        // encode was unavailable (e.g. RTX 20/30 series), tanking FPS.
+        #[cfg(target_os = "windows")]
+        let nvenc_av1 = crate::nvenc_native::NvencHardwareEncoder::new_av1(192, 144, 15);
         #[cfg(target_os = "windows")]
         let amf_enc = if nvenc.is_none() {
             crate::amf_hw::AmfHardwareEncoder::new(192, 144, 15, 240_000)
@@ -336,13 +347,19 @@ impl VideoCodecPipeline {
         } else {
             HwVideoBackend::CompactYuv
         };
+        #[cfg(target_os = "windows")]
+        let has_av1 = nvenc_av1.is_some();
+        #[cfg(not(target_os = "windows"))]
+        let has_av1 = false;
+        let hw_present =
+            has_nvenc || has_amf || has_qsv || has_mf || has_vaapi || has_vt || has_av1;
         Self {
             backend,
             detected_hw,
             #[cfg(target_os = "windows")]
             nvenc,
             #[cfg(target_os = "windows")]
-            nvenc_av1: None,
+            nvenc_av1,
             sw_av1: None,
             #[cfg(target_os = "windows")]
             amf_enc,
@@ -364,6 +381,9 @@ impl VideoCodecPipeline {
             h264,
             compact: CompactYuvCodec::new(),
             yuv_scratch: Vec::new(),
+            hw_present,
+            hw_misses: 0,
+            hw_disabled: false,
         }
     }
 
@@ -409,9 +429,6 @@ impl VideoCodecPipeline {
         if is_hw_encode_enabled() {
             #[cfg(target_os = "windows")]
             {
-                if self.nvenc_av1.is_none() {
-                    self.nvenc_av1 = crate::nvenc_native::NvencHardwareEncoder::new_av1(w, h, 15);
-                }
                 if let Some(enc) = self.nvenc_av1.as_mut()
                     && let Some(pkt) = enc.encode_rgba(w, h, rgba)
                 {
@@ -433,60 +450,24 @@ impl VideoCodecPipeline {
 
     pub fn encode_rgba(&mut self, w: u32, h: u32, rgba: &[u8]) -> Option<Vec<u8>> {
         if is_hw_encode_enabled() {
-            // Hardware mode automatically prefers HW AV1 when supported by the GPU,
-            // falling back seamlessly to HW H.264 (and then CPU OpenH264 / CompactYUV).
-            #[cfg(target_os = "windows")]
-            {
-                if self.nvenc_av1.is_none() {
-                    self.nvenc_av1 = crate::nvenc_native::NvencHardwareEncoder::new_av1(w, h, 15);
-                }
-                if let Some(enc) = self.nvenc_av1.as_mut()
-                    && let Some(pkt) = enc.encode_rgba(w, h, rgba)
-                {
+            if !self.hw_disabled && self.hw_present {
+                if let Some(pkt) = self.encode_hw_rgba(w, h, rgba) {
+                    self.hw_misses = 0;
                     return Some(pkt);
                 }
-            }
-            #[cfg(target_os = "windows")]
-            if let Some(enc) = self.nvenc.as_mut()
-                && let Some(pkt) = enc.encode_rgba(w, h, rgba)
-            {
-                return Some(pkt);
-            }
-            #[cfg(target_os = "windows")]
-            if let Some(enc) = self.amf_enc.as_mut()
-                && let Some(pkt) = enc.encode_rgba(w, h, rgba)
-            {
-                return Some(pkt);
-            }
-            #[cfg(target_os = "windows")]
-            if let Some(enc) = self.qsv_enc.as_mut()
-                && let Some(pkt) = enc.encode_rgba(w, h, rgba)
-            {
-                return Some(pkt);
-            }
-            #[cfg(target_os = "windows")]
-            if let Some(enc) = self.mf_enc.as_mut()
-                && let Some(pkt) = enc.encode_rgba(w, h, rgba)
-            {
-                return Some(pkt);
-            }
-            #[cfg(target_os = "linux")]
-            if let Some(enc) = self.linux_nvenc.as_mut()
-                && let Some(pkt) = enc.encode_rgba(w, h, rgba)
-            {
-                return Some(pkt);
-            }
-            #[cfg(target_os = "linux")]
-            if let Some(enc) = self.vaapi_enc.as_mut()
-                && let Some(pkt) = enc.encode_rgba(w, h, rgba)
-            {
-                return Some(pkt);
-            }
-            #[cfg(target_os = "macos")]
-            if let Some(enc) = self.vt_enc.as_mut()
-                && let Some(pkt) = enc.encode_rgba(w, h, rgba)
-            {
-                return Some(pkt);
+                // No HW packet. At the native session size (192x144) this is normally
+                // async encoder latency: skip this frame instead of ALSO CPU-encoding
+                // it. Sustained misses mean a stuck/broken encoder: disable HW for
+                // good and use the CPU path below. Other sizes (simulcast LOW layer)
+                // skip HW entirely - sessions are fixed-size and must never be
+                // recreated per frame on the caller thread.
+                if (w & !1) == 192 && (h & !1) == 144 {
+                    self.hw_misses += 1;
+                    if self.hw_misses >= 60 {
+                        self.hw_disabled = true;
+                    }
+                    return None;
+                }
             }
         } else if is_prefer_av1()
             && let Some(pkt) = self.encode_av1_rgba(w, h, rgba)
@@ -499,6 +480,64 @@ impl VideoCodecPipeline {
             return Some(pkt);
         }
         self.compact.encode_rgba(w, h, rgba)
+    }
+
+    /// Single attempt on the hardware sessions created in new() (fixed 192x144).
+    /// No encoder probing or (re)creation happens here: that work used to run on the
+    /// game thread every frame and tank FPS whenever HW encode was enabled.
+    #[allow(unused_variables)]
+    fn encode_hw_rgba(&mut self, w: u32, h: u32, rgba: &[u8]) -> Option<Vec<u8>> {
+        // Hardware mode automatically prefers HW AV1 when supported by the GPU,
+        // falling back seamlessly to HW H.264.
+        #[cfg(target_os = "windows")]
+        if let Some(enc) = self.nvenc_av1.as_mut()
+            && let Some(pkt) = enc.encode_rgba(w, h, rgba)
+        {
+            return Some(pkt);
+        }
+        #[cfg(target_os = "windows")]
+        if let Some(enc) = self.nvenc.as_mut()
+            && let Some(pkt) = enc.encode_rgba(w, h, rgba)
+        {
+            return Some(pkt);
+        }
+        #[cfg(target_os = "windows")]
+        if let Some(enc) = self.amf_enc.as_mut()
+            && let Some(pkt) = enc.encode_rgba(w, h, rgba)
+        {
+            return Some(pkt);
+        }
+        #[cfg(target_os = "windows")]
+        if let Some(enc) = self.qsv_enc.as_mut()
+            && let Some(pkt) = enc.encode_rgba(w, h, rgba)
+        {
+            return Some(pkt);
+        }
+        #[cfg(target_os = "windows")]
+        if let Some(enc) = self.mf_enc.as_mut()
+            && let Some(pkt) = enc.encode_rgba(w, h, rgba)
+        {
+            return Some(pkt);
+        }
+        #[cfg(target_os = "linux")]
+        if let Some(enc) = self.linux_nvenc.as_mut()
+            && let Some(pkt) = enc.encode_rgba(w, h, rgba)
+        {
+            return Some(pkt);
+        }
+        #[cfg(target_os = "linux")]
+        if let Some(enc) = self.vaapi_enc.as_mut()
+            && let Some(pkt) = enc.encode_rgba(w, h, rgba)
+        {
+            return Some(pkt);
+        }
+        #[cfg(target_os = "macos")]
+        if let Some(enc) = self.vt_enc.as_mut()
+            && let Some(pkt) = enc.encode_rgba(w, h, rgba)
+        {
+            return Some(pkt);
+        }
+        None
     }
 
     pub fn decode_to_rgba(&mut self, packet: &[u8]) -> Option<(u32, u32, Vec<u8>)> {

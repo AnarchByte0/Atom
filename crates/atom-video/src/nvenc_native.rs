@@ -504,13 +504,11 @@ pub struct NvencHardwareEncoder {
     _lib: Library,
     fns: NvEncodeApiFunctionList,
     info: NvencDriverInfo,
-    codec: NvencCodec,
     device: ID3D11Device,
     encoder: *mut c_void,
     bitstream_buf: *mut c_void,
     width: u32,
     height: u32,
-    fps: u32,
     frame_idx: u32,
     nv12_scratch: Vec<u8>,
 }
@@ -648,13 +646,11 @@ impl NvencHardwareEncoder {
             _lib: lib,
             fns,
             info,
-            codec,
             device,
             encoder,
             bitstream_buf: bs.bitstream_buffer,
             width,
             height,
-            fps,
             frame_idx: 0,
             nv12_scratch: Vec::new(),
         })
@@ -668,7 +664,10 @@ impl NvencHardwareEncoder {
         let w = w & !1;
         let h = h & !1;
         if w != self.width || h != self.height {
-            *self = Self::new_with_codec(w, h, self.fps, self.codec)?;
+            // Fixed-size HW session: never destroy/recreate it on the encode path
+            // (simulcast LOW/MID alternation would recreate it every frame).
+            // The pipeline falls back to CPU for non-native sizes.
+            return None;
         }
         rgba_to_nv12(w, h, rgba, &mut self.nv12_scratch);
         if self.nv12_scratch.is_empty() {

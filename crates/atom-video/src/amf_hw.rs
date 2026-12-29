@@ -273,8 +273,6 @@ pub struct AmfHardwareEncoder {
     encoder: *mut AmfComponent,
     width: u32,
     height: u32,
-    fps: u32,
-    bitrate: u32,
     nv12_scratch: Vec<u8>,
 }
 
@@ -372,8 +370,6 @@ impl AmfHardwareEncoder {
                 encoder,
                 width,
                 height,
-                fps,
-                bitrate,
                 nv12_scratch: Vec::new(),
             })
         }
@@ -383,7 +379,10 @@ impl AmfHardwareEncoder {
         let w = w & !1;
         let h = h & !1;
         if w != self.width || h != self.height {
-            *self = Self::new(w, h, self.fps, self.bitrate)?;
+            // Fixed-size HW session: never destroy/recreate it on the encode path
+            // (simulcast LOW/MID alternation would recreate it every frame).
+            // The pipeline falls back to CPU for non-native sizes.
+            return None;
         }
         rgba_to_nv12(w, h, rgba, &mut self.nv12_scratch);
         if self.nv12_scratch.is_empty() {
@@ -438,7 +437,8 @@ impl AmfHardwareEncoder {
                 return None;
             }
 
-            for _ in 0..30 {
+            // Bounded wait (was 30ms): encoding runs on the game tick thread.
+            for _ in 0..5 {
                 let mut data: *mut AmfData = ptr::null_mut();
                 let qrc = ((*(*self.encoder).vtbl).query_output)(self.encoder, &mut data);
                 if qrc == AMF_OK && !data.is_null() {

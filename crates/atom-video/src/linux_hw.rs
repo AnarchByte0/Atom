@@ -312,7 +312,10 @@ impl VaApiHardwareEncoder {
         let w = w & !1;
         let h = h & !1;
         if w != self.width || h != self.height {
-            *self = Self::new(w, h)?;
+            // Fixed-size HW session: never destroy/recreate it on the encode path
+            // (simulcast LOW/MID alternation would recreate it every frame).
+            // The pipeline falls back to CPU for non-native sizes.
+            return None;
         }
         rgba_to_nv12_linux(w, h, rgba, &mut self.nv12_scratch);
         if self.nv12_scratch.is_empty() {
