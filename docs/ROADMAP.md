@@ -1,51 +1,42 @@
-# Atom — План розробки (Roadmap)
+# Atom — Development Roadmap
 
-> Актуальний стан функціоналу з [ARCHITECTURE.md](./ARCHITECTURE.md) та [PROTOCOL.md](./PROTOCOL.md).
+> Current feature status aligned with [ARCHITECTURE.md](./ARCHITECTURE.md) and [PROTOCOL.md](./PROTOCOL.md).
 
-## 1. Мультиплеєр і серверна інтеграція Minecraft
-- [x] Реальний 0-RTT Handshake по MC TCP (`atom:handshake`: `ClientHello`, `ServerSessionInit`, роздача `(sender_id, media_key, key_epoch)`).
-- [x] Універсальний серверний модуль (`mod/server`: Fabric Server, Paper/Purpur, Velocity, NeoForge Server) + standalone-демон `atom-sfu-daemon`.
-- [x] Серверна синхронізація вкладки «Групи» (створення/вхід/вихід/пароль).
-- [x] Клієнтський Scene Scanner + періодична відправка `VisibilityUpdate` (`screen_px`, оклюзія).
-- [x] Живий прийом інших гравців через UDP (`AtomClient`): 3D-голос (`BinauralHrtf`) та окремі `DynamicTexture` для відео над головами.
-- [x] Реальні метрики у Debug Telemetry HUD (UDP-пінг, `% втрат`, RX/TX кбіт/с, активний кодек) + індикатори помилок (відсутній UDP, мікрофон, камера, втрати).
-- [x] Повна локалізація на **46 мов** (включно з 5 варіаціями англійської, `uk_ua`, усією основною Європою, Азією та Америками) з fallback на `en_us.json`.
+## 1. Multiplayer & Server Integration
+- [x] 0-RTT handshake over Minecraft TCP (`atom:handshake`).
+- [x] Universal 4-platform server JAR (`Fabric Server`, `NeoForge Server`, `Paper/Purpur`, `Velocity`) + standalone `atom-sfu-daemon`.
+- [x] Authoritative voice groups sync (`Normal`, `Open`, `Isolated`, optional passwords).
+- [x] Broadcast zones (`/atom zone`), server-wide broadcast (`/atom broadcast`), and speaking poll.
+- [x] Scene scanner + periodic `VisibilityUpdate` (`screen_px`, occlusion).
+- [x] Public addon APIs: `AtomVoiceClientApi` & `AtomVoiceServerApi` (custom volume categories, custom positional audio, events).
+- [x] **56 localized in-game languages** with fallback to `en_us.json`.
 
-## 2. Аудіо-кодеки та Pro DSP (`atom-audio`)
-- [x] `Opus` (`opus-pure`) + розумний нейронний **DTX** (0% CPU у тиші) + `IMA-ADPCM` / `PCM16` fallback.
-- [x] Шумодав `RNNoise` (`nnnoiseless`) + AI-визначення голосу (`Авто` / `Поріг` / `Клавіша`).
-- [x] Бінауральний 3D `HRTF` (`BinauralHrtf`) у живому мікшері.
-- [x] `CubicResampler` у живому вихідному мікшері + буфер перевпорядкування/jitter.
-- [x] Окремий `set_monitor` (самопрослуховування незалежно від гучності інших гравців) + вкладка `Додатково` (діагностика, `sendDistanceData`).
-- [ ] `libopus 1.5` з **DRED** (нейронне відновлення голосу при 20–30% втрат).
-- [ ] Pro-шумодав `DeepFilterNet` (зараз лише легкий `RNNoise`).
-- [ ] Підключення `rubato` та `wsola_time_stretch` у живий тракт (WSOLA вже написаний і протестований).
+## 2. Audio Codecs & DSP (`atom-audio`)
+- [x] Pure-Rust `Opus` (`opus-pure`) with PLC/FEC/DTX + `IMA-ADPCM` / `PCM16` fallback.
+- [x] `RNNoise` AI denoiser (`nnnoiseless`) + AGC + soft limiter + neural speech gate.
+- [x] Fractional binaural 3D `HRTF` + stereo cave reverb + SIMD stereo mixer.
+- [x] Streaming cubic resampler + adaptive jitter buffer with WSOLA time-stretching.
+- [x] Separate self-monitoring (`set_monitor`) & per-player multi-track WAV recorder.
+- [ ] Optional `libopus 1.5` **DRED** redundancy for extreme packet loss.
+- [ ] Optional `DeepFilterNet` pro denoiser mode.
 
-## 3. Відео-кодеки, Simulcast і Lip-Sync (`atom-video`)
-- [x] Реальне кодування/декодування `H.264` (`openh264`) з окремим декодером на кожного гравця + `CompactYuvCodec` fallback.
-- [x] Demand-driven Simulcast (`LOW` 128×96 / `MID` 192×144) + `PAUSE_VIDEO` (Zero-Upload).
-- [x] Плавне зменшення та згасання відео на дистанції (`HeadVideoRenderLayer`).
-- [x] Переговори кодеків `AV1 ↔ H.264` (`select_best_codec` + живе `SET_CODEC` від SFU).
-- [ ] Власне кодування/декодування `AV1` (HW encode + `dav1d`/`rav1d` decode).
-- [ ] Апаратне прискорення: `Vulkan Video` (`VK_KHR_video_encode/decode`) на Win/Linux та `VideoToolbox` на macOS.
-- [ ] Підключення `AvLipSync` за спільним монотонним `timestamp_us` та `Background Blur` у живий тракт.
+## 3. Video Codecs, Simulcast & Hardware Acceleration (`atom-video`)
+- [x] `H.264` (`OpenH264`) + `AV1` (`rav1e` / `dav1d`) + `CompactYUV` fallback.
+- [x] Runtime-loaded GPU hardware encoders: `NVENC` (AV1 & H.264, live-verified on RTX 5070), `AMF`, `QSV`, `VA-API`, `VideoToolbox`.
+- [x] Hardware decode hooks (`Media Foundation` on Windows, `VideoToolbox` on macOS) with safe SW fallback.
+- [x] Demand-driven simulcast + `PAUSE_VIDEO` (zero idle upload) + smooth distance fade.
+- [x] `AvLipSync` and in-world screen manager.
+- [ ] Live hardware verification on physical macOS (VideoToolbox) and Linux AMD/Intel (VA-API) machines.
 
-## 4. Протокол та масштабування SFU (`atom-protocol`, `atom-sfu`)
-- [x] `ChaCha20-Poly1305` (Atom SFU) та `AES-128-GCM` (SVC 2.6.x compat).
-- [x] Пул буферів `PacketPool`, збільшені UDP-буфери (`socket2`), `SO_REUSEPORT` на Unix та standalone-демон `atom-sfu-daemon`.
-- [x] Серверна фільтрація аудіо за дистанцією (`audio_within_range` + `sendDistanceData`).
-- [x] Жива ротація ключів (`key_epoch`) через `RotatingCipher` у SFU (`rotate_peer_key`).
-- [x] Active Speaker Video Boost (`LOW → MID`) та пауза дальнього неговорящого відео при сильному congestion.
-- [ ] Linux `sendmmsg` / `recvmmsg` batching та Top-N Speaker Culling для 500+ гравців.
+## 4. Protocol & SFU Scaling (`atom-protocol`, `atom-sfu`)
+- [x] Hardware-accelerated `AES-128-GCM` (AES-NI / ARMv8 Crypto) with `ChaCha20-Poly1305` fallback.
+- [x] `O(1)` `SpatialHashGrid`, packet coalescing, key rotation (`RotatingCipher`), active-speaker boost, and Token Bucket rate limiting.
+- [x] Minimal SFU-only `atom_server_core` (~628 KB) with bounded 2-worker Tokio runtime (`844.3 MB` server peak RAM).
+- [x] Linux `sendmmsg` / `recvmmsg` batching module.
 
-## 5. Vulkan / Blaze3D рендер і продуктові фічі
-- [x] Базовий YUV420 FFI (`atom_video_decode_yuv420_for_peer`) та шейдер `atom_video_yuv.fsh`.
-- [ ] Переведення `RemoteVideoManager` на `YUV420` + GPU-шейдер + 1 Instanced Draw Call (замість `RGBA` `DynamicTexture`).
-- [ ] Zero-copy `Vulkan Video` (`VK_KHR_external_memory` → `VkImage`).
-- [ ] In-World Screens / Projectors (вивід відеопотоку на екрани у світі).
-
-## 6. Сумісність, дистрибуція та лоадери
-- [x] Жива сумісність `SvcCompat` 2.6.x (підтверджено на реальному сервері).
-- [x] Об'єднаний GitHub Actions реліз (Rust **10 платформ** + `manifest.json` + Ed25519 verify + Java 25 JARs + Modrinth).
-- [x] Єдина монолітна `atom_core.dll` (~4.1 МБ — оптимально без зайвого розбиття на дрібні DLL).
-- [ ] Повна перевірка й тести `NeoForge`-клієнта, `Paper/Purpur` та `Velocity` через Gradle/CI.
+## 5. Loaders, Compatibility & Distribution
+- [x] Client compatibility for `Simple Voice Chat` and `Plasmo Voice` servers + 1-click config import.
+- [x] Unified Fabric + NeoForge client JAR with `mc26_2` / `mc26_3` / `mc26_4` compat shims.
+- [x] NeoForge Dark Stone UI, HUD overlay (`RenderHudEvent.Post`), remote video cache, and Plasmo v2 support.
+- [x] Automated GitHub Actions release pipeline (9 native targets + Java 25 mod/server JARs + Modrinth sync).
+- [ ] Full 3D overhead webcam render layer on NeoForge.

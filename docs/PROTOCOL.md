@@ -1,62 +1,61 @@
-# Atom — Специфікація бінарного UDP-протоколу (`atom-protocol`)
+# Atom — Binary UDP Protocol Specification (`atom-protocol`)
 
-> **Версія протоколу:** `1` (`0x01`)  
-> **Порядок байтів:** Network Byte Order (**Big-Endian**)  
-> **Максимальний розмір UDP-payload:** `1200` байт (безпечно нижче типового MTU 1280/1500 байт)
+> **Protocol version:** `1` (`0x01`)  
+> **Byte order:** Network Byte Order (**Big-Endian**)  
+> **Maximum UDP payload:** `1200` bytes (safely below typical 1280/1500 MTU)
 
-Цей документ описує мережевий протокол обміну аудіо, відео та контрольними повідомленнями між клієнтом Atom і сервером `atom-sfu`.
-
----
-
-## 1. Handshake та обмін ключами (0-RTT)
-
-Оскільки гравець уже підключений до сервера Minecraft по зашифрованому TCP-каналу, Atom **не використовує** SDP, ICE/STUN/TURN або окремий DTLS/Noise handshake.
-
-### Послідовність встановлення сесії
-
-1. **ClientHello (MC TCP):** клієнт надсилає версію протоколу та `capabilities_bitmask` (`codec_caps`: підтримувані шифри `ChaCha20-Poly1305` / `AES-128-GCM`, відеоможливості `H.264 HW/SW Encode/Decode`, `AV1 HW Encode`, `AV1 HW/dav1d Decode`, підтримка `Opus DRED`). `H.265/HEVC` свідомо не підтримується.
-2. **ServerSessionInit (MC TCP):** сервер генерує CSPRNG-ключі й повертає:
-   - `udp_host`, `udp_port` (адреса вбудованого або standalone SFU),
-   - `session_id` / `sender_id` (`u16` у межах SFU-інстансу),
-   - `media_key` (32 байти — власний ключ шифрування медіа клієнта),
-   - `control_key` (32 байти — ключ для контрольних пакетів `Client ↔ SFU`),
-   - `cipher_id` (обраний AEAD),
-   - `key_epoch` (`u8` для плавної ротації).
-3. **Роздача ключів отримувачам (MC TCP):** коли гравець `A` потрапляє в радіус видимості/чутності гравця `B`, сервер передає `B` по зашифрованому TCP пару `(sender_id = A, media_key_A, key_epoch)`.
-4. **Пінґ/прив’язка NAT (UDP):** клієнт шле перший короткий `KeepAlive` / медіа-пакет, щоб SFU запам’ятав його зовнішню `(IP, port)` пару. Обмін починається з **0-RTT**.
-
-### Ротація ключів
-- Ключі ротуються кожні **15–30 хвилин** (або при перепідключенні / зміні виміру).
-- Під час ротації клієнт і отримувачі короткий час (наприклад, 5 с) приймають обидві епохи (`epoch` і `epoch - 1`), щоб не було обривів звуку чи відео.
+This document specifies the binary wire protocol used for audio, video, and control traffic between an Atom client and `atom-sfu`.
 
 ---
 
-## 2. Криптографічна модель (WireGuard + SFrame-стиль)
+## 1. Handshake & Key Exchange (0-RTT)
 
-### Чому SFU не перешифровує медіа
+Because players are already connected to the Minecraft server over an encrypted TCP channel, Atom avoids SDP, ICE/STUN/TURN, and separate DTLS/Noise handshakes.
 
-- Кожен медіа-пакет (аудіо/відео) шифрується **ключем відправника** (`media_key`).
-- SFU читає лише **незашифрований 12-байтний заголовок** (хто відправив, тип потоку, шар, чи є це keyframe) і пересилає **той самий зашифрований буфер** усім отримувачам.
-- Це знижує навантаження на CPU сервера у **5–10 разів** порівняно з QUIC/DTLS-SRTP при fan-out на десятки гравців.
+### Session Establishment Flow
 
-### Шифри та AAD
-- Підтримувані AEAD-шифри:
-  - **`ChaCha20-Poly1305`** (за замовчуванням: швидкий всюди, включно з ARM і старими CPU без AES-NI).
-  - **`AES-128-GCM`** (максимальна швидкість на сучасних x86/Apple Silicon).
-- **12-байтний AEAD Nonce:** будується як `[key_epoch (1B) | direction (1B) | sender_id (2B) | explicit_nonce (8B)]`. Поле `explicit_nonce` гарантовано монотонно зростає й передається у пакеті.
-- **AAD (Associated Data):** усі **12 байт відкритого заголовка** подаються в AEAD як AAD. Будь-яка спроба підмінити `sender_id`, `seq`, `spatial_layer` або `flags` у транзиті зламає `auth_tag` і пакет буде миттєво відкинутий.
+1. **`ClientHello` (MC TCP):** Client sends its protocol version and `codec_caps` bitmask (supported ciphers, `H.264` HW/SW encode/decode, `AV1` HW encode, `AV1` HW/`dav1d` decode). `H.265/HEVC` is intentionally omitted.
+2. **`ServerSessionInit` (MC TCP):** Server generates CSPRNG keys and returns:
+   - `udp_host`, `udp_port` (embedded or standalone SFU address),
+   - `session_id` / `sender_id` (`u16` unique within the SFU instance),
+   - `media_key` (32 bytes — sender's media encryption key),
+   - `control_key` (32 bytes — key for `Client ↔ SFU` control packets),
+   - `cipher_id` (negotiated AEAD suite),
+   - `key_epoch` (`u8` for seamless key rotation).
+3. **Peer Key Distribution (MC TCP):** When player `A` joins player `B`'s session range, the server sends `(sender_id = A, media_key_A, key_epoch)` to `B` over encrypted TCP.
+4. **NAT Binding (UDP):** Client transmits a short `KeepAlive` or media packet so the SFU records its external `(IP, port)`. Media begins immediately with **0-RTT**.
 
-### Захист від Replay-атак
-- На приймальній стороні для кожного `(sender_id, stream_type)` підтримується **64-бітне ковзне вікно** (sliding window, аналог WireGuard) по `seq`:
-  - `seq > max_seq`: прийняти, зсунути вікно.
-  - `max_seq - seq >= 64`: відкинути як застарілий.
-  - біт уже встановлений у масці: відкинути як дублікат.
+### Key Rotation
+- Keys rotate periodically (configurable via `keyRotationMinutes`) or on reconnect.
+- During rotation, both `epoch` and `epoch - 1` are accepted briefly so audio/video never drops.
 
 ---
 
-## 3. Бінарний формат пакетів
+## 2. Cryptographic Model (WireGuard + SFrame Style)
 
-### 3.1. Загальний формат медіа-пакету
+### Zero Re-Encryption on the SFU
+- Every media packet (audio/video) is encrypted with the **sender's `media_key`**.
+- The SFU inspects only the **unencrypted 12-byte header** (sender, stream type, spatial/temporal layer, keyframe flag) and forwards the **exact encrypted buffer** to viewers.
+- This reduces SFU CPU usage by **5–10×** compared to terminating TLS/DTLS-SRTP per viewer.
+
+### Cipher Suites & AAD
+- Supported AEAD suites:
+  - **`AES-128-GCM`** — preferred on CPUs with hardware AES-NI / ARMv8 Crypto (`0.277 µs` per 80 B packet).
+  - **`ChaCha20-Poly1305`** — portable fallback when hardware AES is unavailable.
+- **12-byte AEAD Nonce:** `[key_epoch (1B) | direction (1B) | sender_id (2B) | explicit_nonce (8B)]`.
+- **AAD (Associated Data):** All **12 bytes of the plaintext header** are authenticated as AAD. Modifying `sender_id`, `seq`, `spatial_layer`, or `flags` in transit fails tag verification immediately.
+
+### Replay Protection
+- Receivers maintain a **64-bit sliding replay window** per `(sender_id, stream_type)`:
+  - `seq > max_seq`: accept and advance window.
+  - `max_seq - seq >= 64`: drop as too old.
+  - bit already set: drop as duplicate.
+
+---
+
+## 3. Binary Packet Format
+
+### 3.1. Media Packet Layout
 
 ```text
  0                   1                   2                   3
@@ -73,44 +72,40 @@
 |                     Explicit Nonce (low 32)                   |
 +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
 |                     Encrypted Payload (...)                   |
-|                                                               |
 +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
 |                       Auth Tag (16 bytes)                     |
-|                                                               |
-|                                                               |
-|                                                               |
 +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
 ```
 
-| Поле | Розмір | Опис |
+| Field | Size | Description |
 | --- | --- | --- |
-| `Version` | 4 біти | Версія протоколу (`0x1`) |
-| `PktType` | 4 біти | Тип пакету (див. таблицю нижче) |
-| `Flags` | 1 байт | Бітові прапорці (`0x01` = DRED присутній, `0x02` = Marker/останній фрагмент, `0x04` = KeyEpoch parity, решта зарезервовано) |
-| `Sender ID` | 2 байти | `u16` ідентифікатор відправника (у межах SFU) |
-| `seq` | 4 байти | `u32` монотонний номер пакету для replay window і підрахунку втрат |
-| `Media Meta` | 4 байти | Відкриті метадані маршрутизації (див. розділ 3.2) |
-| `Explicit Nonce` | 8 байт | Монотонний лічильник для формування 12-байтного AEAD nonce |
-| `Encrypted Payload` | змінний | Зашифровані дані (до ~1164 байт, щоб укластися в 1200 байт UDP) |
-| `Auth Tag` | 16 байт | Полі1305 / GCM тег автентифікації |
+| `Version` | 4 bits | Protocol version (`0x1`) |
+| `PktType` | 4 bits | Packet type (see table below) |
+| `Flags` | 1 byte | Bit flags (`0x01` = DRED present, `0x02` = Marker/last fragment, `0x04` = KeyEpoch parity) |
+| `Sender ID` | 2 bytes | `u16` sender identifier within the SFU |
+| `seq` | 4 bytes | `u32` monotonic sequence number for replay window & loss tracking |
+| `Media Meta` | 4 bytes | Plaintext routing metadata (section 3.2) |
+| `Explicit Nonce` | 8 bytes | Monotonic counter used to build the 12-byte AEAD nonce |
+| `Encrypted Payload` | variable | Ciphertext (up to ~1164 B to stay within 1200 B UDP) |
+| `Auth Tag` | 16 bytes | GCM / Poly1305 authentication tag |
 
-**Загальний оверхед одного пакету (без IP/UDP):** `12 (hdr) + 8 (nonce) + 16 (tag) = 36 байт`.
+**Per-packet overhead (excluding IP/UDP):** `12 (hdr) + 8 (nonce) + 16 (tag) = 36 bytes`.
 
-### Типи пакетів (`PktType`)
+### Packet Types (`PktType`)
 
-| Код | Назва | Напрямок | Шифрування | Опис |
+| Code | Name | Direction | Key | Description |
 | --- | --- | --- | --- | --- |
-| `0x0` | `KeepAlive` | `C → S` | `control_key` | Підтримка NAT-мапінгу та пінгу |
-| `0x1` | `Audio` | `C → S → C` | `media_key` | Один фрейм Opus 1.5 (+ опціональний DRED) |
-| `0x2` | `Video` | `C → S → C` | `media_key` | Фрагмент або повний відеокадр |
-| `0x3` | `Coalesced` | `S → C` | **Вкладені** `media_key` | Агрегація кількох аудіо-фреймів в один UDP-пакет |
-| `0x4` | `Feedback` | `C → S` | `control_key` | Статистика втрат/джитеру/затримки для Congestion Control |
-| `0x5` | `VisibilityUpdate` | `C → S` | `control_key` | Видимі гравці, `screen_px` та `occlusion` |
-| `0x6` | `StreamControl` | `S ↔ C` | `control_key` | `PAUSE_VIDEO`, `RESUME_VIDEO`, `PLI`, `SET_TARGET_BITRATE` |
+| `0x0` | `KeepAlive` | `C → S` | `control_key` | NAT keepalive & RTT measurement |
+| `0x1` | `Audio` | `C → S → C` | `media_key` | Single Opus voice frame |
+| `0x2` | `Video` | `C → S → C` | `media_key` | Video frame or fragment |
+| `0x3` | `Coalesced` | `S → C` | Nested `media_key` | Bundles multiple encrypted audio frames into one UDP packet |
+| `0x4` | `Feedback` | `C → S` | `control_key` | Loss, jitter, and delay statistics for congestion control |
+| `0x5` | `VisibilityUpdate` | `C → S` | `control_key` | Visible players, `screen_px`, and `occlusion` |
+| `0x6` | `StreamControl` | `S ↔ C` | `control_key` | `PAUSE_VIDEO`, `RESUME_VIDEO`, `PLI`, `SET_TARGET_BITRATE`, `SET_CODEC` |
 
 ---
 
-### 3.2. Розкладка `Media Meta` (4 байти)
+### 3.2. `Media Meta` Layout (4 bytes)
 
 ```text
  0                   1                   2                   3
@@ -122,28 +117,16 @@
 +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
 ```
 
-- **`ST` (2 біти, `stream_type`):** `0` = Audio, `1` = Video (Head), `2` = Video (World Screen), `3` = Reserved.
-- **`Codec` (3 біти):**
-  - Для Audio: `0` = Opus 1.5.
-  - Для Video: `0` = `H.264` (HW / `openh264`), `1` = `AV1` (HW / `dav1d`), `2–7` = Reserved.
-- **Для Video:**
-  - **`SL` (2 біти, `spatial_layer`):** `0` = `LOW` (128×96), `1` = `MID` (256×192), `2` = `HIGH` (384×288), `3` = `RESERVED / SCREEN`.
-  - **`TL` (2 біти, `temporal_layer`):** `0` = ~7.5 FPS, `1` = ~15 FPS, `2` = ~30 FPS, `3` = Reserved.
-  - **`K` (1 біт, `is_keyframe`):** `1`, якщо пакет належить до опорного кадру (I-frame / IDR).
-  - **`FrameID` (8 біт):** циклічний ідентифікатор кадру (для збірки фрагментів і відкидання битих кадрів).
-  - **`FragIdx` (6 біт) / `FragCnt` (6 біт):** індекс та кількість фрагментів кадру (до 63 фрагментів, ~73 КБ на один keyframe).
-- **Для Audio:**
-  - **`Mode` (4 біти):** `0` = Whisper, `1` = Normal, `2` = Shout, `3` = Group/Party.
-  - **`R` (1 біт):** зарезервовано (наприклад, VAD active boost marker).
-  - **`Timestamp Delta` (20 біт):** зсув у мілісекундах або 48 kHz-семплах для jitter buffer і lip-sync.
-
-> Усередині зашифрованого `Encrypted Payload` для відео на початку лежить компактний `timestamp_us` (`u32`, wrap-around), що використовується для **A/V Lip-Sync**.
+- **`ST` (2 bits, `stream_type`):** `0` = Audio, `1` = Video (Head), `2` = Video (World Screen), `3` = Reserved.
+- **`Codec` (3 bits):** Audio `0` = Opus; Video `0` = `H.264`, `1` = `AV1`.
+- **Video fields:** `SL` (`0` = `LOW` 128×96, `1` = `MID` 192×144, `2` = `HIGH` 384×288, `3` = `SCREEN`), `TL` (`0` = 7.5 FPS, `1` = 15 FPS, `2` = 30 FPS), `K` (`1` = keyframe), `FrameID` (8-bit wrap), `FragIdx` / `FragCnt` (up to 63 fragments).
+- **Audio fields:** `Mode` (`0` = Whisper, `1` = Normal, `2` = Shout, `3` = Group/Party), `R` (reserved), `Timestamp Delta` (20 bits).
 
 ---
 
-### 3.3. Формат `Coalesced` (агрегованого) пакету
+### 3.3. `Coalesced` Packet Format
 
-Щоб при 20+ одночасних спікерах не створювати 1000+ PPS на клієнта, SFU збирає готові аудіо-пакети (уже зашифровані ключами своїх відправників!) за вікно **10–20 мс** і пакує їх в один UDP-пакет до `1200` байт:
+To avoid sending 1,000+ PPS when 20+ players speak simultaneously, the SFU concatenates already-encrypted audio packets inside a single UDP datagram (≤ 1200 B):
 
 ```text
 [Outer Header (4B): Version(4b) | PktType=0x3(4b) | Flags(1B) | Count(1B) | Reserved(1B)]
@@ -152,77 +135,34 @@
   └── ...
 ```
 
-- SFU **не розшифровує** жодного вкладеного аудіо-пакету — це проста конкатенація буферів.
-- Клієнт розбирає цикл по `Count`, перевіряє `auth_tag` і replay window кожного вкладеного пакету за відповідним `media_key`.
-
 ---
 
-## 4. Контрольні пакети (Control Plane по UDP)
+## 4. Control Plane Packets (UDP)
 
-Усі контрольні пакети шифруються симетричним `control_key` між конкретним клієнтом і SFU (такий самий 12-байтний заголовок + 8B nonce + payload + 16B tag).
+All control packets are encrypted with the per-client symmetric `control_key`.
 
-### 4.1. `Feedback` (`PktType = 0x4`, раз на ~250 мс)
-
+### 4.1. `Feedback` (`PktType = 0x4`)
 ```text
 [rtt_est_ms (u16)] [loss_permille (u16)] [jitter_us (u16)] [delay_gradient_us (i16)] [rx_budget_kbps (u16)]
 ```
 
-- **`loss_permille`:** втрати пакетів у проміле (`0..1000`, наприклад `25` = 2.5%).
-- **`delay_gradient_us`:** тренд зростання односторонньої затримки (основний ранній сигнал перевантаження каналу ще до втрат).
-- **`rx_budget_kbps`:** опціональне локальне обмеження, яке обрав сам користувач у налаштуваннях.
-
-### 4.2. `VisibilityUpdate` (`PktType = 0x5`, раз на ~150–200 мс)
-
+### 4.2. `VisibilityUpdate` (`PktType = 0x5`)
 ```text
 [entry_count (u8)]
   └── repeat entry_count: [player_id (u16)] [screen_px (u16)] [occlusion (u8)] [flags (u8)]
 ```
-
-- **`screen_px`:** приблизний розмір голови/екрана гравця на моніторі (в пікселях). `0` = гравець не в кадрі / за стіною / прихований користувачем.
-- **`occlusion`:** `0..255` (де `0` = пряма видимість, `255` = повністю перекритий стінами).
-- **`flags`:** біт `0` = `hidden_by_user` (примусово не слати відео), біт `1` = `world_screen`.
+- `screen_px = 0` indicates the player is off-screen, behind a wall, or hidden by the viewer.
+- `flags`: bit `0` = `hidden_by_user`, bit `1` = `world_screen`.
 
 ### 4.3. `StreamControl` (`PktType = 0x6`)
-
 ```text
 [opcode (u8)] [target_player_id (u16)] [param (u32)]
 ```
 
-| Opcode | Назва | Напрямок | `param` | Дія |
+| Opcode | Name | Direction | `param` | Action |
 | --- | --- | --- | --- | --- |
-| `0x01` | `PAUSE_VIDEO` | `S → C` | `0` | Ніхто не дивиться — повністю зупинити енкодер (0 байт/с) |
-| `0x02` | `RESUME_VIDEO` | `S → C` | `layer_mask` | Поновити кодування потрібних spatial-шарів (`LOW`/`MID`/`HIGH`) + видати Keyframe |
-| `0x03` | `REQUEST_KEYFRAME` (PLI) | `S ↔ C` | `spatial_layer` | Запит нового опорного кадру (при втраті або перемиканні шару) |
-| `0x04` | `SET_TARGET_BITRATE` | `S → C` | `kbps` | Підказка енкодеру підняти або опустити цільовий бітрейт |
-| `0x05` | `SET_CODEC` | `S → C` | `codec_id` | Перемикання активного відеокодека (`0` = `H.264`, `1` = `AV1`) без перекодування на SFU |
-
-> **Динамічний вибір кодека (`SET_CODEC`):** SFU постійно рахує перетин `ENC(sender)` і `DEC(viewers)` за полями `codec_caps` із `ClientHello`. Якщо відправник має HW AV1 і всі поточні глядачі підтримують AV1 (GPU або `dav1d`), сервер обирає `AV1` (`0x01`); щойно з’являється глядач без підтримки AV1, SFU перемикає відправника на `H.264` (`0x00`), а після виходу цього глядача — повертає на `AV1`. Сервер ніколи не перекодує відео.
-
----
-
-## 5. Легкий Congestion Control та деградація якості
-
-Замість складного WebRTC GCC використовується детермінована політика на боці SFU, керована пакетами `Feedback`:
-
-### Пріоритети трафіку (від найвищого до найнижчого)
-1. **Голос (`Audio`)** — захищений завжди; не дропається при просадці відео-каналу.
-2. **Відео активного спікера** (гравця з активним VAD поруч).
-3. **Найближчі / найбільші на екрані відео** (високий `screen_px`).
-4. **Далекі / другорядні відео** (низький `screen_px`).
-
-### Покрокова реакція на перевантаження
-Якщо `delay_gradient_us > threshold` або `loss_permille > 20` (2%):
-1. **Крок 1 (Temporal drop):** сервер перестає пересилати верхні шари `TL` (`30 → 15 → 7.5 FPS`) для другорядних відео.
-2. **Крок 2 (Spatial downscale):** перемикає отримувача на нижчий шар (`HIGH → MID → LOW`) при найближчому Keyframe.
-3. **Крок 3 (Pause farthest):** тимчасово припиняє відео найдальших гравців (`screen_px` нижче порога).
-4. **Відновлення:** після стабільної роботи без втрат і росту затримки протягом **2–3 секунд** SFU плавно (по одному кроку) повертає якість угору.
-
----
-
-## 6. Безпека та Anti-DDoS на рівні SFU
-
-1. **Zero-Allocation Early Drop:** пакети з невідомим `Version`, неіснуючим `sender_id`, невідповідною адресою `(IP, port)` або довжиною > `1200` байт відкидаються без алокацій пам’яті й без логування кожного пакету.
-2. **Per-Sender Token Bucket:** жорсткі ліміти на:
-   - PPS та байт/с окремо для `Audio`, `Video` і `Control`;
-   - частоту `PLI` (`REQUEST_KEYFRAME`) — не частіше ніж раз на 500–1000 мс на потік, щоб зловмисник не спамив важкими keyframe.
-3. **Захист від підміни та replay:** усі контрольні й медіа-пакети перевіряються через AEAD (`auth_tag`) і 64-бітне ковзне вікно.
+| `0x01` | `PAUSE_VIDEO` | `S → C` | `0` | Stop video encoder (0 bytes/s idle) |
+| `0x02` | `RESUME_VIDEO` | `S → C` | `layer_mask` | Resume requested spatial layers + emit keyframe |
+| `0x03` | `REQUEST_KEYFRAME` | `S ↔ C` | `spatial_layer` | Request new keyframe (PLI) |
+| `0x04` | `SET_TARGET_BITRATE` | `S → C` | `kbps` | Adjust encoder target bitrate |
+| `0x05` | `SET_CODEC` | `S → C` | `codec_id` | Switch video codec (`0` = `H.264`, `1` = `AV1`) |
