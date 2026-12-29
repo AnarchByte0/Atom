@@ -436,6 +436,19 @@ public final class AtomNeoForgeScreen extends NeoMcCompat.NeoBaseScreen {
         g.fill(x + 1, y + CARD_H - 2, x + CARD_W - 1, y + CARD_H - 1, BORDER_LO);
         g.fill(x + CARD_W - 2, y + 1, x + CARD_W - 1, y + CARD_H - 1, BORDER_LO);
 
+        // Header separator line
+        g.fill(x + 8, y + 30, x + CARD_W - 8, y + 31, BORDER_HI);
+
+        // Standardized inner Dark Stone content card matching Fabric tabs
+        int ix = x + 8;
+        int iy = y + 34;
+        int iw = CARD_W - 16;
+        int ih = CARD_H - 68;
+        g.fill(ix, iy, ix + iw, iy + ih, BORDER_OUTER);
+        g.fill(ix + 1, iy + 1, ix + iw - 1, iy + ih - 1, 0xFF121212);
+        g.fill(ix + 1, iy + 1, ix + iw - 1, iy + 2, 0xFF2B2B2B);
+        g.fill(ix + 1, iy + 1, ix + 2, iy + ih - 1, 0xFF2B2B2B);
+
         // Status indicator dot (top-right)
         boolean connected = !"NONE".equals(client.core().hud.activeProtocol);
         int dotColor = connected ? ACCENT_GREEN : TEXT_MUTED;
