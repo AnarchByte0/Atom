@@ -113,7 +113,8 @@ public final class AtomHudOverlay {
         int y = Math.max(2, Math.min(maxY, baseY + cfg.hudOffsetY));
 
         if (cfg.hudPosition == AtomConfig.HudPosition.HOTBAR_ONLY) {
-            drawHotbarOnlyIndicator(g, hotbarLeft, hotbarTop, HOTBAR_W, HOTBAR_H, cfg, speakAnim, muteAnim, deafenAnim, camOn, now);
+            int selectedSlot = mcRef.player != null ? mcRef.player.getInventory().getSelectedSlot() : -1;
+            drawHotbarOnlyIndicator(g, hotbarLeft, hotbarTop, HOTBAR_W, HOTBAR_H, selectedSlot, cfg, speakAnim, muteAnim, deafenAnim, camOn, now);
         } else if (cfg.hudPosition == AtomConfig.HudPosition.HOTBAR_DOCKED) {
             drawActivityGlowBar(g, hotbarLeft, hotbarTop - 1, HOTBAR_W, cfg, speakAnim, muteAnim, deafenAnim, now);
         } else if (cfg.hudPosition == AtomConfig.HudPosition.ABOVE_HOTBAR && count > 0) {
@@ -189,7 +190,7 @@ public final class AtomHudOverlay {
         }
 
         if (cfg.hudPosition == AtomConfig.HudPosition.HOTBAR_ONLY) {
-            drawHotbarOnlyIndicator(g, hbX, hbY, hbW, hbH, cfg, sAnim, mAnim, dAnim, demoCamOn, now);
+            drawHotbarOnlyIndicator(g, hbX, hbY, hbW, hbH, 0, cfg, sAnim, mAnim, dAnim, demoCamOn, now);
         }
 
         boolean showCamIcon = cfg.hudShowCamera && videoSupported;
@@ -248,12 +249,16 @@ public final class AtomHudOverlay {
      * - Camera ON: pulsing top-right corner crimson viewfinder L-bracket.
      */
     private static void drawHotbarOnlyIndicator(
-            GuiGraphicsExtractor g, int hx, int hy, int hw, int hh,
+            GuiGraphicsExtractor g, int hx, int hy, int hw, int hh, int selectedSlot,
             AtomConfig cfg, float speakA, float muteA, float deafenA, boolean camOn, long now
     ) {
         int hLen = Math.min(18, Math.max(10, hw / 10));
         int vLen = Math.min(11, Math.max(7, hh / 2));
         float mult = Math.max(0.30f, Math.min(2.0f, cfg.hudIntensity));
+        int selX = (selectedSlot >= 0 && selectedSlot < 9)
+                ? ((hw == HOTBAR_W) ? (hx - 1 + selectedSlot * 20) : (hx + selectedSlot * (hw / 9)))
+                : -1;
+        int selW = (hw == HOTBAR_W) ? 24 : (hw / 9);
 
         float deafS = cfg.hudMuteTint ? smoothstep(deafenA) : 0.0f;
         float muteS = cfg.hudMuteTint ? smoothstep(muteA) * (1.0f - deafS) : 0.0f;
@@ -269,6 +274,9 @@ public final class AtomHudOverlay {
             drawHorizontalGradientRect(g, hx, hy - 1, hw, 1, 0x3BFF7A, scaledAlpha(105 * strength, mult), 0.10f, 1.35f);
             drawHorizontalGradientRect(g, hx, hy - 2, hw, 1, 0x22FF66, scaledAlpha(38 * strength, mult), 0.0f, 1.7f);
             drawHorizontalGradientRect(g, hx, hy + hh, hw, 1, 0x1FDD55, scaledAlpha(85 * strength, mult), 0.10f, 1.35f);
+            if (selX >= 0) {
+                g.fill(selX, hy - 1, selX + selW, hy, (scaledAlpha(230 * strength, mult) << 24) | 0x3BFF7A);
+            }
         }
         if (muteS > 0.005f) {
             drawHorizontalGradientRect(g, hx, hy, hw, 1, 0xFF5252, scaledAlpha(185 * muteS, mult), 0.04f, 1.85f);
@@ -276,6 +284,9 @@ public final class AtomHudOverlay {
             drawHorizontalGradientRect(g, hx, hy + hh - 1, hw, 1, 0xE84040, scaledAlpha(155 * muteS, mult), 0.04f, 1.85f);
             drawHorizontalGradientRect(g, hx, hy - 1, hw, 1, 0xFF4040, scaledAlpha(58 * muteS, mult), 0.0f, 2.0f);
             drawHorizontalGradientRect(g, hx, hy + hh, hw, 1, 0xDD3333, scaledAlpha(44 * muteS, mult), 0.0f, 2.0f);
+            if (selX >= 0) {
+                g.fill(selX, hy - 1, selX + selW, hy, (scaledAlpha(215 * muteS, mult) << 24) | 0xFF5252);
+            }
         }
         if (deafS > 0.005f) {
             // Smooth cross-faded dual-tone amber + crimson border for All Sound OFF
@@ -284,6 +295,9 @@ public final class AtomHudOverlay {
             drawHorizontalGradientRect(g, hx, hy + hh - 1, hw, 1, 0xE88A18, scaledAlpha(170 * deafS, mult), 0.20f, 1.2f);
             drawHorizontalGradientRect(g, hx, hy - 1, hw, 1, 0xFF5533, scaledAlpha(68 * deafS, mult), 0.08f, 1.4f);
             drawHorizontalGradientRect(g, hx, hy + hh, hw, 1, 0xCC3333, scaledAlpha(52 * deafS, mult), 0.08f, 1.4f);
+            if (selX >= 0) {
+                g.fill(selX, hy - 1, selX + selW, hy, (scaledAlpha(215 * deafS, mult) << 24) | 0xFFB02E);
+            }
 
             // Top-left amber L-bracket mirroring the camera's top-right red bracket
             int coreA = scaledAlpha(235 * deafS, mult);

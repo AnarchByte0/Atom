@@ -113,16 +113,21 @@ public final class HeadVideoRenderLayer extends RenderLayer<AvatarRenderState, P
                 case BILLBOARD -> {
                     float crouchShift = state.isCrouching ? 0.22f : 0.0f;
                     poseStack.translate(ox, lift + crouchShift, 0.0f);
-                    McCompat.rotateAxis(poseStack, Axis.YP, 180.0f - state.bodyRot);
+                    // Cancel LivingEntityRenderer's scale(-1, -1, 1) first so axes are upright
+                    McCompat.rotateAxis(poseStack, Axis.ZP, 180.0f);
+                    // Cancel entity body yaw rotation to return to world space
+                    McCompat.rotateAxis(poseStack, Axis.YP, state.bodyRot - 180.0f);
+                    // Align parallel to the active camera (exact billboard like vanilla nametags)
                     if (mc.gameRenderer != null && mc.gameRenderer.mainCamera() != null) {
-                        McCompat.rotateAxis(poseStack, Axis.YP, -mc.gameRenderer.mainCamera().yRot());
-                        McCompat.rotateAxis(poseStack, Axis.XP, mc.gameRenderer.mainCamera().xRot());
+                        poseStack.rotateAround(mc.gameRenderer.mainCamera().rotation(), 0.0f, 0.0f, 0.0f);
                     }
                 }
             }
 
-            // Flip upright (entity space Y is inverted)
-            McCompat.rotateAxis(poseStack, Axis.ZP, 180.0f);
+            // Flip upright for non-billboard modes (entity space Y is inverted)
+            if (cfg.videoTrackMode != AtomConfig.VideoTrackMode.BILLBOARD) {
+                McCompat.rotateAxis(poseStack, Axis.ZP, 180.0f);
+            }
             int alpha = Math.max(0, Math.min(255, Math.round(cfg.videoOpacity * distAlpha * 255.0f)));
 
             boolean muted = mod.client().hud.micMuted || mod.client().hud.deafened;
