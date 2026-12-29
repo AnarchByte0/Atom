@@ -278,71 +278,6 @@ impl Drop for Av1Decoder {
     }
 }
 
-/// Pure-Rust software AV1 encoder backed by `rav1e` (`default-features = false`, zero C/nasm deps).
-pub struct SoftwareAv1Encoder {
-    ctx: rav1e::Context<u8>,
-    width: usize,
-    height: usize,
-    yuv_scratch: Vec<u8>,
-}
-
-impl SoftwareAv1Encoder {
-    pub fn new(width: u32, height: u32, fps: u32) -> Option<Self> {
-        let w = (width & !1).max(16) as usize;
-        let h = (height & !1).max(16) as usize;
-        let mut enc_cfg = rav1e::EncoderConfig::with_speed_preset(10);
-        enc_cfg.width = w;
-        enc_cfg.height = h;
-        enc_cfg.bit_depth = 8;
-        enc_cfg.chroma_sampling = rav1e::prelude::ChromaSampling::Cs420;
-        enc_cfg.low_latency = true;
-        enc_cfg.time_base = rav1e::prelude::Rational {
-            num: 1,
-            den: fps.max(1) as u64,
-        };
-        enc_cfg.min_key_frame_interval = 1;
-        enc_cfg.max_key_frame_interval = (fps.max(1) * 2) as u64;
-        enc_cfg.quantizer = 100;
-        let cfg = rav1e::Config::new().with_encoder_config(enc_cfg).with_threads(1);
-        let ctx: rav1e::Context<u8> = cfg.new_context().ok()?;
-        Some(Self {
-            ctx,
-            width: w,
-            height: h,
-            yuv_scratch: Vec::new(),
-        })
-    }
-
-    pub fn encode_rgba(&mut self, w: u32, h: u32, rgba: &[u8]) -> Option<Vec<u8>> {
-        let w = (w & !1).max(16);
-        let h = (h & !1).max(16);
-        if w as usize != self.width || h as usize != self.height {
-            *self = Self::new(w, h, 15)?;
-        }
-        crate::hw_codec::rgba_to_yuv420_fast(w, h, rgba, &mut self.yuv_scratch);
-        let y_len = self.width * self.height;
-        let cw = self.width / 2;
-        let uv_len = cw * (self.height / 2);
-        if self.yuv_scratch.len() < y_len + uv_len * 2 {
-            return None;
-        }
-        let mut frame = self.ctx.new_frame();
-        frame.planes[0].copy_from_raw_u8(&self.yuv_scratch[..y_len], self.width, 1);
-        frame.planes[1].copy_from_raw_u8(&self.yuv_scratch[y_len..y_len + uv_len], cw, 1);
-        frame.planes[2]
-            .copy_from_raw_u8(&self.yuv_scratch[y_len + uv_len..y_len + uv_len * 2], cw, 1);
-
-        if self.ctx.send_frame(frame).is_err() {
-            return None;
-        }
-        self.ctx.flush();
-        match self.ctx.receive_packet() {
-            Ok(pkt) if !pkt.data.is_empty() => Some(pkt.data),
-            _ => None,
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -357,17 +292,5 @@ mod tests {
             assert!(dec.dav1d_version().is_none());
         }
         assert!(dec.decode_to_rgba(&[0x12, 0x00]).is_none());
-    }
-
-    #[test]
-    fn software_av1_encoder_emits_obu_frame() {
-        let mut enc = SoftwareAv1Encoder::new(192, 144, 15).expect("rav1e init");
-        let mut rgba = vec![0u8; 192 * 144 * 4];
-        for px in rgba.as_chunks_mut::<4>().0 {
-            px.copy_from_slice(&[55, 180, 120, 255]);
-        }
-        let pkt = enc.encode_rgba(192, 144, &rgba).expect("rav1e packet");
-        assert!(!pkt.is_empty());
-        eprintln!("[av1] Software rav1e AV1 encoded 192x144 frame: {} bytes!", pkt.len());
     }
 }

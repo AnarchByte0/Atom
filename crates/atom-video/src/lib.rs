@@ -26,7 +26,7 @@ pub mod vulkan_video;
 #[cfg(target_os = "windows")]
 mod win_shared_camera;
 
-pub use av1::{Av1Decoder, SoftwareAv1Encoder, is_dav1d_available};
+pub use av1::{Av1Decoder, is_dav1d_available};
 pub use camera::{CameraCapture, apply_rgba_face_mask, list_camera_devices, resize_rgba_cover};
 pub use codec::{
     CompactYuvCodec, EncodedFrame, OpenH264Codec, VideoCodec, detect_platform_codec_caps,
