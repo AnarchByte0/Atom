@@ -378,8 +378,7 @@ public final class AtomHudOverlay {
     ) {
         int cx = x;
         if (cfg.hudShowMic) {
-            int iconId = deafened ? AtomUiDraw.ICON_HEADPHONE_OFF
-                    : (micMutedOnly ? AtomUiDraw.ICON_MIC_OFF : AtomUiDraw.ICON_MIC);
+            int iconId = (deafened || micMutedOnly) ? AtomUiDraw.ICON_MIC_OFF : AtomUiDraw.ICON_MIC;
             int iconTint = 0xFFFFFFFF;
             int shadowTint = 0x99000000;
             if (deafened && cfg.hudMuteTint) {
