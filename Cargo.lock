@@ -130,7 +130,7 @@ checksum = "47a64a0fd06e123e9e3cf3ad01432af17dcab8185e8023edcf184fe696f9675d"
 
 [[package]]
 name = "atom-audio"
-version = "3.0.7"
+version = "3.0.8"
 dependencies = [
  "atom-protocol",
  "cpal",
@@ -144,7 +144,7 @@ dependencies = [
 
 [[package]]
 name = "atom-client"
-version = "3.0.7"
+version = "3.0.8"
 dependencies = [
  "atom-protocol",
  "atom-video",
@@ -157,7 +157,7 @@ dependencies = [
 
 [[package]]
 name = "atom-compat"
-version = "3.0.7"
+version = "3.0.8"
 dependencies = [
  "aes-gcm",
  "rtrb",
@@ -166,7 +166,7 @@ dependencies = [
 
 [[package]]
 name = "atom-ffi"
-version = "3.0.7"
+version = "3.0.8"
 dependencies = [
  "atom-audio",
  "atom-client",
@@ -179,7 +179,7 @@ dependencies = [
 
 [[package]]
 name = "atom-protocol"
-version = "3.0.7"
+version = "3.0.8"
 dependencies = [
  "aes-gcm",
  "chacha20poly1305",
@@ -190,7 +190,7 @@ dependencies = [
 
 [[package]]
 name = "atom-sfu"
-version = "3.0.7"
+version = "3.0.8"
 dependencies = [
  "atom-protocol",
  "atom-video",
@@ -204,7 +204,7 @@ dependencies = [
 
 [[package]]
 name = "atom-video"
-version = "3.0.7"
+version = "3.0.8"
 dependencies = [
  "atom-protocol",
  "libloading",
