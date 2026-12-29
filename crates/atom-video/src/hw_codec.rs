@@ -188,6 +188,8 @@ pub struct VideoCodecPipeline {
     #[cfg(target_os = "windows")]
     nvenc: Option<crate::nvenc_native::NvencHardwareEncoder>,
     #[cfg(target_os = "windows")]
+    nvenc_av1: Option<crate::nvenc_native::NvencHardwareEncoder>,
+    #[cfg(target_os = "windows")]
     amf_enc: Option<crate::amf_hw::AmfHardwareEncoder>,
     #[cfg(target_os = "windows")]
     qsv_enc: Option<crate::qsv_hw::QsvHardwareEncoder>,
@@ -305,6 +307,8 @@ impl VideoCodecPipeline {
             #[cfg(target_os = "windows")]
             nvenc,
             #[cfg(target_os = "windows")]
+            nvenc_av1: None,
+            #[cfg(target_os = "windows")]
             amf_enc,
             #[cfg(target_os = "windows")]
             qsv_enc,
@@ -362,6 +366,26 @@ impl VideoCodecPipeline {
 
     pub fn is_av1_decode_available(&self) -> bool {
         self.av1.is_available()
+    }
+
+    /// Encodes an RGBA frame using hardware AV1 (NVIDIA NVENC AV1 on RTX 40/50 GPUs).
+    /// Lazily initializes the AV1 session on first call; returns `None` if unsupported or HW disabled.
+    pub fn encode_av1_rgba(&mut self, w: u32, h: u32, rgba: &[u8]) -> Option<Vec<u8>> {
+        if !is_hw_encode_enabled() {
+            return None;
+        }
+        #[cfg(target_os = "windows")]
+        {
+            if self.nvenc_av1.is_none() {
+                self.nvenc_av1 = crate::nvenc_native::NvencHardwareEncoder::new_av1(w, h, 15);
+            }
+            if let Some(enc) = self.nvenc_av1.as_mut() {
+                return enc.encode_rgba(w, h, rgba);
+            }
+        }
+        #[cfg(not(target_os = "windows"))]
+        let _ = (w, h, rgba);
+        None
     }
 
     pub fn request_keyframe(&mut self) {

@@ -63,6 +63,29 @@ pub const NV_ENC_CODEC_H264_GUID: NvEncGuid = NvEncGuid {
     data4: [0xaa, 0x85, 0x1e, 0x50, 0xf3, 0x21, 0xf6, 0xbf],
 };
 
+/// `NV_ENC_CODEC_AV1_GUID` = `{0A352289-0AA7-4759-862D-5D15CD16D254}`
+pub const NV_ENC_CODEC_AV1_GUID: NvEncGuid = NvEncGuid {
+    data1: 0x0a35_2289,
+    data2: 0x0aa7,
+    data3: 0x4759,
+    data4: [0x86, 0x2d, 0x5d, 0x15, 0xcd, 0x16, 0xd2, 0x54],
+};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NvencCodec {
+    H264,
+    Av1,
+}
+
+impl NvencCodec {
+    const fn guid(self) -> NvEncGuid {
+        match self {
+            Self::H264 => NV_ENC_CODEC_H264_GUID,
+            Self::Av1 => NV_ENC_CODEC_AV1_GUID,
+        }
+    }
+}
+
 /// `NV_ENC_PRESET_P1_GUID` (fastest / lowest latency) = `{FC0A8D3E-45F8-4CF8-80C7-298871590EBF}`
 pub const NV_ENC_PRESET_P1_GUID: NvEncGuid = NvEncGuid {
     data1: 0xfc0a_8d3e,
@@ -481,6 +504,7 @@ pub struct NvencHardwareEncoder {
     _lib: Library,
     fns: NvEncodeApiFunctionList,
     info: NvencDriverInfo,
+    codec: NvencCodec,
     device: ID3D11Device,
     encoder: *mut c_void,
     bitstream_buf: *mut c_void,
@@ -495,6 +519,15 @@ unsafe impl Send for NvencHardwareEncoder {}
 
 impl NvencHardwareEncoder {
     pub fn new(width: u32, height: u32, fps: u32) -> Option<Self> {
+        Self::new_with_codec(width, height, fps, NvencCodec::H264)
+    }
+
+    pub fn new_av1(width: u32, height: u32, fps: u32) -> Option<Self> {
+        Self::new_with_codec(width, height, fps, NvencCodec::Av1)
+    }
+
+    pub fn new_with_codec(width: u32, height: u32, fps: u32, codec: NvencCodec) -> Option<Self> {
+        let codec_guid = codec.guid();
         let width = (width & !1).max(16);
         let height = (height & !1).max(16);
         let fps = fps.max(1);
@@ -523,6 +556,7 @@ impl NvencHardwareEncoder {
             height,
             fps,
         );
+        init_params.encode_guid = codec_guid;
         let mut preset_cfg = NvEncPresetConfig {
             version: nvencapi_struct_version_ext(5, info.active_major, info.active_minor),
             reserved: 0,
@@ -539,7 +573,7 @@ impl NvencHardwareEncoder {
                 let prc = unsafe {
                     get_preset_ex(
                         encoder,
-                        NV_ENC_CODEC_H264_GUID,
+                        codec_guid,
                         NV_ENC_PRESET_P1_GUID,
                         NV_ENC_TUNING_INFO_ULTRA_LOW_LATENCY,
                         &mut preset_cfg,
@@ -558,7 +592,7 @@ impl NvencHardwareEncoder {
             let prc = unsafe {
                 get_preset(
                     encoder,
-                    NV_ENC_CODEC_H264_GUID,
+                    codec_guid,
                     NV_ENC_PRESET_P1_GUID,
                     &mut preset_cfg,
                 )
@@ -614,6 +648,7 @@ impl NvencHardwareEncoder {
             _lib: lib,
             fns,
             info,
+            codec,
             device,
             encoder,
             bitstream_buf: bs.bitstream_buffer,
@@ -633,7 +668,7 @@ impl NvencHardwareEncoder {
         let w = w & !1;
         let h = h & !1;
         if w != self.width || h != self.height {
-            *self = Self::new(w, h, self.fps)?;
+            *self = Self::new_with_codec(w, h, self.fps, self.codec)?;
         }
         rgba_to_nv12(w, h, rgba, &mut self.nv12_scratch);
         if self.nv12_scratch.is_empty() {
@@ -851,6 +886,28 @@ mod tests {
             pkt.len(),
             dw,
             dh
+        );
+    }
+
+    #[test]
+    fn nvenc_native_av1_encode_live_rtx5070() {
+        let Some(mut enc) = NvencHardwareEncoder::new_av1(256, 144, 15) else {
+            eprintln!("[nvenc_native] Hardware AV1 encoder unavailable on this GPU — skipping.");
+            return;
+        };
+        let mut rgba = vec![0u8; 256 * 144 * 4];
+        for px in rgba.as_chunks_mut::<4>().0 {
+            px.copy_from_slice(&[65, 195, 110, 255]);
+        }
+        let pkt = enc
+            .encode_rgba(256, 144, &rgba)
+            .expect("RTX 5070 NVENC AV1 must emit OBU bitstream bytes");
+        assert!(!pkt.is_empty());
+        eprintln!(
+            "[nvenc_native] REAL GPU NVENC AV1 encoded 256x144 frame: {} bytes (API {}.{})!",
+            pkt.len(),
+            enc.driver_info().active_major,
+            enc.driver_info().active_minor
         );
     }
 }
