@@ -43,7 +43,7 @@ jobs:
               body = body.replace(f"({rel})", f"(https://github.com/AnarchByte0/Atom/blob/main/{rel})")
 
           payload = json.dumps({
-              "description": "Free open-source 3D proximity voice chat & live overhead webcams for Minecraft — native Rust engine with binaural HRTF, AI noise suppression, and SVC/Plasmo compatibility.",
+              "description": "Free, open-source 3D proximity voice chat & live overhead webcams for Minecraft.",
               "body": body,
           }).encode("utf-8")
 

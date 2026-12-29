@@ -6,13 +6,12 @@
 
 ### Chat vocal 3D de proximité et webcams en direct pour Minecraft
 
-**Un moteur moderne open-source pour un son spatial 3D cristallin et des webcams au-dessus de la tête sur Fabric, NeoForge, Paper/Purpur et Velocity — sans Mixins ni autre mod vocal.**
-
-Propulsé par un cœur natif en **Rust** avec HRTF 3D binaural, intégration **Sound Physics Remastered**, réduction de bruit IA **RNNoise**, API serveur publique (**`AtomVoiceServerApi`**) et compatibilité directe avec **Simple Voice Chat** et **Plasmo Voice**.
+**Un son spatial 3D cristallin et des webcams au-dessus de la tête — rapide, privé et gratuit.**
 
 [![Latest Release](https://img.shields.io/github/v/release/AnarchByte0/Atom?style=for-the-badge&color=blue&cacheSeconds=300)](https://github.com/AnarchByte0/Atom/releases/latest)
-[![Minecraft](https://img.shields.io/badge/Minecraft-Modern-62B47A?style=for-the-badge)](#téléchargement-et-installation)
-[![License: MIT / Apache-2.0](https://img.shields.io/badge/License-MIT%20%2F%20Apache--2.0-green?style=for-the-badge)](#licence)
+[![Loaders](https://img.shields.io/badge/Fabric%20%7C%20NeoForge-lightgrey?style=for-the-badge)](#installation)
+[![Platform](https://img.shields.io/badge/Windows%20%7C%20Linux%20%7C%20macOS-lightgrey?style=for-the-badge)](#installation)
+[![License](https://img.shields.io/badge/MIT%20%2F%20Apache--2.0-green?style=for-the-badge)](#licence)
 <br>
 [![Ko-fi](https://img.shields.io/badge/Ko--fi-F16061?style=for-the-badge&logo=ko-fi&logoColor=white)](https://ko-fi.com/anarchbyte)
 [![Buy Me A Coffee](https://img.shields.io/badge/Buy%20Me%20A%20Coffee-FFDD00?style=for-the-badge&logo=buy-me-a-coffee&logoColor=black)](https://buymeacoffee.com/anarchbyte)
@@ -23,45 +22,40 @@ Propulsé par un cœur natif en **Rust** avec HRTF 3D binaural, intégration **S
 
 ---
 
-## Téléchargement et installation
+## Ce que vous obtenez
 
-1. **Joueurs (Fabric & NeoForge) :** Téléchargez `atom-<version>+mc<mc>.jar` sur **[Modrinth](https://modrinth.com/project/atom-pro)** ou **[GitHub Releases](https://github.com/AnarchByte0/Atom/releases/latest)** et placez-le dans `mods/`. Le moteur Rust se télécharge automatiquement avec vérification **SHA-256**.
-2. **Serveurs (Fabric, NeoForge, Paper/Purpur, Velocity) :** Placez le JAR universel `atom-<version>+mc<mc>-server.jar` (`167 KB`) dans `mods/` ou `plugins/` et ouvrez le **port UDP `24455`**.
+* **Audio 3D binaural** avec localisation précise, réverbération des grottes et support de **Sound Physics Remastered**.
+* **Webcams au-dessus de la tête** avec atténuation douce à distance, accélération GPU et pause automatique.
+* **Réduction de bruit IA (RNNoise)**, **AGC** et limiteur doux pour des voix nettes.
+* **Groupes, chuchotement et enregistrement** — groupes avec mot de passe, chuchotement (`Left Alt`) et pistes WAV séparées.
+* **Interface Dark Stone et 56 langues** — menu épuré, HUD personnalisable et combinaisons de touches.
+* **Un seul JAR pour tout** — Fabric et NeoForge réunis ; serveur universel Fabric, NeoForge, Paper et Velocity.
 
----
+## Installation
 
-## Raccourcis par défaut
+* **Joueurs :** Placez `atom-<version>+mc<mc>.jar` depuis **[Modrinth](https://modrinth.com/project/atom-pro)** ou **[GitHub Releases](https://github.com/AnarchByte0/Atom/releases/latest)** dans `mods/`, lancez le jeu et appuyez sur **`V`**.
+* **Serveurs :** Placez `atom-<version>+mc<mc>-server.jar` dans `mods/` ou `plugins/` et ouvrez le **port UDP `24455`**.
+
+## Raccourcis
 
 | Action | Touche |
 | :--- | :--- |
-| **Ouvrir les paramètres Atom** | `V` |
-| **Couper le microphone** | `M` |
-| **Couper tout le son (Deafen)** | `H` |
+| **Ouvrir les paramètres** | `V` |
+| **Micro ON / OFF** | `M` |
+| **Son ON / OFF** | `H` |
 | **Webcam ON / OFF** | `N` |
-| **Appuyer pour parler (PTT)** | `Caps Lock` |
+| **Push-to-Talk** | `Caps Lock` |
 | **Chuchoter** | `Left Alt` |
 
----
+## Performances
 
-## Points forts & benchmarks réels (Serveur Fabric + RTX 5070)
-
-* **56 langues intégrées**, interface Dark Stone et parité complète entre Fabric et NeoForge.
-* **APIs publiques :** `AtomVoiceClientApi` et `AtomVoiceServerApi` pour les addons (radios, disques personnalisés, ponts Discord).
-* **Accélération GPU sans DLL propriétaire :** NVIDIA NVENC (H.264/AV1), AMD AMF, Intel QSV, Linux VA-API et macOS VideoToolbox.
-* **Serveur ultra-léger :** `167 KB` JAR + `628 KB` module SFU `atom_server_core` — **moins de RAM que Simple Voice Chat et Plasmo Voice**.
-
-| Mesure | Atom | Simple Voice Chat | Plasmo Voice |
-| :--- | :--- | :--- | :--- |
-| **RAM pic serveur** | **`844.3 MB`** *(la plus basse)* | `865.0 MB` | `959.8 MB` |
-| **Taille du serveur** | **`167 KB` JAR + `628 KB` SFU** | `5.43 MB` | `13.73 MB` |
-| **Mixage SIMD 3D (30 / 100 voix, 20 ms)** | **`3.00 µs` / `9.91 µs`** | — | — |
-| **RNNoise IA (20 ms @ 48 kHz)** | **`34.26 µs`** *(0.171%)* | — | — |
-| **SFU `SpatialHashGrid` (50 → 1 000 joueurs)** | **`0.672 µs` → `0.809 µs`** *(O(1))* | — | — |
-| **Chiffrement (`AES-128-GCM` / `ChaCha20`)** | **`0.277 µs` / `2.421 µs`** | `0.209 µs` | — |
-| **Panama FFM** | **`9.4 ns / appel`** | — | — |
-| **NVENC 192×144 (RTX 5070)** | **`0.173 ms`** *(steady)* | — | — |
-
----
+| Mesure | Atom |
+| :--- | :--- |
+| **RAM pic serveur** | **`844 MB`** |
+| **Taille du serveur** | **`167 KB` JAR + `628 KB` SFU** |
+| **Mixage 3D (30 voix, 20 ms)** | **`3.0 µs`** |
+| **RNNoise IA (20 ms)** | **`34.3 µs`** |
+| **Encodage GPU (192×144, RTX 5070)** | **`0.17 ms`** |
 
 ## Licence
 
