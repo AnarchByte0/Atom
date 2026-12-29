@@ -448,6 +448,14 @@ pub extern "C" fn atom_video_set_prefer_av1(enabled: u8) {
     });
 }
 
+/// Sets whether video decoding prefers AV1 (`libdav1d`) before H.264 fallback.
+#[unsafe(no_mangle)]
+pub extern "C" fn atom_video_set_prefer_av1_decode(enabled: u8) {
+    ffi_guard_void(|| {
+        atom_video::set_prefer_av1_decode(enabled != 0);
+    });
+}
+
 /// Returns the detected hardware/software video backend ID (`HwVideoBackend as i32`).
 #[unsafe(no_mangle)]
 pub extern "C" fn atom_video_hw_backend() -> i32 {

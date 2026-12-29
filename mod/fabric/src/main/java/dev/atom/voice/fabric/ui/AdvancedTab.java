@@ -82,12 +82,22 @@ public final class AdvancedTab implements AtomTab {
                 mod.client().nativeApi().videoSetPreferAv1(cfg.preferAv1);
             }
         };
-        ctx.addWidget().accept(AtomButton.toggleDot(x, row2Y, halfW, 20,
+        Runnable toggleAv1Dec = () -> {
+            cfg.preferAv1Decode = !cfg.preferAv1Decode;
+            mod.saveConfig();
+            if (mod.isNativeReady() && mod.client().nativeApi() != null) {
+                mod.client().nativeApi().videoSetPreferAv1Decode(cfg.preferAv1Decode);
+            }
+        };
+        ctx.addWidget().accept(AtomButton.toggleDot(x, row2Y, btnW, 20,
                 () -> cfg.hardwareVideoEncode ? I18n.tr("Кодер: GPU (HW)") : I18n.tr("Кодер: CPU (SW)"),
                 () -> cfg.hardwareVideoEncode, toggleHw));
-        ctx.addWidget().accept(AtomButton.toggleDot(x + halfW + gap, row2Y, w - halfW - gap, 20,
-                () -> cfg.preferAv1 ? I18n.tr("Кодек: AV1") : I18n.tr("Кодек: H.264"),
+        ctx.addWidget().accept(AtomButton.toggleDot(x + btnW + gap, row2Y, btnW, 20,
+                () -> cfg.preferAv1 ? I18n.tr("Енкодер: AV1") : I18n.tr("Енкодер: H.264"),
                 () -> cfg.preferAv1, toggleAv1));
+        ctx.addWidget().accept(AtomButton.toggleDot(x + (btnW + gap) * 2, row2Y, w - (btnW + gap) * 2, 20,
+                () -> cfg.preferAv1Decode ? I18n.tr("Декодер: AV1") : I18n.tr("Декодер: H.264"),
+                () -> cfg.preferAv1Decode, toggleAv1Dec));
 
         // Optional Row 3: 1-click migration from SVC / Plasmo Voice
         int row3Y = y + 54;

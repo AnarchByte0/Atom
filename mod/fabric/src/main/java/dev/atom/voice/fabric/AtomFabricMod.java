@@ -336,6 +336,7 @@ public final class AtomFabricMod implements ClientModInitializer {
             AtomNative api = client.nativeApi();
             api.videoSetHwEncode(config.hardwareVideoEncode);
             api.videoSetPreferAv1(config.preferAv1);
+            api.videoSetPreferAv1Decode(config.preferAv1Decode);
             int proto = api.protocolVersion();
             this.abiVersion = api.abiVersion();
             refreshDevices();

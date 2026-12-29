@@ -5,6 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 static HW_ENCODE_ENABLED: AtomicBool = AtomicBool::new(true);
 static PREFER_AV1: AtomicBool = AtomicBool::new(false);
+static PREFER_AV1_DECODE: AtomicBool = AtomicBool::new(true);
 
 /// Enables or disables GPU hardware video encoding globally (falls back to CPU OpenH264 / CompactYUV when false).
 pub fn set_hw_encode_enabled(enabled: bool) {
@@ -16,7 +17,7 @@ pub fn is_hw_encode_enabled() -> bool {
     HW_ENCODE_ENABLED.load(Ordering::Relaxed)
 }
 
-/// Sets whether `VideoCodecPipeline` prefers hardware AV1 (NVENC AV1 GPU) over H.264.
+/// Sets whether `VideoCodecPipeline` prefers AV1 (NVENC AV1 GPU -> rav1e CPU) over H.264.
 pub fn set_prefer_av1(enabled: bool) {
     PREFER_AV1.store(enabled, Ordering::Relaxed);
 }
@@ -24,6 +25,17 @@ pub fn set_prefer_av1(enabled: bool) {
 /// Returns whether AV1 is currently preferred for encoding.
 pub fn is_prefer_av1() -> bool {
     PREFER_AV1.load(Ordering::Relaxed)
+}
+
+/// Sets whether decoding prefers AV1 (`libdav1d`, default `true`) before H.264 fallback.
+/// H.264 streams from other clients always decode seamlessly regardless of this setting.
+pub fn set_prefer_av1_decode(enabled: bool) {
+    PREFER_AV1_DECODE.store(enabled, Ordering::Relaxed);
+}
+
+/// Returns whether AV1 is currently preferred for decoding.
+pub fn is_prefer_av1_decode() -> bool {
+    PREFER_AV1_DECODE.load(Ordering::Relaxed)
 }
 
 /// Active video encoding/decoding backend selected for the current platform.
@@ -200,6 +212,7 @@ pub struct VideoCodecPipeline {
     nvenc: Option<crate::nvenc_native::NvencHardwareEncoder>,
     #[cfg(target_os = "windows")]
     nvenc_av1: Option<crate::nvenc_native::NvencHardwareEncoder>,
+    sw_av1: Option<crate::av1::SoftwareAv1Encoder>,
     #[cfg(target_os = "windows")]
     amf_enc: Option<crate::amf_hw::AmfHardwareEncoder>,
     #[cfg(target_os = "windows")]
@@ -319,6 +332,7 @@ impl VideoCodecPipeline {
             nvenc,
             #[cfg(target_os = "windows")]
             nvenc_av1: None,
+            sw_av1: None,
             #[cfg(target_os = "windows")]
             amf_enc,
             #[cfg(target_os = "windows")]
@@ -379,24 +393,27 @@ impl VideoCodecPipeline {
         self.av1.is_available()
     }
 
-    /// Encodes an RGBA frame using hardware AV1 (NVENC AV1 on RTX 40/50 GPUs).
-    /// Returns `None` when HW encoding is disabled or unavailable so `encode_rgba` falls back to H.264.
+    /// Encodes an RGBA frame using AV1 (hardware NVENC AV1 on RTX 40/50 GPUs -> pure-Rust `rav1e` CPU fallback).
     pub fn encode_av1_rgba(&mut self, w: u32, h: u32, rgba: &[u8]) -> Option<Vec<u8>> {
-        if !is_hw_encode_enabled() {
-            return None;
-        }
-        #[cfg(target_os = "windows")]
-        {
-            if self.nvenc_av1.is_none() {
-                self.nvenc_av1 = crate::nvenc_native::NvencHardwareEncoder::new_av1(w, h, 15);
+        if is_hw_encode_enabled() {
+            #[cfg(target_os = "windows")]
+            {
+                if self.nvenc_av1.is_none() {
+                    self.nvenc_av1 = crate::nvenc_native::NvencHardwareEncoder::new_av1(w, h, 15);
+                }
+                if let Some(enc) = self.nvenc_av1.as_mut()
+                    && let Some(pkt) = enc.encode_rgba(w, h, rgba)
+                {
+                    return Some(pkt);
+                }
             }
-            if let Some(enc) = self.nvenc_av1.as_mut() {
-                return enc.encode_rgba(w, h, rgba);
-            }
+            #[cfg(not(target_os = "windows"))]
+            let _ = (w, h, rgba);
         }
-        #[cfg(not(target_os = "windows"))]
-        let _ = (w, h, rgba);
-        None
+        if self.sw_av1.is_none() {
+            self.sw_av1 = crate::av1::SoftwareAv1Encoder::new(w, h, 15);
+        }
+        self.sw_av1.as_mut()?.encode_rgba(w, h, rgba)
     }
 
     pub fn request_keyframe(&mut self) {
@@ -477,7 +494,8 @@ impl VideoCodecPipeline {
         {
             return Some(frame);
         }
-        if self.av1.is_available()
+        if is_prefer_av1_decode()
+            && self.av1.is_available()
             && let Some(frame) = self.av1.decode_to_rgba(packet)
         {
             return Some(frame);

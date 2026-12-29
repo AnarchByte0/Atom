@@ -29,6 +29,7 @@ public final class AtomNative {
     private final MethodHandle videoHwBackend;
     private final MethodHandle videoSetHwEncode;
     private final MethodHandle videoSetPreferAv1;
+    private final MethodHandle videoSetPreferAv1Decode;
     private final MethodHandle screenDecodeRgba;
     private final MethodHandle screenRemove;
     private final MethodHandle uiPollState;
@@ -142,6 +143,8 @@ public final class AtomNative {
         this.videoSetHwEncode = optionalDowncall("atom_video_set_hw_encode",
                 FunctionDescriptor.ofVoid(ValueLayout.JAVA_BYTE));
         this.videoSetPreferAv1 = optionalDowncall("atom_video_set_prefer_av1",
+                FunctionDescriptor.ofVoid(ValueLayout.JAVA_BYTE));
+        this.videoSetPreferAv1Decode = optionalDowncall("atom_video_set_prefer_av1_decode",
                 FunctionDescriptor.ofVoid(ValueLayout.JAVA_BYTE));
         this.screenDecodeRgba = optionalDowncall("atom_screen_decode_rgba",
                 FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG,
@@ -422,6 +425,13 @@ public final class AtomNative {
         if (videoSetPreferAv1 == null) return;
         try {
             videoSetPreferAv1.invokeExact((byte) (enabled ? 1 : 0));
+        } catch (Throwable ignored) {}
+    }
+
+    public void videoSetPreferAv1Decode(boolean enabled) {
+        if (videoSetPreferAv1Decode == null) return;
+        try {
+            videoSetPreferAv1Decode.invokeExact((byte) (enabled ? 1 : 0));
         } catch (Throwable ignored) {}
     }
 
