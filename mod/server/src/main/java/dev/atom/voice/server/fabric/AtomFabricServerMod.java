@@ -114,22 +114,22 @@ public final class AtomFabricServerMod implements ModInitializer {
                                         })))
                         .then(Commands.literal("zone")
                                 .then(Commands.literal("add")
-                                        .then(Commands.argument("name", StringArgumentType.word())
-                                                .then(Commands.argument("radius", DoubleArgumentType.doubleArg(4.0, 512.0))
+                                        .then(Commands.argument("name", wordArg())
+                                                .then(Commands.argument("radius", doubleArg(4.0, 512.0))
                                                         .executes(ctx -> {
                                                             if (!isAdmin(ctx.getSource())) return 0;
-                                                            String name = StringArgumentType.getString(ctx, "name");
-                                                            double radius = DoubleArgumentType.getDouble(ctx, "radius");
+                                                            String name = getStringArg(ctx, "name");
+                                                            double radius = getDoubleArg(ctx, "radius");
                                                             var pos = ctx.getSource().getPosition();
                                                             return AtomServerCommands.executeZoneAdd(
                                                                     sessions, fabricAdapter(ctx.getSource()),
                                                                     name, pos.x, pos.y, pos.z, radius) ? 1 : 0;
                                                         }))))
                                 .then(Commands.literal("remove")
-                                        .then(Commands.argument("name", StringArgumentType.word())
+                                        .then(Commands.argument("name", wordArg())
                                                 .executes(ctx -> {
                                                     if (!isAdmin(ctx.getSource())) return 0;
-                                                    String name = StringArgumentType.getString(ctx, "name");
+                                                    String name = getStringArg(ctx, "name");
                                                     return AtomServerCommands.executeZoneRemove(
                                                             sessions, fabricAdapter(ctx.getSource()), name) ? 1 : 0;
                                                 })))
@@ -200,6 +200,44 @@ public final class AtomFabricServerMod implements ModInitializer {
         }
         if (ServerPlayNetworking.canSend(player, GroupSyncPayload.TYPE)) {
             ServerPlayNetworking.send(player, GroupSyncPayload.fromCore(res.groupsForJoiner()));
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private static com.mojang.brigadier.arguments.ArgumentType<String> wordArg() {
+        try {
+            Class<?> c = Class.forName("net.minecraft.commands.arguments.StringArgument");
+            return (com.mojang.brigadier.arguments.ArgumentType<String>) c.getMethod("word").invoke(null);
+        } catch (Throwable ignored) {
+            return StringArgumentType.word();
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private static com.mojang.brigadier.arguments.ArgumentType<Double> doubleArg(double min, double max) {
+        try {
+            Class<?> c = Class.forName("net.minecraft.commands.arguments.DoubleArgument");
+            return (com.mojang.brigadier.arguments.ArgumentType<Double>) c.getMethod("doubleArg", double.class, double.class).invoke(null, min, max);
+        } catch (Throwable ignored) {
+            return DoubleArgumentType.doubleArg(min, max);
+        }
+    }
+
+    private static String getStringArg(com.mojang.brigadier.context.CommandContext<?> ctx, String name) {
+        try {
+            Class<?> c = Class.forName("net.minecraft.commands.arguments.StringArgument");
+            return (String) c.getMethod("getString", com.mojang.brigadier.context.CommandContext.class, String.class).invoke(null, ctx, name);
+        } catch (Throwable ignored) {
+            return StringArgumentType.getString(ctx, name);
+        }
+    }
+
+    private static double getDoubleArg(com.mojang.brigadier.context.CommandContext<?> ctx, String name) {
+        try {
+            Class<?> c = Class.forName("net.minecraft.commands.arguments.DoubleArgument");
+            return (double) c.getMethod("getDouble", com.mojang.brigadier.context.CommandContext.class, String.class).invoke(null, ctx, name);
+        } catch (Throwable ignored) {
+            return DoubleArgumentType.getDouble(ctx, name);
         }
     }
 
