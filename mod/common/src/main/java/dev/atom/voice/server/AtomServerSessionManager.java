@@ -58,6 +58,7 @@ public final class AtomServerSessionManager {
     private final Map<String, ServerGroup> groups = new ConcurrentHashMap<>();
     private final Map<UUID, String> playerGroup = new ConcurrentHashMap<>();
     private final java.util.Set<UUID> mutedPlayers = ConcurrentHashMap.newKeySet();
+    private final java.util.Set<UUID> svcPeers = ConcurrentHashMap.newKeySet();
     private final java.util.Set<UUID> broadcastingPlayers = ConcurrentHashMap.newKeySet();
     private final Map<String, BroadcastZone> broadcastZones = new ConcurrentHashMap<>();
     private final Map<String, WorldScreen> worldScreens = new ConcurrentHashMap<>();
@@ -260,6 +261,26 @@ public final class AtomServerSessionManager {
         }
     }
 
+    public record SvcHelloResult(
+            byte[] secret,
+            int udpPort,
+            String udpHost,
+            int maxVoiceDistance,
+            boolean allowRecording,
+            PeerKey announceToAtomPeers
+    ) {}
+
+    public boolean hasSvcPeers() {
+        return !svcPeers.isEmpty();
+    }
+
+    private static byte[] uuidToBytes(UUID uuid) {
+        java.nio.ByteBuffer ub = java.nio.ByteBuffer.allocate(16);
+        ub.putLong(uuid.getMostSignificantBits());
+        ub.putLong(uuid.getLeastSignificantBits());
+        return ub.array();
+    }
+
     public boolean isMuted(UUID uuid) {
         return uuid != null && mutedPlayers.contains(uuid);
     }
@@ -445,6 +466,7 @@ public final class AtomServerSessionManager {
     /** Stops the embedded Rust SFU and clears all active sessions and groups. */
     public void stop() {
         sessions.clear();
+        svcPeers.clear();
         groups.clear();
         playerGroup.clear();
         broadcastingPlayers.clear();
@@ -530,6 +552,7 @@ public final class AtomServerSessionManager {
         if (api != null && !sfu.equals(MemorySegment.NULL)) {
             try {
                 api.sfuRegisterPeer(sfu, senderId, controlKey, codecCaps);
+                api.sfuSetPeerMediaKey(sfu, senderId, uuidToBytes(uuid), mediaKey, (byte) 0);
                 if (isMuted(uuid)) {
                     api.sfuSetPeerMuted(sfu, senderId, true);
                 }
@@ -558,9 +581,55 @@ public final class AtomServerSessionManager {
         return new HelloResult(init, existing, announce, groupSyncFor(uuid));
     }
 
+    /**
+     * Registers a Simple Voice Chat (SVC 2.6.x) client on the Atom SFU UDP port for
+     * zero-transcode two-way Opus voice bridging alongside Atom Voice & Video clients.
+     */
+    public SvcHelloResult onSvcRequestSecret(UUID uuid, String name, int compatVersion) {
+        if (!isRunning()) return null;
+        pendingVoiceCheck.remove(uuid);
+        int senderId = (nextSenderId.getAndIncrement() & 0xFFFF);
+        if (senderId == 0) senderId = nextSenderId.getAndIncrement() & 0xFFFF;
+
+        byte[] secret = new byte[16];
+        byte[] mediaKey = new byte[32];
+        byte[] controlKey = new byte[32];
+        RNG.nextBytes(secret);
+        RNG.nextBytes(mediaKey);
+        RNG.nextBytes(controlKey);
+
+        PeerSession session = new PeerSession(senderId, uuid, name, mediaKey, controlKey, 0);
+        sessions.put(uuid, session);
+        svcPeers.add(uuid);
+
+        AtomNative api = this.nativeApi;
+        MemorySegment sfu = this.sfuHandle;
+        if (api != null && !sfu.equals(MemorySegment.NULL)) {
+            try {
+                api.sfuRegisterSvcPeer(sfu, senderId, uuidToBytes(uuid), secret, mediaKey, (byte) 0);
+                if (isMuted(uuid)) {
+                    api.sfuSetPeerMuted(sfu, senderId, true);
+                }
+            } catch (Throwable t) {
+                System.out.println("[Atom Server] sfuRegisterSvcPeer failed: " + t.getMessage());
+                sessions.remove(uuid);
+                svcPeers.remove(uuid);
+                return null;
+            }
+        }
+        if (config.logConnections) {
+            System.out.println("[Atom Server] SVC bridge client connected: " + name
+                    + " (senderId=" + senderId + ", compat=" + compatVersion + ")");
+        }
+        PeerKey announce = new PeerKey(senderId, uuid, name, mediaKey, (byte) 0, false);
+        dev.atom.voice.api.AtomVoiceServerApi.notifyConnected(uuid);
+        return new SvcHelloResult(secret, sfuPort, config.udpHost, config.maxVoiceDistance, true, announce);
+    }
+
     /** Removes a player from SFU and groups. Returns `PeerKey(removed=true)` if they had an active session. */
     public PeerKey onPlayerDisconnect(UUID uuid, String name) {
         pendingVoiceCheck.remove(uuid);
+        svcPeers.remove(uuid);
         broadcastingPlayers.remove(uuid);
         broadcastZones.remove("__broadcast_" + uuid);
         removePlayerFromGroup(uuid);

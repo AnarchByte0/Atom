@@ -128,6 +128,7 @@ public final class AtomFabricMod implements ClientModInitializer {
     // Receiver-side PLI tracking: consecutive decode failures per sender.
     private final Map<Integer, Integer> videoDecodeFailures = new HashMap<>();
     private final Map<Integer, Long> lastPeerPliMs = new HashMap<>();
+    private final Map<Integer, Long> lastPeerDecodeErrLogMs = new HashMap<>();
     private long pliRequestsSent = 0L;
     // Transition logging for server pause / HW-encoder fallback (counters, not spam).
     private boolean lastVideoPausedState = false;
@@ -1947,21 +1948,33 @@ public final class AtomFabricMod implements ClientModInitializer {
                 int decodeResult = remoteVideo.onEncodedFrame(api, v.senderId(), v.payload());
                 if (decodeResult < 0) {
                     // Receiver-side PLI: after 3 consecutive decode failures ask the
-                    // sender for a fresh keyframe via the SFU (500 ms per-peer cooldown)
-                    // instead of waiting for the next periodic IDR.
+                    // sender for a fresh keyframe via the SFU (1500 ms per-peer cooldown)
+                    // instead of causing a PLI/IDR storm.
                     int fails = videoDecodeFailures.merge(v.senderId(), 1, Integer::sum);
                     if (fails >= 3) {
                         videoDecodeFailures.remove(v.senderId());
                         long nowMs = System.currentTimeMillis();
                         long lastPli = lastPeerPliMs.getOrDefault(v.senderId(), 0L);
-                        if (nowMs - lastPli >= 500L) {
+                        if (nowMs - lastPli >= 1500L) {
                             lastPeerPliMs.put(v.senderId(), nowMs);
                             pliRequestsSent++;
                             try {
                                 api.clientRequestKeyframeFrom(udpClientHandle, v.senderId());
                             } catch (Throwable ignored) {}
-                            System.out.println("[Atom] Remote video decode failing for peer "
-                                    + v.senderId() + "; requested keyframe (PLI total=" + pliRequestsSent + ")");
+                            long lastErrLog = lastPeerDecodeErrLogMs.getOrDefault(v.senderId(), 0L);
+                            if (nowMs - lastErrLog >= 10_000L) {
+                                lastPeerDecodeErrLogMs.put(v.senderId(), nowMs);
+                                byte[] p = v.payload();
+                                int n = Math.min(8, p.length);
+                                StringBuilder hex = new StringBuilder(n * 3);
+                                for (int bi = 0; bi < n; bi++) {
+                                    if (bi > 0) hex.append(' ');
+                                    hex.append(String.format("%02x", p[bi] & 0xFF));
+                                }
+                                System.out.println("[Atom] Remote video decode failing for peer "
+                                        + v.senderId() + " (codec=" + v.codec() + ", len=" + p.length
+                                        + ", head=" + hex + "); requested keyframe (PLI total=" + pliRequestsSent + ")");
+                            }
                         }
                     }
                 } else if (decodeResult > 0) {

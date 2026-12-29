@@ -11,6 +11,8 @@ import dev.atom.voice.server.fabric.AtomFabricServerPayloads.GroupActionPayload;
 import dev.atom.voice.server.fabric.AtomFabricServerPayloads.GroupSyncPayload;
 import dev.atom.voice.server.fabric.AtomFabricServerPayloads.PeerKeyPayload;
 import dev.atom.voice.server.fabric.AtomFabricServerPayloads.SessionInitPayload;
+import dev.atom.voice.server.fabric.AtomFabricServerPayloads.SvcRequestSecretPayload;
+import dev.atom.voice.server.fabric.AtomFabricServerPayloads.SvcSecretPayload;
 import net.fabricmc.api.ModInitializer;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
@@ -47,7 +49,7 @@ public final class AtomFabricServerMod implements ModInitializer {
         ServerTickEvents.END_SERVER_TICK.register(server -> {
             if (++acousticTickCounter >= 10) {
                 acousticTickCounter = 0;
-                if (!sessions.listZones().isEmpty()) {
+                if (!sessions.listZones().isEmpty() || sessions.hasSvcPeers()) {
                     for (ServerPlayer sp : server.getPlayerList().getPlayers()) {
                         sessions.updatePlayerPosition(sp.getUUID(), sp.getX(), sp.getY(), sp.getZ());
                     }
@@ -143,6 +145,14 @@ public final class AtomFabricServerMod implements ModInitializer {
             server.execute(() -> handleClientHello(server, player, payload));
         });
 
+        if (AtomFabricServerPayloads.isSvcBridgeRegistered()) {
+            ServerPlayNetworking.registerGlobalReceiver(SvcRequestSecretPayload.TYPE, (payload, context) -> {
+                ServerPlayer player = context.player();
+                MinecraftServer server = context.server();
+                server.execute(() -> handleSvcRequestSecret(server, player, payload));
+            });
+        }
+
         ServerPlayNetworking.registerGlobalReceiver(GroupActionPayload.TYPE, (payload, context) -> {
             ServerPlayer player = context.player();
             MinecraftServer server = context.server();
@@ -200,6 +210,24 @@ public final class AtomFabricServerMod implements ModInitializer {
         }
         if (ServerPlayNetworking.canSend(player, GroupSyncPayload.TYPE)) {
             ServerPlayNetworking.send(player, GroupSyncPayload.fromCore(res.groupsForJoiner()));
+        }
+    }
+
+    private void handleSvcRequestSecret(MinecraftServer server, ServerPlayer player, SvcRequestSecretPayload req) {
+        if (!sessions.isRunning()) return;
+        UUID uuid = player.getUUID();
+        var res = sessions.onSvcRequestSecret(uuid, player.getName().getString(), req.compatibilityVersion());
+        if (res == null) return;
+        if (ServerPlayNetworking.canSend(player, SvcSecretPayload.TYPE)) {
+            ServerPlayNetworking.send(player, new SvcSecretPayload(
+                    res.secret(), res.udpPort(), uuid, (byte) 0, 1024,
+                    res.maxVoiceDistance(), 1000, false, res.udpHost() == null ? "" : res.udpHost(), res.allowRecording()));
+        }
+        PeerKeyPayload announce = PeerKeyPayload.fromCore(res.announceToAtomPeers());
+        for (ServerPlayer other : server.getPlayerList().getPlayers()) {
+            if (!other.getUUID().equals(uuid) && ServerPlayNetworking.canSend(other, PeerKeyPayload.TYPE)) {
+                ServerPlayNetworking.send(other, announce);
+            }
         }
     }
 

@@ -17,8 +17,13 @@ import java.util.concurrent.atomic.AtomicBoolean;
  */
 public final class AtomFabricServerPayloads {
     private static final AtomicBoolean REGISTERED = new AtomicBoolean(false);
+    private static volatile boolean svcBridgeRegistered = false;
 
     private AtomFabricServerPayloads() {}
+
+    public static boolean isSvcBridgeRegistered() {
+        return svcBridgeRegistered;
+    }
 
     public static void register() {
         if (!REGISTERED.compareAndSet(false, true)) return;
@@ -27,6 +32,54 @@ public final class AtomFabricServerPayloads {
         PayloadTypeRegistry.clientboundPlay().register(PeerKeyPayload.TYPE, PeerKeyPayload.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(GroupActionPayload.TYPE, GroupActionPayload.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(GroupSyncPayload.TYPE, GroupSyncPayload.CODEC);
+        try {
+            PayloadTypeRegistry.serverboundPlay().register(SvcRequestSecretPayload.TYPE, SvcRequestSecretPayload.CODEC);
+            PayloadTypeRegistry.clientboundPlay().register(SvcSecretPayload.TYPE, SvcSecretPayload.CODEC);
+            svcBridgeRegistered = true;
+            System.out.println("[Atom Server] Built-in SVC 2.6.x voice bridge enabled on Atom SFU port");
+        } catch (Throwable t) {
+            svcBridgeRegistered = false;
+            System.out.println("[Atom Server] SVC bridge skipped (channel already registered): " + t.getMessage());
+        }
+    }
+
+    public record SvcRequestSecretPayload(int compatibilityVersion) implements CustomPacketPayload {
+        public static final Type<SvcRequestSecretPayload> TYPE =
+                new Type<>(Identifier.fromNamespaceAndPath("voicechat", "request_secret"));
+        public static final StreamCodec<RegistryFriendlyByteBuf, SvcRequestSecretPayload> CODEC = StreamCodec.of(
+                (buf, p) -> buf.writeInt(p.compatibilityVersion()),
+                buf -> new SvcRequestSecretPayload(buf.readInt())
+        );
+        @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
+    }
+
+    public record SvcSecretPayload(
+            byte[] secret, int serverPort, UUID playerUuid, byte codec, int mtuSize,
+            double voiceChatDistance, int keepAlive, boolean groupsEnabled, String voiceHost, boolean allowRecording
+    ) implements CustomPacketPayload {
+        public static final Type<SvcSecretPayload> TYPE =
+                new Type<>(Identifier.fromNamespaceAndPath("voicechat", "secret"));
+        public static final StreamCodec<RegistryFriendlyByteBuf, SvcSecretPayload> CODEC = StreamCodec.of(
+                (buf, p) -> {
+                    buf.writeBytes(p.secret(), 0, 16);
+                    buf.writeInt(p.serverPort());
+                    buf.writeUUID(p.playerUuid());
+                    buf.writeByte(p.codec());
+                    buf.writeInt(p.mtuSize());
+                    buf.writeDouble(p.voiceChatDistance());
+                    buf.writeInt(p.keepAlive());
+                    buf.writeBoolean(p.groupsEnabled());
+                    buf.writeUtf(p.voiceHost() == null ? "" : p.voiceHost(), 32767);
+                    buf.writeBoolean(p.allowRecording());
+                },
+                buf -> {
+                    byte[] sec = new byte[16];
+                    buf.readBytes(sec);
+                    return new SvcSecretPayload(sec, buf.readInt(), buf.readUUID(), buf.readByte(), buf.readInt(),
+                            buf.readDouble(), buf.readInt(), buf.readBoolean(), buf.readUtf(32767), buf.readBoolean());
+                }
+        );
+        @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
     }
 
     public record ClientHelloPayload(int protocolVersion, int codecCaps) implements CustomPacketPayload {

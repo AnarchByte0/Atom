@@ -371,6 +371,72 @@ pub unsafe extern "C" fn atom_session_mgr_toggle_broadcast(
     })
 }
 
+/// Stores the media key & UUID for an Atom peer so the SFU can bridge audio with SVC peers.
+///
+/// # Safety
+/// `handle`, `uuid_ptr` (16B), and `media_key_ptr` (32B) must be valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn atom_sfu_set_peer_media_key(
+    handle: *mut SfuHandle,
+    sender_id: u16,
+    uuid_ptr: *const u8,
+    media_key_ptr: *const u8,
+    key_epoch: u8,
+) -> i32 {
+    ffi_guard(|| {
+        if handle.is_null() || uuid_ptr.is_null() || media_key_ptr.is_null() {
+            return AtomStatus::NullPtr as i32;
+        }
+        let mut uuid = [0u8; 16];
+        let mut media_key = [0u8; 32];
+        unsafe {
+            std::ptr::copy_nonoverlapping(uuid_ptr, uuid.as_mut_ptr(), 16);
+            std::ptr::copy_nonoverlapping(media_key_ptr, media_key.as_mut_ptr(), 32);
+            (*handle)
+                .server
+                .set_peer_media_key(sender_id, uuid, media_key, key_epoch);
+        }
+        AtomStatus::Ok as i32
+    })
+}
+
+/// Registers a Simple Voice Chat (SVC 2.6.x) peer on the same SFU UDP port for
+/// zero-transcode two-way Opus bridging with Atom clients and other SVC clients.
+///
+/// # Safety
+/// `handle`, `uuid_ptr` (16B), `secret_ptr` (16B), and `media_key_ptr` (32B) must be valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn atom_sfu_register_svc_peer(
+    handle: *mut SfuHandle,
+    sender_id: u16,
+    uuid_ptr: *const u8,
+    secret_ptr: *const u8,
+    media_key_ptr: *const u8,
+    key_epoch: u8,
+) -> i32 {
+    ffi_guard(|| {
+        if handle.is_null()
+            || uuid_ptr.is_null()
+            || secret_ptr.is_null()
+            || media_key_ptr.is_null()
+        {
+            return AtomStatus::NullPtr as i32;
+        }
+        let mut uuid = [0u8; 16];
+        let mut secret = [0u8; 16];
+        let mut media_key = [0u8; 32];
+        unsafe {
+            std::ptr::copy_nonoverlapping(uuid_ptr, uuid.as_mut_ptr(), 16);
+            std::ptr::copy_nonoverlapping(secret_ptr, secret.as_mut_ptr(), 16);
+            std::ptr::copy_nonoverlapping(media_key_ptr, media_key.as_mut_ptr(), 32);
+            (*handle)
+                .server
+                .register_svc_peer(sender_id, uuid, secret, media_key, key_epoch);
+        }
+        AtomStatus::Ok as i32
+    })
+}
+
 /// # Safety
 /// `handle` must be valid.
 #[unsafe(no_mangle)]

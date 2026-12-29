@@ -575,12 +575,12 @@ fn rx_loop(
             PacketType::Video => {
                 try_accept_video(datagram, &peer_keys, &mut video_prod, &stats);
                 // Receiver-side PLI: the reassembler evicted an incomplete frame, so
-                // ask the sender for a fresh keyframe (cooldown 500 ms) instead of
-                // freezing until the next periodic IDR.
+                // ask the sender for a fresh keyframe (cooldown 1500 ms) instead of
+                // freezing or causing a PLI/IDR storm.
                 let pli = stats.pli_target.swap(0, Ordering::Relaxed);
                 if pli > 0 {
                     let now_ms = start_instant.elapsed().as_millis() as u64;
-                    if now_ms.saturating_sub(stats.pli_last_ms.load(Ordering::Relaxed)) >= 500 {
+                    if now_ms.saturating_sub(stats.pli_last_ms.load(Ordering::Relaxed)) >= 1500 {
                         stats.pli_last_ms.store(now_ms, Ordering::Relaxed);
                         let hdr = PacketHeader {
                             version: PROTOCOL_VERSION,

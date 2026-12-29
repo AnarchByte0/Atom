@@ -71,6 +71,8 @@ public final class AtomNative {
     private final MethodHandle sfuRotatePeerKey;
     private final MethodHandle sfuLocalPort;
     private final MethodHandle sfuRegisterPeer;
+    private final MethodHandle sfuSetPeerMediaKey;
+    private final MethodHandle sfuRegisterSvcPeer;
     private final MethodHandle sfuRemovePeer;
     private final MethodHandle sfuStop;
 
@@ -309,6 +311,10 @@ public final class AtomNative {
                 FunctionDescriptor.of(ValueLayout.JAVA_SHORT, ValueLayout.ADDRESS));
         this.sfuRegisterPeer = downcall("atom_sfu_register_peer",
                 FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_SHORT, ValueLayout.ADDRESS, ValueLayout.JAVA_INT));
+        this.sfuSetPeerMediaKey = optionalDowncall("atom_sfu_set_peer_media_key",
+                FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_SHORT, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.JAVA_BYTE));
+        this.sfuRegisterSvcPeer = optionalDowncall("atom_sfu_register_svc_peer",
+                FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_SHORT, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.JAVA_BYTE));
         this.sfuRemovePeer = downcall("atom_sfu_remove_peer",
                 FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_SHORT));
         this.sfuStop = downcall("atom_sfu_stop",
@@ -777,6 +783,25 @@ public final class AtomNative {
         try (Arena arena = Arena.ofConfined()) {
             MemorySegment keySeg = arena.allocateFrom(ValueLayout.JAVA_BYTE, controlKey);
             return (int) sfuRegisterPeer.invokeExact(sfu, (short) senderId, keySeg, codecCaps);
+        }
+    }
+
+    public int sfuSetPeerMediaKey(MemorySegment sfu, int senderId, byte[] uuidBytes, byte[] mediaKey, byte keyEpoch) throws Throwable {
+        if (sfuSetPeerMediaKey == null) return -1;
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment uSeg = arena.allocateFrom(ValueLayout.JAVA_BYTE, uuidBytes);
+            MemorySegment kSeg = arena.allocateFrom(ValueLayout.JAVA_BYTE, mediaKey);
+            return (int) sfuSetPeerMediaKey.invokeExact(sfu, (short) senderId, uSeg, kSeg, keyEpoch);
+        }
+    }
+
+    public int sfuRegisterSvcPeer(MemorySegment sfu, int senderId, byte[] uuidBytes, byte[] secretBytes, byte[] mediaKey, byte keyEpoch) throws Throwable {
+        if (sfuRegisterSvcPeer == null) return -1;
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment uSeg = arena.allocateFrom(ValueLayout.JAVA_BYTE, uuidBytes);
+            MemorySegment sSeg = arena.allocateFrom(ValueLayout.JAVA_BYTE, secretBytes);
+            MemorySegment kSeg = arena.allocateFrom(ValueLayout.JAVA_BYTE, mediaKey);
+            return (int) sfuRegisterSvcPeer.invokeExact(sfu, (short) senderId, uSeg, sSeg, kSeg, keyEpoch);
         }
     }
 

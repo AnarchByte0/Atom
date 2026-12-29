@@ -94,6 +94,14 @@ pub const NV_ENC_PRESET_P1_GUID: NvEncGuid = NvEncGuid {
     data4: [0x80, 0xc7, 0x29, 0x88, 0x71, 0x59, 0x0e, 0xbf],
 };
 
+/// NV_ENC_H264_PROFILE_BASELINE_GUID = {0727BCAA-78C4-4C83-8C2F-EF3DFF267C6A}
+pub const NV_ENC_H264_PROFILE_BASELINE_GUID: NvEncGuid = NvEncGuid {
+    data1: 0x0727_bcaa,
+    data2: 0x78c4,
+    data3: 0x4c83,
+    data4: [0x8c, 0x2f, 0xef, 0x3d, 0xff, 0x26, 0x7c, 0x6a],
+};
+
 #[repr(C)]
 pub struct NvEncOpenEncodeSessionExParams {
     pub version: u32,
@@ -566,7 +574,11 @@ impl NvencHardwareEncoder {
         let mut got_preset = false;
         if let Some(get_preset_ex) = fns.nv_enc_get_encode_preset_config_ex {
             let cfg_ver = nvencapi_struct_version_ext(9, info.active_major, info.active_minor);
-            for (pv, cv) in [(5u32, cfg_ver), (5, nvencapi_struct_version_ext(8, info.active_major, info.active_minor)), (4, nvencapi_struct_version_ext(7, info.active_major, info.active_minor))] {
+            for (pv, cv) in [
+                (5u32, cfg_ver),
+                (5, nvencapi_struct_version_ext(8, info.active_major, info.active_minor)),
+                (4, nvencapi_struct_version_ext(7, info.active_major, info.active_minor)),
+            ] {
                 preset_cfg.version = nvencapi_struct_version_ext(pv, info.active_major, info.active_minor);
                 preset_cfg.preset_cfg[0..4].copy_from_slice(&cv.to_ne_bytes());
                 let prc = unsafe {
@@ -580,7 +592,6 @@ impl NvencHardwareEncoder {
                 };
                 if prc == NV_ENC_SUCCESS {
                     got_preset = true;
-                    init_params.encode_config = preset_cfg.preset_cfg.as_mut_ptr() as *mut c_void;
                     break;
                 }
             }
@@ -597,8 +608,30 @@ impl NvencHardwareEncoder {
                 )
             };
             if prc == NV_ENC_SUCCESS {
-                init_params.encode_config = preset_cfg.preset_cfg.as_mut_ptr() as *mut c_void;
+                got_preset = true;
             }
+        }
+        if got_preset {
+            // Patch the driver-populated preset blob in-place (keeps valid chromaFormatIDC=1
+            // and codecConfig while enforcing CBR bitrate cap, I/P-only GOP, and Baseline profile).
+            let put32 = |cfg: &mut [u8; 4096], off: usize, val: u32| {
+                cfg[off..off + 4].copy_from_slice(&val.to_le_bytes());
+            };
+            put32(&mut preset_cfg.preset_cfg, 20, 30); // gopLength
+            put32(&mut preset_cfg.preset_cfg, 24, 1); // frameIntervalP: I/P only, no B-frames
+            put32(&mut preset_cfg.preset_cfg, 44, 2); // rcParams.rateControlMode = CBR
+            put32(&mut preset_cfg.preset_cfg, 60, 180_000); // rcParams.averageBitRate (180 kbps)
+            put32(&mut preset_cfg.preset_cfg, 64, 240_000); // rcParams.maxBitRate (240 kbps)
+            put32(&mut preset_cfg.preset_cfg, 68, 180_000); // rcParams.vbvBufferSize
+            put32(&mut preset_cfg.preset_cfg, 72, 180_000); // rcParams.vbvInitialDelay
+            if matches!(codec, NvencCodec::H264) {
+                let g = NV_ENC_H264_PROFILE_BASELINE_GUID;
+                preset_cfg.preset_cfg[4..8].copy_from_slice(&g.data1.to_le_bytes());
+                preset_cfg.preset_cfg[8..10].copy_from_slice(&g.data2.to_le_bytes());
+                preset_cfg.preset_cfg[10..12].copy_from_slice(&g.data3.to_le_bytes());
+                preset_cfg.preset_cfg[12..20].copy_from_slice(&g.data4);
+            }
+            init_params.encode_config = preset_cfg.preset_cfg.as_mut_ptr() as *mut c_void;
         }
         let rc = unsafe { init_fn(encoder, &mut init_params) };
         if rc != NV_ENC_SUCCESS {
@@ -616,7 +649,7 @@ impl NvencHardwareEncoder {
                     })
                     .unwrap_or_default();
                 eprintln!(
-                    "[nvenc_native] nvEncInitializeEncoder rc={rc} got_preset={got_preset} err={msg:?}"
+                    "[nvenc_native] nvEncInitializeEncoder rc={rc} err={msg:?}"
                 );
             }
             if let Some(destroy_fn) = fns.nv_enc_destroy_encoder {
@@ -869,33 +902,70 @@ mod tests {
             eprintln!("[nvenc_native] Hardware encode session unavailable — skipping.");
             return;
         };
-        let mut rgba = vec![0u8; 256 * 144 * 4];
-        for px in rgba.as_chunks_mut::<4>().0 {
-            px.copy_from_slice(&[35, 165, 225, 255]);
-        }
-        let Some(pkt) = enc.encode_rgba(256, 144, &rgba) else {
-            panic!(
-                "nvEncEncodePicture returned None on driver {}.{}",
-                enc.driver_info().active_major,
-                enc.driver_info().active_minor
-            );
-        };
-        assert!(
-            pkt.starts_with(&[0, 0, 0, 1]) || pkt.starts_with(&[0, 0, 1]),
-            "expected Annex-B start code, got {:?}",
-            &pkt[..pkt.len().min(8)]
-        );
+        let (w, h) = (256u32, 144u32);
+        let mut rgba = vec![0u8; (w * h * 4) as usize];
         let mut dec = crate::codec::OpenH264Codec::new();
-        let (dw, dh, decoded_rgba) = dec
-            .decode_to_rgba(&pkt)
-            .expect("OpenH264 must decode GPU NVENC H.264 Annex-B IDR frame");
-        assert_eq!((dw, dh), (256, 144));
-        assert_eq!(decoded_rgba.len(), 256 * 144 * 4);
+        let mut total_bytes = 0usize;
+        let mut sps_profile: Option<u8> = None;
+        for frame in 0..11u32 {
+            // Webcam-like moving colored blocks with mild ±6 sensor noise.
+            let mut state = 0x2545_f491u32 ^ frame.wrapping_mul(0x9e37_79b9);
+            for y in 0..h {
+                for x in 0..w {
+                    state ^= state << 13;
+                    state ^= state >> 17;
+                    state ^= state << 5;
+                    let n = ((state >> 24) as i32 % 13) - 6;
+                    let block = ((x + frame * 8) / 32 + (y + frame * 4) / 24) % 4;
+                    let (br, bg, bb) = match block {
+                        0 => (185i32, 140i32, 115i32),
+                        1 => (65i32, 110i32, 165i32),
+                        2 => (90i32, 155i32, 95i32),
+                        _ => (145i32, 145i32, 155i32),
+                    };
+                    let idx = ((y * w + x) * 4) as usize;
+                    rgba[idx] = (br + n).clamp(0, 255) as u8;
+                    rgba[idx + 1] = (bg + n).clamp(0, 255) as u8;
+                    rgba[idx + 2] = (bb + n).clamp(0, 255) as u8;
+                    rgba[idx + 3] = 255;
+                }
+            }
+            let pkt = enc.encode_rgba(w, h, &rgba).unwrap_or_else(|| {
+                panic!(
+                    "nvEncEncodePicture returned None on frame {frame} (driver {}.{})",
+                    enc.driver_info().active_major,
+                    enc.driver_info().active_minor
+                )
+            });
+            assert!(
+                pkt.starts_with(&[0, 0, 0, 1]) || pkt.starts_with(&[0, 0, 1]),
+                "frame {frame}: expected Annex-B start code, got {:?}",
+                &pkt[..pkt.len().min(8)]
+            );
+            if sps_profile.is_none() {
+                for i in 0..pkt.len().saturating_sub(6) {
+                    if pkt[i..i + 4] == [0, 0, 0, 1] && (pkt[i + 4] & 0x1f) == 7 {
+                        sps_profile = Some(pkt[i + 5]);
+                        break;
+                    }
+                }
+            }
+            total_bytes += pkt.len();
+            eprintln!("[nvenc_native] frame {frame}: {} bytes", pkt.len());
+            let (dw, dh, decoded_rgba) = dec
+                .decode_to_rgba(&pkt)
+                .expect("OpenH264 must decode every NVENC frame");
+            assert_eq!((dw, dh), (w, h));
+            assert_eq!(decoded_rgba.len(), rgba.len());
+        }
+        // 11 frames at the encoder's 15 fps -> window-average bitrate.
+        let avg_kbps = (total_bytes as f64) * 8.0 * 15.0 / 11.0 / 1000.0;
         eprintln!(
-            "[nvenc_native] REAL GPU NVENC H.264 encoded 256x144 frame: {} bytes -> decoded back to {}x{} RGBA!",
-            pkt.len(),
-            dw,
-            dh
+            "[nvenc_native] 11 frames total={total_bytes}B avg={avg_kbps:.1}kbps@15fps sps_profile={sps_profile:?}"
+        );
+        assert!(
+            avg_kbps <= 220.0,
+            "NVENC bitrate {avg_kbps:.1} kbps exceeds 220 kbps budget"
         );
     }
 

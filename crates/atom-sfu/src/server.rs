@@ -1,9 +1,9 @@
 use crate::rate_limit::{PeerRateLimiter, TokenBucket};
 use atom_protocol::{
-    CodecCaps, CoalescedBatch, Direction, Feedback, HEADER_LEN, MAX_UDP_PAYLOAD, MediaMeta,
-    PROTOCOL_VERSION, PacketEnvelope, PacketHeader, PacketType, ReplayWindow, RotatingCipher,
-    SpatialLayer, StreamControl, StreamControlOpcode, TemporalLayer, VideoCodecId,
-    VisibilityEntry, VisibilityUpdate,
+    AudioMeta, AudioMode, CodecCaps, CoalescedBatch, Direction, Feedback, HEADER_LEN,
+    MAX_UDP_PAYLOAD, MediaCipher, MediaMeta, PROTOCOL_VERSION, PacketEnvelope, PacketHeader,
+    PacketType, ReplayWindow, RotatingCipher, SpatialLayer, StreamControl, StreamControlOpcode,
+    TemporalLayer, VideoCodecId, VisibilityEntry, VisibilityUpdate,
 };
 use atom_video::select_best_codec;
 use parking_lot::RwLock;
@@ -77,6 +77,18 @@ struct PeerState {
     audio_radius_override_mm: u32,
     /// Pending sealed audio packets to coalesce and flush to this viewer (per-peer lock).
     pending_audio: parking_lot::Mutex<Vec<Vec<u8>>>,
+    /// Optional media cipher for zero-transcode Atom <-> SVC audio bridging.
+    media_cipher: Option<MediaCipher>,
+    /// Player UUID (16 bytes) used as `sender_uuid` / `channel_id` in SVC `PlayerSound` packets.
+    player_uuid: Option<[u8; 16]>,
+    /// Present only for legacy SVC 2.6.x clients bridged on the same SFU UDP socket.
+    svc_crypto: Option<Arc<crate::svc_bridge::SvcPeerCrypto>>,
+    /// Monotonic sequence counter for bridged SVC->Atom audio packets.
+    bridge_audio_seq: std::sync::atomic::AtomicU32,
+    /// Monotonic nonce counter for bridged SVC->Atom audio packets.
+    bridge_audio_nonce: std::sync::atomic::AtomicU64,
+    /// World position in millimeters (updated by server tick when SVC peers or zones are active).
+    pos_mm: Option<(i32, i32, i32)>,
 }
 
 impl PeerState {
@@ -170,6 +182,8 @@ struct SfuInner {
     max_player_bitrate_kbps: std::sync::atomic::AtomicU32,
     server_video_limiter: parking_lot::Mutex<Option<TokenBucket>>,
     peers: RwLock<FxHashMap<u16, PeerState>>,
+    svc_peers_by_uuid: RwLock<FxHashMap<[u8; 16], u16>>,
+    svc_peer_count: std::sync::atomic::AtomicUsize,
     spatial: RwLock<crate::spatial::SpatialHashGrid>,
     pool: parking_lot::Mutex<PacketPool>,
     shutdown: Notify,
@@ -218,6 +232,8 @@ impl SfuServer {
                 max_player_bitrate_kbps: std::sync::atomic::AtomicU32::new(max_player_kbps),
                 server_video_limiter: parking_lot::Mutex::new(server_limiter),
                 peers: RwLock::new(FxHashMap::default()),
+                svc_peers_by_uuid: RwLock::new(FxHashMap::default()),
+                svc_peer_count: std::sync::atomic::AtomicUsize::new(0),
                 spatial: RwLock::new(crate::spatial::SpatialHashGrid::default()),
                 pool: parking_lot::Mutex::new(PacketPool::new(128)),
                 shutdown: Notify::new(),
@@ -283,8 +299,94 @@ impl SfuServer {
                 group_type: 0,
                 audio_radius_override_mm: 0,
                 pending_audio: parking_lot::Mutex::new(Vec::new()),
+                media_cipher: None,
+                player_uuid: None,
+                svc_crypto: None,
+                bridge_audio_seq: std::sync::atomic::AtomicU32::new(1),
+                bridge_audio_nonce: std::sync::atomic::AtomicU64::new(1),
+                pos_mm: None,
             },
         );
+    }
+
+    /// Stores the media key & UUID for an Atom peer so it can bridge audio with SVC peers.
+    pub fn set_peer_media_key(
+        &self,
+        sender_id: u16,
+        player_uuid: [u8; 16],
+        media_key: [u8; 32],
+        key_epoch: u8,
+    ) {
+        if let Some(peer) = self.inner.peers.write().get_mut(&sender_id) {
+            peer.player_uuid = Some(player_uuid);
+            peer.media_cipher = Some(MediaCipher::new(&media_key, key_epoch));
+        }
+    }
+
+    /// Registers a Simple Voice Chat (SVC 2.6.x) client on the same SFU UDP port for
+    /// zero-transcode two-way Opus audio bridging with Atom clients and other SVC clients.
+    pub fn register_svc_peer(
+        &self,
+        sender_id: u16,
+        player_uuid: [u8; 16],
+        secret_uuid: [u8; 16],
+        media_key: [u8; 32],
+        key_epoch: u8,
+    ) {
+        let player_kbps = self
+            .inner
+            .max_player_bitrate_kbps
+            .load(std::sync::atomic::Ordering::Relaxed);
+        let crypto = Arc::new(crate::svc_bridge::SvcPeerCrypto::new(
+            player_uuid,
+            secret_uuid,
+        ));
+        let mut peers = self.inner.peers.write();
+        let was_svc = peers
+            .get(&sender_id)
+            .is_some_and(|p| p.svc_crypto.is_some());
+        peers.insert(
+            sender_id,
+            PeerState {
+                sender_id,
+                addr: None,
+                control_cipher: RotatingCipher::new(&media_key, key_epoch),
+                control_replay: ReplayWindow::new(),
+                ctrl_seq: 1,
+                ctrl_nonce: 1,
+                codec_caps: CodecCaps::default(),
+                limiter: parking_lot::Mutex::new(PeerRateLimiter::with_video_kbps(player_kbps)),
+                visibility: FxHashMap::default(),
+                congestion_level: 0,
+                video_paused: true,
+                last_resume_ms: 0,
+                last_pause_ms: 0,
+                active_video_codec: VideoCodecId::H264,
+                target_video_mode: 2,
+                last_audio_ms: std::sync::atomic::AtomicU64::new(0),
+                muted: false,
+                group_id: 0,
+                group_type: 0,
+                audio_radius_override_mm: 0,
+                pending_audio: parking_lot::Mutex::new(Vec::new()),
+                media_cipher: Some(MediaCipher::new(&media_key, key_epoch)),
+                player_uuid: Some(player_uuid),
+                svc_crypto: Some(crypto),
+                bridge_audio_seq: std::sync::atomic::AtomicU32::new(1),
+                bridge_audio_nonce: std::sync::atomic::AtomicU64::new(1),
+                pos_mm: None,
+            },
+        );
+        drop(peers);
+        self.inner
+            .svc_peers_by_uuid
+            .write()
+            .insert(player_uuid, sender_id);
+        if !was_svc {
+            self.inner
+                .svc_peer_count
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
     }
 
     /// Rotates a peer's control key epoch with zero drops (previous epoch remains accepted).
@@ -336,12 +438,24 @@ impl SfuServer {
     }
 
     pub fn remove_peer(&self, sender_id: u16) {
-        self.inner.peers.write().remove(&sender_id);
+        let removed = self.inner.peers.write().remove(&sender_id);
+        if let Some(peer) = removed
+            && let Some(uuid) = peer.player_uuid
+            && peer.svc_crypto.is_some()
+        {
+            self.inner.svc_peers_by_uuid.write().remove(&uuid);
+            self.inner
+                .svc_peer_count
+                .fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+        }
         self.inner.spatial.write().remove(sender_id);
     }
 
     /// Updates a peer's 3D world position (in millimeters) in the O(1) spatial hash grid.
     pub fn update_peer_position(&self, sender_id: u16, x_mm: i32, y_mm: i32, z_mm: i32) {
+        if let Some(peer) = self.inner.peers.write().get_mut(&sender_id) {
+            peer.pos_mm = Some((x_mm, y_mm, z_mm));
+        }
         self.inner.spatial.write().update(sender_id, x_mm, y_mm, z_mm);
     }
 
@@ -417,6 +531,10 @@ impl SfuServer {
     }
 
     async fn handle_datagram(&self, raw: &[u8], src: SocketAddr) {
+        if raw.first() == Some(&crate::svc_bridge::SVC_MAGIC) {
+            self.handle_svc_datagram(raw, src).await;
+            return;
+        }
         // Zero-allocation early drop for oversized / malformed datagrams
         if raw.len() < HEADER_LEN || raw.len() > MAX_UDP_PAYLOAD {
             return;
@@ -427,12 +545,155 @@ impl SfuServer {
 
         match header.packet_type {
             PacketType::KeepAlive => self.handle_keepalive(header.sender_id, raw, src).await,
-            PacketType::Audio => self.handle_audio(header, raw, src),
+            PacketType::Audio => self.handle_audio(header, raw, src).await,
             PacketType::Video => self.handle_video(header, raw, src).await,
             PacketType::Feedback => self.handle_feedback(header.sender_id, raw, src),
             PacketType::VisibilityUpdate => self.handle_visibility(header.sender_id, raw, src).await,
             PacketType::StreamControl => self.handle_stream_control(header.sender_id, raw, src).await,
             PacketType::Coalesced => {}
+        }
+    }
+
+    async fn handle_svc_datagram(&self, raw: &[u8], src: SocketAddr) {
+        use crate::svc_bridge::{
+            SVC_PKT_AUTHENTICATE, SVC_PKT_AUTHENTICATE_ACK, SVC_PKT_CONNECTION_CHECK,
+            SVC_PKT_CONNECTION_CHECK_ACK, SVC_PKT_KEEPALIVE, SVC_PKT_MIC, SVC_PKT_PING,
+            decode_mic, encode_simple_ack, parse_c2s_uuid,
+        };
+        let Some(uuid) = parse_c2s_uuid(raw) else {
+            return;
+        };
+        let Some(&sender_id) = self.inner.svc_peers_by_uuid.read().get(&uuid) else {
+            return;
+        };
+        let crypto = {
+            let peers = self.inner.peers.read();
+            let Some(peer) = peers.get(&sender_id) else {
+                return;
+            };
+            let Some(c) = peer.svc_crypto.clone() else {
+                return;
+            };
+            c
+        };
+        let Some(plain) = crypto.decrypt_c2s(raw) else {
+            return;
+        };
+        let Some(&pkt_type) = plain.first() else {
+            return;
+        };
+        match pkt_type {
+            SVC_PKT_AUTHENTICATE => {
+                // [5 | player_uuid(16B) | secret(16B)]
+                if plain.len() < 33 || plain[1..17] != uuid || plain[17..33] != crypto.secret {
+                    return;
+                }
+                if let Some(peer) = self.inner.peers.write().get_mut(&sender_id) {
+                    peer.addr = Some(src);
+                }
+                if let Some(ack) = crypto.encrypt_s2c(&encode_simple_ack(SVC_PKT_AUTHENTICATE_ACK)) {
+                    let _ = self.inner.socket.send_to(&ack, src).await;
+                }
+            }
+            SVC_PKT_CONNECTION_CHECK => {
+                if let Some(peer) = self.inner.peers.write().get_mut(&sender_id) {
+                    peer.addr = Some(src);
+                }
+                if let Some(ack) =
+                    crypto.encrypt_s2c(&encode_simple_ack(SVC_PKT_CONNECTION_CHECK_ACK))
+                {
+                    let _ = self.inner.socket.send_to(&ack, src).await;
+                }
+            }
+            SVC_PKT_KEEPALIVE => {
+                if let Some(ack) = crypto.encrypt_s2c(&encode_simple_ack(SVC_PKT_KEEPALIVE)) {
+                    let _ = self.inner.socket.send_to(&ack, src).await;
+                }
+            }
+            SVC_PKT_PING => {
+                if let Some(echo) = crypto.encrypt_s2c(&plain) {
+                    let _ = self.inner.socket.send_to(&echo, src).await;
+                }
+            }
+            SVC_PKT_MIC => {
+                let Some((opus, _seq, whispering)) = decode_mic(&plain) else {
+                    return;
+                };
+                let now_ms = self.inner.start_instant.elapsed().as_millis().max(1) as u64;
+                let max_speakers = self
+                    .inner
+                    .max_speakers_per_viewer
+                    .load(std::sync::atomic::Ordering::Relaxed);
+                let dist = if whispering { 16.0f32 } else { 48.0f32 };
+                let svc_outgoing: Vec<(SocketAddr, Vec<u8>)> = {
+                    let peers = self.inner.peers.read();
+                    let Some(sender) = peers.get(&sender_id) else {
+                        return;
+                    };
+                    if sender.muted || !sender.limiter.lock().audio_pps.allow(1.0) {
+                        return;
+                    }
+                    sender
+                        .last_audio_ms
+                        .store(now_ms, std::sync::atomic::Ordering::Relaxed);
+                    let atom_pkt = sender.media_cipher.as_ref().and_then(|cipher| {
+                        let seq = sender
+                            .bridge_audio_seq
+                            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        let nonce = sender
+                            .bridge_audio_nonce
+                            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        let hdr = PacketHeader {
+                            version: PROTOCOL_VERSION,
+                            packet_type: PacketType::Audio,
+                            flags: 0,
+                            sender_id,
+                            seq,
+                            media_meta: MediaMeta::Audio(AudioMeta {
+                                codec: 0,
+                                mode: if whispering {
+                                    AudioMode::Whisper
+                                } else {
+                                    AudioMode::Normal
+                                },
+                                vad_active: true,
+                                timestamp_delta: 20,
+                            }),
+                        };
+                        PacketEnvelope::seal(cipher, Direction::Media, &hdr, nonce, opus).ok()
+                    });
+                    let mut out = Vec::new();
+                    let mut pool = self.inner.pool.lock();
+                    for (vid, viewer) in peers.iter() {
+                        if *vid == sender_id {
+                            continue;
+                        }
+                        let Some(vaddr) = viewer.addr else {
+                            continue;
+                        };
+                        if !within_bridge_range(sender.pos_mm, viewer.pos_mm, dist) {
+                            continue;
+                        }
+                        if let Some(ref vc) = viewer.svc_crypto {
+                            if let Some(pkt) = vc.encode_player_sound(&uuid, opus, dist, whispering)
+                            {
+                                out.push((vaddr, pkt));
+                            }
+                        } else if let Some(ref ap) = atom_pkt {
+                            let mut pending = viewer.pending_audio.lock();
+                            if pending.len() < max_speakers {
+                                pending.push(pool.acquire_copy(ap));
+                            }
+                        }
+                    }
+                    out
+                };
+                if !svc_outgoing.is_empty() {
+                    let _ = crate::linux_batch::send_batch_async(&self.inner.socket, &svc_outgoing)
+                        .await;
+                }
+            }
+            _ => {}
         }
     }
 
@@ -505,14 +766,19 @@ impl SfuServer {
     }
 
     /// Zero-copy audio fan-out under `peers.read()` on the steady-state fast path.
-    fn handle_audio(&self, header: PacketHeader, raw: &[u8], src: SocketAddr) {
+    async fn handle_audio(&self, header: PacketHeader, raw: &[u8], src: SocketAddr) {
         let now_ms = self.inner.start_instant.elapsed().as_millis().max(1) as u64;
         let max_speakers = self
             .inner
             .max_speakers_per_viewer
             .load(std::sync::atomic::Ordering::Relaxed);
+        let has_svc = self
+            .inner
+            .svc_peer_count
+            .load(std::sync::atomic::Ordering::Relaxed)
+            > 0;
 
-        let needs_bind = {
+        let (needs_bind, svc_outgoing): (bool, Vec<(SocketAddr, Vec<u8>)>) = {
             let peers = self.inner.peers.read();
             let Some(sender) = peers.get(&header.sender_id) else {
                 return;
@@ -524,7 +790,7 @@ impl SfuServer {
                 return;
             }
             if sender.addr.is_none() {
-                true
+                (true, Vec::new())
             } else if sender.addr != Some(src) {
                 return;
             } else {
@@ -533,7 +799,7 @@ impl SfuServer {
                     .store(now_ms, std::sync::atomic::Ordering::Relaxed);
                 let mut pool = self.inner.pool.lock();
                 for (id, viewer) in peers.iter() {
-                    if *id == header.sender_id || viewer.addr.is_none() {
+                    if *id == header.sender_id || viewer.addr.is_none() || viewer.svc_crypto.is_some() {
                         continue;
                     }
                     if !should_forward_audio(
@@ -552,9 +818,51 @@ impl SfuServer {
                     }
                     pending.push(pool.acquire_copy(raw));
                 }
-                return;
+                drop(pool);
+                let mut svc_out = Vec::new();
+                if has_svc
+                    && let (Some(cipher), Some(sender_uuid)) =
+                        (sender.media_cipher.as_ref(), sender.player_uuid.as_ref())
+                    && let Ok((opened_hdr, _, opus)) =
+                        PacketEnvelope::open(cipher, Direction::Media, raw)
+                {
+                    let whispering = matches!(
+                        opened_hdr.media_meta,
+                        MediaMeta::Audio(AudioMeta {
+                            mode: AudioMode::Whisper,
+                            ..
+                        })
+                    );
+                    let dist = if whispering { 16.0f32 } else { 48.0f32 };
+                    for (id, viewer) in peers.iter() {
+                        if *id == header.sender_id {
+                            continue;
+                        }
+                        let (Some(vaddr), Some(vc)) = (viewer.addr, viewer.svc_crypto.as_ref())
+                        else {
+                            continue;
+                        };
+                        if !within_bridge_range(sender.pos_mm, viewer.pos_mm, dist) {
+                            continue;
+                        }
+                        if let Some(pkt) =
+                            vc.encode_player_sound(sender_uuid, &opus, dist, whispering)
+                        {
+                            svc_out.push((vaddr, pkt));
+                        }
+                    }
+                }
+                (false, svc_out)
             }
         };
+
+        if !svc_outgoing.is_empty() {
+            let _ = crate::linux_batch::send_batch_async(&self.inner.socket, &svc_outgoing).await;
+            return;
+        }
+        if !needs_bind {
+            return;
+        }
 
         if needs_bind {
             let mut peers = self.inner.peers.write();
@@ -574,7 +882,7 @@ impl SfuServer {
                 };
             let mut pool = self.inner.pool.lock();
             for (id, viewer) in peers.iter() {
-                if *id == header.sender_id || viewer.addr.is_none() {
+                if *id == header.sender_id || viewer.addr.is_none() || viewer.svc_crypto.is_some() {
                     continue;
                 }
                 if !should_forward_audio(
@@ -927,6 +1235,24 @@ impl SfuServer {
     }
 }
 
+/// Conservative proximity check for Atom <-> SVC bridged audio.
+/// Unknown positions always forward so bridging never silences players before the first position tick.
+#[inline]
+fn within_bridge_range(
+    a: Option<(i32, i32, i32)>,
+    b: Option<(i32, i32, i32)>,
+    radius_blocks: f32,
+) -> bool {
+    let (Some((ax, ay, az)), Some((bx, by, bz))) = (a, b) else {
+        return true;
+    };
+    let dx = (ax - bx) as i64;
+    let dy = (ay - by) as i64;
+    let dz = (az - bz) as i64;
+    let max_mm = (radius_blocks * 1000.0) as i64;
+    dx * dx + dy * dy + dz * dz <= max_mm * max_mm
+}
+
 /// SVC-parity audio routing rule:
 /// - Same non-zero group always forwards (ignores distance cutoff).
 /// - Sender in a non-Open group (`Normal` = 0, `Isolated` = 2) is not heard by outsiders.
@@ -1133,11 +1459,11 @@ mod tests {
         let raw = hdr.encode();
 
         sfu.set_peer_muted(1, true);
-        sfu.handle_audio(hdr, &raw, src1);
+        sfu.handle_audio(hdr, &raw, src1).await;
         assert!(sfu.inner.peers.read().get(&2).unwrap().pending_audio.lock().is_empty());
 
         sfu.set_peer_muted(1, false);
-        sfu.handle_audio(hdr, &raw, src1);
+        sfu.handle_audio(hdr, &raw, src1).await;
         assert_eq!(sfu.inner.peers.read().get(&2).unwrap().pending_audio.lock().len(), 1);
     }
 
@@ -1212,7 +1538,7 @@ mod tests {
             media_meta: MediaMeta::Raw(0),
         };
         let raw1 = hdr1.encode();
-        sfu.handle_audio(hdr1, &raw1, src1);
+        sfu.handle_audio(hdr1, &raw1, src1).await;
         assert_eq!(sfu.inner.peers.read().get(&2).unwrap().pending_audio.lock().len(), 1);
         assert!(sfu.inner.peers.read().get(&3).unwrap().pending_audio.lock().is_empty());
 
@@ -1226,7 +1552,152 @@ mod tests {
             media_meta: MediaMeta::Raw(0),
         };
         let raw3 = hdr3.encode();
-        sfu.handle_audio(hdr3, &raw3, src3);
+        sfu.handle_audio(hdr3, &raw3, src3).await;
         assert!(sfu.inner.peers.read().get(&1).unwrap().pending_audio.lock().is_empty());
+    }
+
+    #[tokio::test]
+    async fn svc_bridge_two_way_audio_on_same_sfu_port() {
+        let sfu = SfuServer::bind(SfuConfig {
+            bind_addr: "127.0.0.1:0".parse().unwrap(),
+            ..SfuConfig::default()
+        })
+        .await
+        .unwrap();
+        let sfu_addr = sfu.local_addr().unwrap();
+
+        let atom_uuid = [0xA1u8; 16];
+        let atom_media = [0x11u8; 32];
+        let atom_ctrl = [0x12u8; 32];
+        sfu.register_peer(1, atom_ctrl, 0, CodecCaps(CodecCaps::UNIVERSAL_BASELINE));
+        sfu.set_peer_media_key(1, atom_uuid, atom_media, 0);
+
+        let svc_uuid = [0xB2u8; 16];
+        let svc_secret = [0x22u8; 16];
+        let svc_media = [0x33u8; 32];
+        sfu.register_svc_peer(2, svc_uuid, svc_secret, svc_media, 0);
+
+        let atom_sock = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        atom_sock.connect(sfu_addr).await.unwrap();
+        let svc_sock = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        svc_sock.connect(sfu_addr).await.unwrap();
+
+        let bg = sfu.clone();
+        let task = tokio::spawn(async move { bg.run().await });
+
+        // Bind Atom peer address via KeepAlive
+        let ka_hdr = PacketHeader {
+            version: PROTOCOL_VERSION,
+            packet_type: PacketType::KeepAlive,
+            flags: 0,
+            sender_id: 1,
+            seq: 1,
+            media_meta: MediaMeta::Raw(0),
+        };
+        let ka_pkt = PacketEnvelope::seal(
+            &MediaCipher::new(&atom_ctrl, 0),
+            Direction::ClientToServer,
+            &ka_hdr,
+            1,
+            b"",
+        )
+        .unwrap();
+        atom_sock.send(&ka_pkt).await.unwrap();
+
+        // Authenticate SVC peer on the SAME UDP port
+        use aes_gcm::aead::KeyInit;
+        let svc_cipher = aes_gcm::Aes128Gcm::new(&aes_gcm::Key::<aes_gcm::Aes128Gcm>::from(svc_secret));
+        let seal_svc_c2s = |plain: &[u8], ctr: u8| -> Vec<u8> {
+            use aes_gcm::aead::Aead;
+            let iv = [ctr; 12];
+            let ct = svc_cipher.encrypt(&aes_gcm::Nonce::from(iv), plain).unwrap();
+            let mut out = vec![crate::svc_bridge::SVC_MAGIC];
+            out.extend_from_slice(&svc_uuid);
+            out.push((12 + ct.len()) as u8);
+            out.extend_from_slice(&iv);
+            out.extend_from_slice(&ct);
+            out
+        };
+        let mut auth = vec![crate::svc_bridge::SVC_PKT_AUTHENTICATE];
+        auth.extend_from_slice(&svc_uuid);
+        auth.extend_from_slice(&svc_secret);
+        svc_sock.send(&seal_svc_c2s(&auth, 1)).await.unwrap();
+        let mut buf = [0u8; 2048];
+        let n = tokio::time::timeout(Duration::from_secs(2), svc_sock.recv(&mut buf))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(buf[0], crate::svc_bridge::SVC_MAGIC);
+        assert!(n > 15);
+
+        // 1) SVC -> Atom: Mic packet arrives sealed as Atom Audio
+        let opus_from_svc = b"hello-from-svc";
+        let mut mic = vec![crate::svc_bridge::SVC_PKT_MIC, opus_from_svc.len() as u8];
+        mic.extend_from_slice(opus_from_svc);
+        mic.extend_from_slice(&1i64.to_be_bytes());
+        mic.push(0);
+        svc_sock.send(&seal_svc_c2s(&mic, 2)).await.unwrap();
+
+        let pt = loop {
+            let n = tokio::time::timeout(Duration::from_secs(2), atom_sock.recv(&mut buf))
+                .await
+                .unwrap()
+                .unwrap();
+            if let Ok((_, PacketType::Audio)) = PacketHeader::peek_packet_type(&buf[..n]) {
+                let (_, _, pt) = PacketEnvelope::open(
+                    &MediaCipher::new(&svc_media, 0),
+                    Direction::Media,
+                    &buf[..n],
+                )
+                .unwrap();
+                break pt;
+            }
+        };
+        assert_eq!(pt, opus_from_svc);
+
+        // 2) Atom -> SVC: Atom Audio arrives encrypted as SVC PlayerSound
+        let opus_from_atom = b"hello-from-atom";
+        let ahdr = PacketHeader {
+            version: PROTOCOL_VERSION,
+            packet_type: PacketType::Audio,
+            flags: 0,
+            sender_id: 1,
+            seq: 1,
+            media_meta: MediaMeta::Audio(atom_protocol::AudioMeta {
+                codec: 0,
+                mode: atom_protocol::AudioMode::Normal,
+                vad_active: true,
+                timestamp_delta: 20,
+            }),
+        };
+        let apkt = PacketEnvelope::seal(
+            &MediaCipher::new(&atom_media, 0),
+            Direction::Media,
+            &ahdr,
+            2,
+            opus_from_atom,
+        )
+        .unwrap();
+        atom_sock.send(&apkt).await.unwrap();
+
+        let n = tokio::time::timeout(Duration::from_secs(2), svc_sock.recv(&mut buf))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(buf[0], crate::svc_bridge::SVC_MAGIC);
+        let enc_len = buf[1] as usize;
+        use aes_gcm::aead::Aead;
+        let iv: [u8; 12] = buf[2..14].try_into().unwrap();
+        let pt = svc_cipher
+            .decrypt(&aes_gcm::Nonce::from(iv), &buf[14..2 + enc_len])
+            .unwrap();
+        assert_eq!(pt[0], crate::svc_bridge::SVC_PKT_PLAYER_SOUND);
+        assert_eq!(&pt[17..33], &atom_uuid);
+        let olen = pt[33] as usize;
+        assert_eq!(&pt[34..34 + olen], opus_from_atom);
+        let _ = n;
+
+        sfu.shutdown();
+        let _ = task.await;
     }
 }
