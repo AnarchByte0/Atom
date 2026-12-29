@@ -440,6 +440,14 @@ pub extern "C" fn atom_video_set_hw_encode(enabled: u8) {
     });
 }
 
+/// Sets whether video encoding prefers AV1 (NVENC AV1 GPU -> rav1e CPU) over H.264.
+#[unsafe(no_mangle)]
+pub extern "C" fn atom_video_set_prefer_av1(enabled: u8) {
+    ffi_guard_void(|| {
+        atom_video::set_prefer_av1(enabled != 0);
+    });
+}
+
 /// Returns the detected hardware/software video backend ID (`HwVideoBackend as i32`).
 #[unsafe(no_mangle)]
 pub extern "C" fn atom_video_hw_backend() -> i32 {

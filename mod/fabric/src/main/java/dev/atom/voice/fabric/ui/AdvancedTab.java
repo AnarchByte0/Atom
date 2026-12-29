@@ -63,7 +63,7 @@ public final class AdvancedTab implements AtomTab {
                 })
                 .withEnabled(() -> mod.isRecording() || mod.isRecordingAllowed()));
 
-        // Row 2: Video encoder mode (Hardware GPU vs Software CPU) + optional 1-click migration
+        // Row 2: Video encoder mode (GPU HW vs CPU SW) + codec selector (H.264 vs AV1)
         Path gameDir = FabricLoader.getInstance().getGameDir();
         boolean hasSvc = AtomMigration.hasSvcConfig(gameDir);
         boolean hasPlasmo = AtomMigration.hasPlasmoConfig(gameDir);
@@ -75,18 +75,31 @@ public final class AdvancedTab implements AtomTab {
                 mod.client().nativeApi().videoSetHwEncode(cfg.hardwareVideoEncode);
             }
         };
+        Runnable toggleAv1 = () -> {
+            cfg.preferAv1 = !cfg.preferAv1;
+            mod.saveConfig();
+            if (mod.isNativeReady() && mod.client().nativeApi() != null) {
+                mod.client().nativeApi().videoSetPreferAv1(cfg.preferAv1);
+            }
+        };
+        ctx.addWidget().accept(AtomButton.toggleDot(x, row2Y, halfW, 20,
+                () -> cfg.hardwareVideoEncode ? I18n.tr("Кодер: GPU (HW)") : I18n.tr("Кодер: CPU (SW)"),
+                () -> cfg.hardwareVideoEncode, toggleHw));
+        ctx.addWidget().accept(AtomButton.toggleDot(x + halfW + gap, row2Y, w - halfW - gap, 20,
+                () -> cfg.preferAv1 ? I18n.tr("Кодек: AV1") : I18n.tr("Кодек: H.264"),
+                () -> cfg.preferAv1, toggleAv1));
+
+        // Optional Row 3: 1-click migration from SVC / Plasmo Voice
+        int row3Y = y + 54;
         if (hasSvc && hasPlasmo) {
-            ctx.addWidget().accept(AtomButton.toggleDot(x, row2Y, btnW, 20,
-                    () -> cfg.hardwareVideoEncode ? I18n.tr("Кодер: GPU (HW)") : I18n.tr("Кодер: CPU (SW)"),
-                    () -> cfg.hardwareVideoEncode, toggleHw));
-            ctx.addWidget().accept(AtomButton.textPill(x + btnW + gap, row2Y, btnW, 20,
+            ctx.addWidget().accept(AtomButton.textPill(x, row3Y, halfW, 20,
                     () -> I18n.tr("Імпорт із SVC"), false, () -> {
                         var res = mod.importFromSvc();
                         migrationFeedback = res.success()
                                 ? (I18n.tr("Імпортовано!") + " (SVC" + (res.importedVolumes() > 0 ? ", " + res.importedVolumes() : "") + ")")
                                 : I18n.tr("Конфіг не знайдено");
                     }));
-            ctx.addWidget().accept(AtomButton.textPill(x + (btnW + gap) * 2, row2Y, w - (btnW + gap) * 2, 20,
+            ctx.addWidget().accept(AtomButton.textPill(x + halfW + gap, row3Y, w - halfW - gap, 20,
                     () -> I18n.tr("Імпорт із Plasmo"), false, () -> {
                         var res = mod.importFromPlasmo();
                         migrationFeedback = res.success()
@@ -94,10 +107,7 @@ public final class AdvancedTab implements AtomTab {
                                 : I18n.tr("Конфіг не знайдено");
                     }));
         } else if (hasSvc) {
-            ctx.addWidget().accept(AtomButton.toggleDot(x, row2Y, halfW, 20,
-                    () -> cfg.hardwareVideoEncode ? I18n.tr("Кодер: GPU (HW)") : I18n.tr("Кодер: CPU (SW)"),
-                    () -> cfg.hardwareVideoEncode, toggleHw));
-            ctx.addWidget().accept(AtomButton.textPill(x + halfW + gap, row2Y, w - halfW - gap, 20,
+            ctx.addWidget().accept(AtomButton.textPill(x, row3Y, w, 20,
                     () -> I18n.tr("Імпорт із SVC"), false, () -> {
                         var res = mod.importFromSvc();
                         migrationFeedback = res.success()
@@ -105,28 +115,23 @@ public final class AdvancedTab implements AtomTab {
                                 : I18n.tr("Конфіг не знайдено");
                     }));
         } else if (hasPlasmo) {
-            ctx.addWidget().accept(AtomButton.toggleDot(x, row2Y, halfW, 20,
-                    () -> cfg.hardwareVideoEncode ? I18n.tr("Кодер: GPU (HW)") : I18n.tr("Кодер: CPU (SW)"),
-                    () -> cfg.hardwareVideoEncode, toggleHw));
-            ctx.addWidget().accept(AtomButton.textPill(x + halfW + gap, row2Y, w - halfW - gap, 20,
+            ctx.addWidget().accept(AtomButton.textPill(x, row3Y, w, 20,
                     () -> I18n.tr("Імпорт із Plasmo"), false, () -> {
                         var res = mod.importFromPlasmo();
                         migrationFeedback = res.success()
                                 ? (I18n.tr("Імпортовано!") + " (Plasmo)")
                                 : I18n.tr("Конфіг не знайдено");
                     }));
-        } else {
-            ctx.addWidget().accept(AtomButton.toggleDot(x, row2Y, w, 20,
-                    () -> cfg.hardwareVideoEncode ? I18n.tr("Кодер: GPU (HW)") : I18n.tr("Кодер: CPU (SW)"),
-                    () -> cfg.hardwareVideoEncode, toggleHw));
         }
     }
 
     @Override
     public void render(GuiGraphicsExtractor g, Font font, AtomFabricMod mod, int x, int y, int w, int h, int mouseX, int mouseY) {
         var hud = mod.client().hud;
-        int boxY = y + 56;
-        int boxH = 134;
+        Path gameDir = FabricLoader.getInstance().getGameDir();
+        boolean showMigration = AtomMigration.hasSvcConfig(gameDir) || AtomMigration.hasPlasmoConfig(gameDir);
+        int boxY = showMigration ? (y + 80) : (y + 56);
+        int boxH = showMigration ? 110 : 134;
         AtomUiDraw.drawMcSlot(g, x, boxY, w, boxH);
 
         int tx = x + 8;
@@ -176,7 +181,8 @@ public final class AdvancedTab implements AtomTab {
             case 9 -> "Linux VA-API";
             default -> "CompactYUV";
         };
-        g.text(font, AtomUiDraw.truncate(font, I18n.tr("Кодек відео: ") + hud.activeVideoCodec + " (" + hwLabel + ")", w - 16), tx, ty, AtomUiDraw.TEXT_MUTED, true);
+        String codecDisplay = mod.config().preferAv1 ? "AV1" : hud.activeVideoCodec;
+        g.text(font, AtomUiDraw.truncate(font, I18n.tr("Кодек відео: ") + codecDisplay + " (" + hwLabel + ")", w - 16), tx, ty, AtomUiDraw.TEXT_MUTED, true);
         ty += line;
 
         // Live UDP connection status

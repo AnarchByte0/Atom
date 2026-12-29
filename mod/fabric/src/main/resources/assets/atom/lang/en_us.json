@@ -213,5 +213,7 @@
     "Група":  "Group",
     "Група: —":  "Group: —",
     "Кодер: GPU (HW)": "Encoder: GPU (HW)",
-    "Кодер: CPU (SW)": "Encoder: CPU (SW)"
+    "Кодер: CPU (SW)": "Encoder: CPU (SW)",
+    "Кодек: AV1": "Codec: AV1",
+    "Кодек: H.264": "Codec: H.264"
 }

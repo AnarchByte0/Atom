@@ -26,7 +26,7 @@ pub mod vulkan_video;
 #[cfg(target_os = "windows")]
 mod win_shared_camera;
 
-pub use av1::{Av1Decoder, is_dav1d_available};
+pub use av1::{Av1Decoder, SoftwareAv1Encoder, is_dav1d_available};
 pub use camera::{CameraCapture, apply_rgba_face_mask, list_camera_devices, resize_rgba_cover};
 pub use codec::{
     CompactYuvCodec, EncodedFrame, OpenH264Codec, VideoCodec, detect_platform_codec_caps,
@@ -34,8 +34,8 @@ pub use codec::{
 };
 pub use fragment::{VideoFragment, VideoFragmenter, VideoReassembler};
 pub use hw_codec::{
-    HwVideoBackend, VideoCodecPipeline, detect_hw_backend, is_hw_encode_enabled,
-    rgba_to_abgr_in_place, set_hw_encode_enabled, yuv420_to_abgr_fast,
+    HwVideoBackend, VideoCodecPipeline, detect_hw_backend, is_hw_encode_enabled, is_prefer_av1,
+    rgba_to_abgr_in_place, set_hw_encode_enabled, set_prefer_av1, yuv420_to_abgr_fast,
 };
 pub use lipsync::{AvLipSync, LipSyncAction};
 pub use motion::DynamicFpsController;
