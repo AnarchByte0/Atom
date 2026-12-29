@@ -35,8 +35,11 @@ public final class AtomFabricServerPayloads {
         try {
             PayloadTypeRegistry.serverboundPlay().register(SvcRequestSecretPayload.TYPE, SvcRequestSecretPayload.CODEC);
             PayloadTypeRegistry.clientboundPlay().register(SvcSecretPayload.TYPE, SvcSecretPayload.CODEC);
+            PayloadTypeRegistry.clientboundPlay().register(SvcPlayerStatesPayload.TYPE, SvcPlayerStatesPayload.CODEC);
+            PayloadTypeRegistry.clientboundPlay().register(SvcPlayerStatePayload.TYPE, SvcPlayerStatePayload.CODEC);
+            PayloadTypeRegistry.serverboundPlay().register(SvcUpdateStatePayload.TYPE, SvcUpdateStatePayload.CODEC);
             svcBridgeRegistered = true;
-            System.out.println("[Atom Server] Built-in SVC 2.6.x voice bridge enabled on Atom SFU port");
+            System.out.println("[Atom Server] Built-in SVC 2.6.x voice bridge enabled on Atom SFU port (secret + states)");
         } catch (Throwable t) {
             svcBridgeRegistered = false;
             System.out.println("[Atom Server] SVC bridge skipped (channel already registered): " + t.getMessage());
@@ -54,7 +57,7 @@ public final class AtomFabricServerPayloads {
     }
 
     public record SvcSecretPayload(
-            byte[] secret, UUID connectionId, int serverPort, UUID playerUuid, byte codec, int mtuSize,
+            byte[] secret, int serverPort, UUID playerUuid, byte codec, int mtuSize,
             double voiceChatDistance, int keepAlive, boolean groupsEnabled, String voiceHost, boolean allowRecording
     ) implements CustomPacketPayload {
         public static final Type<SvcSecretPayload> TYPE =
@@ -62,9 +65,6 @@ public final class AtomFabricServerPayloads {
         public static final StreamCodec<RegistryFriendlyByteBuf, SvcSecretPayload> CODEC = StreamCodec.of(
                 (buf, p) -> {
                     buf.writeBytes(p.secret(), 0, 16);
-                    if (p.connectionId() != null) {
-                        buf.writeUUID(p.connectionId());
-                    }
                     buf.writeInt(p.serverPort());
                     buf.writeUUID(p.playerUuid());
                     buf.writeByte(p.codec());
@@ -78,9 +78,73 @@ public final class AtomFabricServerPayloads {
                 buf -> {
                     byte[] sec = new byte[16];
                     buf.readBytes(sec);
-                    return new SvcSecretPayload(sec, null, buf.readInt(), buf.readUUID(), buf.readByte(), buf.readInt(),
+                    return new SvcSecretPayload(sec, buf.readInt(), buf.readUUID(), buf.readByte(), buf.readInt(),
                             buf.readDouble(), buf.readInt(), buf.readBoolean(), buf.readUtf(32767), buf.readBoolean());
                 }
+        );
+        @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
+    }
+
+    public record SvcPlayerState(boolean disabled, boolean disconnected, UUID uuid, String name, UUID group) {
+        public static void write(RegistryFriendlyByteBuf buf, SvcPlayerState s) {
+            buf.writeBoolean(s.disabled());
+            buf.writeBoolean(s.disconnected());
+            buf.writeUUID(s.uuid());
+            buf.writeUtf(s.name() == null ? "" : s.name(), 32767);
+            buf.writeBoolean(s.group() != null);
+            if (s.group() != null) {
+                buf.writeUUID(s.group());
+            }
+        }
+
+        public static SvcPlayerState read(RegistryFriendlyByteBuf buf) {
+            boolean disabled = buf.readBoolean();
+            boolean disconnected = buf.readBoolean();
+            UUID uuid = buf.readUUID();
+            String name = buf.readUtf(32767);
+            UUID group = buf.readBoolean() ? buf.readUUID() : null;
+            return new SvcPlayerState(disabled, disconnected, uuid, name, group);
+        }
+    }
+
+    public record SvcPlayerStatesPayload(List<SvcPlayerState> states) implements CustomPacketPayload {
+        public static final Type<SvcPlayerStatesPayload> TYPE =
+                new Type<>(Identifier.fromNamespaceAndPath("voicechat", "states"));
+        public static final StreamCodec<RegistryFriendlyByteBuf, SvcPlayerStatesPayload> CODEC = StreamCodec.of(
+                (buf, p) -> {
+                    buf.writeInt(p.states().size());
+                    for (SvcPlayerState s : p.states()) {
+                        SvcPlayerState.write(buf, s);
+                    }
+                },
+                buf -> {
+                    int n = Math.min(Math.max(0, buf.readInt()), 2048);
+                    List<SvcPlayerState> list = new ArrayList<>(n);
+                    for (int i = 0; i < n; i++) {
+                        list.add(SvcPlayerState.read(buf));
+                    }
+                    return new SvcPlayerStatesPayload(list);
+                }
+        );
+        @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
+    }
+
+    public record SvcPlayerStatePayload(SvcPlayerState state) implements CustomPacketPayload {
+        public static final Type<SvcPlayerStatePayload> TYPE =
+                new Type<>(Identifier.fromNamespaceAndPath("voicechat", "state"));
+        public static final StreamCodec<RegistryFriendlyByteBuf, SvcPlayerStatePayload> CODEC = StreamCodec.of(
+                (buf, p) -> SvcPlayerState.write(buf, p.state()),
+                buf -> new SvcPlayerStatePayload(SvcPlayerState.read(buf))
+        );
+        @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
+    }
+
+    public record SvcUpdateStatePayload(boolean disabled) implements CustomPacketPayload {
+        public static final Type<SvcUpdateStatePayload> TYPE =
+                new Type<>(Identifier.fromNamespaceAndPath("voicechat", "update_state"));
+        public static final StreamCodec<RegistryFriendlyByteBuf, SvcUpdateStatePayload> CODEC = StreamCodec.of(
+                (buf, p) -> buf.writeBoolean(p.disabled()),
+                buf -> new SvcUpdateStatePayload(buf.readBoolean())
         );
         @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
     }

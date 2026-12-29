@@ -274,6 +274,17 @@ public final class AtomServerSessionManager {
         return !svcPeers.isEmpty();
     }
 
+    public record ConnectedPeerInfo(UUID uuid, String name, boolean muted) {}
+
+    /** Snapshot of all currently connected voice peers (Atom + SVC) for `voicechat:states`. */
+    public List<ConnectedPeerInfo> connectedPeersSnapshot() {
+        List<ConnectedPeerInfo> out = new ArrayList<>(sessions.size());
+        for (PeerSession ps : sessions.values()) {
+            out.add(new ConnectedPeerInfo(ps.uuid(), ps.name(), isMuted(ps.uuid())));
+        }
+        return out;
+    }
+
     private static byte[] uuidToBytes(UUID uuid) {
         java.nio.ByteBuffer ub = java.nio.ByteBuffer.allocate(16);
         ub.putLong(uuid.getMostSignificantBits());

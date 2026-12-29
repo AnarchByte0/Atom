@@ -374,6 +374,16 @@ public final class AtomNeoForgeScreen extends NeoMcCompat.NeoBaseScreen {
         y += gap;
 
         addRenderableWidget(Button.builder(
+                Component.literal("Disable All Video: " + (client.config().disableAllVideo ? "ON" : "OFF")),
+                btn -> {
+                    boolean next = !client.config().disableAllVideo;
+                    client.setAllVideoDisabled(next);
+                    btn.setMessage(Component.literal("Disable All Video: " + (next ? "ON" : "OFF")));
+                }
+        ).bounds(cx - bw / 2, y, bw, bh).build());
+        y += gap;
+
+        addRenderableWidget(Button.builder(
                 Component.literal("Mode: " + (client.config().hardwareVideoEncode ? "GPU (HW)" : "CPU (SW)")),
                 btn -> {
                     client.config().hardwareVideoEncode = !client.config().hardwareVideoEncode;

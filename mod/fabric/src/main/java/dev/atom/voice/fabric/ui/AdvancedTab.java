@@ -95,6 +95,7 @@ public final class AdvancedTab implements AtomTab {
         ctx.addWidget().accept(AtomButton.textPill(cx, row2Y, btnW, 20,
                 () -> (dd.isOpen(DD_MODE) ? "▴ " : "▾ ") + (cfg.hardwareVideoEncode ? "GPU (HW)" : "CPU (SW)"),
                 true, () -> {
+                    if (cfg.disableAllVideo) return;
                     List<AtomDropdown.Option> opts = List.of(
                             new AtomDropdown.Option("GPU (HW)", cfg.hardwareVideoEncode, () -> {
                                 cfg.hardwareVideoEncode = true;
@@ -116,14 +117,14 @@ public final class AdvancedTab implements AtomTab {
                             })
                     );
                     dd.toggle(DD_MODE, cx, row2Y + 22, btnW, ctx.screenW(), ctx.screenH(), opts);
-                }));
+                }).withEnabled(() -> !cfg.disableAllVideo));
 
         ctx.addWidget().accept(AtomButton.textPill(cx + btnW + gap, row2Y, btnW, 20,
                 () -> cfg.hardwareVideoEncode
                         ? ("Auto (" + activeCodecLabel(mod) + ")")
                         : ((dd.isOpen(DD_ENC) ? "▴ " : "▾ ") + (cfg.preferAv1 ? I18n.tr("Енкодер: AV1") : I18n.tr("Енкодер: H.264"))),
                 true, () -> {
-                    if (cfg.hardwareVideoEncode) return;
+                    if (cfg.disableAllVideo || cfg.hardwareVideoEncode) return;
                     List<AtomDropdown.Option> opts = List.of(
                             new AtomDropdown.Option("H.264", !cfg.preferAv1, () -> {
                                 cfg.preferAv1 = false;
@@ -143,14 +144,14 @@ public final class AdvancedTab implements AtomTab {
                             })
                     );
                     dd.toggle(DD_ENC, cx + btnW + gap, row2Y + 22, btnW, ctx.screenW(), ctx.screenH(), opts);
-                }).withEnabled(() -> !cfg.hardwareVideoEncode));
+                }).withEnabled(() -> !cfg.disableAllVideo && !cfg.hardwareVideoEncode));
 
         ctx.addWidget().accept(AtomButton.textPill(cx + (btnW + gap) * 2, row2Y, col3W, 20,
                 () -> cfg.hardwareVideoEncode
                         ? ("Auto (" + activeCodecLabel(mod) + ")")
                         : ((dd.isOpen(DD_DEC) ? "▴ " : "▾ ") + (cfg.preferAv1Decode ? I18n.tr("Декодер: AV1") : I18n.tr("Декодер: H.264"))),
                 true, () -> {
-                    if (cfg.hardwareVideoEncode) return;
+                    if (cfg.disableAllVideo || cfg.hardwareVideoEncode) return;
                     List<AtomDropdown.Option> opts = List.of(
                             new AtomDropdown.Option("AV1", cfg.preferAv1Decode, () -> {
                                 cfg.preferAv1Decode = true;
@@ -170,19 +171,23 @@ public final class AdvancedTab implements AtomTab {
                             })
                     );
                     dd.toggle(DD_DEC, cx + (btnW + gap) * 2, row2Y + 22, col3W, ctx.screenW(), ctx.screenH(), opts);
-                }).withEnabled(() -> !cfg.hardwareVideoEncode));
+                }).withEnabled(() -> !cfg.disableAllVideo && !cfg.hardwareVideoEncode));
 
-        // Optional Row 3: 1-click migration from SVC / Plasmo Voice
+        // Row 3: Full video disable toggle + optional 1-click migration from SVC / Plasmo Voice
         int row3Y = y + 62;
         if (hasSvc && hasPlasmo) {
-            ctx.addWidget().accept(AtomButton.textPill(cx, row3Y, halfW, 20,
+            ctx.addWidget().accept(AtomButton.toggleDot(cx, row3Y, btnW, 20,
+                    () -> I18n.tr("Вимкнути все відео"),
+                    () -> cfg.disableAllVideo,
+                    () -> { mod.setAllVideoDisabled(!cfg.disableAllVideo); ctx.rebuild().run(); }));
+            ctx.addWidget().accept(AtomButton.textPill(cx + btnW + gap, row3Y, btnW, 20,
                     () -> I18n.tr("Імпорт із SVC"), false, () -> {
                         var res = mod.importFromSvc();
                         migrationFeedback = res.success()
                                 ? (I18n.tr("Імпортовано!") + " (SVC" + (res.importedVolumes() > 0 ? ", " + res.importedVolumes() : "") + ")")
                                 : I18n.tr("Конфіг не знайдено");
                     }));
-            ctx.addWidget().accept(AtomButton.textPill(cx + halfW + gap, row3Y, cw - halfW - gap, 20,
+            ctx.addWidget().accept(AtomButton.textPill(cx + (btnW + gap) * 2, row3Y, col3W, 20,
                     () -> I18n.tr("Імпорт із Plasmo"), false, () -> {
                         var res = mod.importFromPlasmo();
                         migrationFeedback = res.success()
@@ -190,7 +195,11 @@ public final class AdvancedTab implements AtomTab {
                                 : I18n.tr("Конфіг не знайдено");
                     }));
         } else if (hasSvc) {
-            ctx.addWidget().accept(AtomButton.textPill(cx, row3Y, cw, 20,
+            ctx.addWidget().accept(AtomButton.toggleDot(cx, row3Y, halfW, 20,
+                    () -> I18n.tr("Вимкнути все відео"),
+                    () -> cfg.disableAllVideo,
+                    () -> { mod.setAllVideoDisabled(!cfg.disableAllVideo); ctx.rebuild().run(); }));
+            ctx.addWidget().accept(AtomButton.textPill(cx + halfW + gap, row3Y, cw - halfW - gap, 20,
                     () -> I18n.tr("Імпорт із SVC"), false, () -> {
                         var res = mod.importFromSvc();
                         migrationFeedback = res.success()
@@ -198,13 +207,22 @@ public final class AdvancedTab implements AtomTab {
                                 : I18n.tr("Конфіг не знайдено");
                     }));
         } else if (hasPlasmo) {
-            ctx.addWidget().accept(AtomButton.textPill(cx, row3Y, cw, 20,
+            ctx.addWidget().accept(AtomButton.toggleDot(cx, row3Y, halfW, 20,
+                    () -> I18n.tr("Вимкнути все відео"),
+                    () -> cfg.disableAllVideo,
+                    () -> { mod.setAllVideoDisabled(!cfg.disableAllVideo); ctx.rebuild().run(); }));
+            ctx.addWidget().accept(AtomButton.textPill(cx + halfW + gap, row3Y, cw - halfW - gap, 20,
                     () -> I18n.tr("Імпорт із Plasmo"), false, () -> {
                         var res = mod.importFromPlasmo();
                         migrationFeedback = res.success()
                                 ? (I18n.tr("Імпортовано!") + " (Plasmo)")
                                 : I18n.tr("Конфіг не знайдено");
                     }));
+        } else {
+            ctx.addWidget().accept(AtomButton.toggleDot(cx, row3Y, cw, 20,
+                    () -> I18n.tr("Вимкнути все відео"),
+                    () -> cfg.disableAllVideo,
+                    () -> { mod.setAllVideoDisabled(!cfg.disableAllVideo); ctx.rebuild().run(); }));
         }
     }
 
@@ -215,7 +233,7 @@ public final class AdvancedTab implements AtomTab {
         boolean showMigration = AtomMigration.hasSvcConfig(gameDir) || AtomMigration.hasPlasmoConfig(gameDir);
 
         // Card 1: Controls container
-        int card1H = showMigration ? 88 : 62;
+        int card1H = 88;
         AtomUiDraw.drawMcSlot(g, x, y + 2, w, card1H);
 
         // Card 2: Compact 2-column diagnostics (always fits cleanly above footer)
@@ -295,7 +313,10 @@ public final class AdvancedTab implements AtomTab {
                 : (mod.config().preferAv1 ? "AV1" : hud.activeVideoCodec);
         g.text(font, AtomUiDraw.truncate(font, I18n.tr("Трафік (RX / TX): ") + hud.rxBitrateKbps + " / " + hud.txBitrateKbps + I18n.tr(" кб/с"), halfW),
                 col1X, ty + 2, AtomUiDraw.TEXT_MUTED, true);
-        g.text(font, AtomUiDraw.truncate(font, codecDisplay + " (" + hwLabel + ")", halfW),
+        String videoStatusText = mod.config().disableAllVideo
+                ? I18n.tr("Вимкнено")
+                : (codecDisplay + " (" + hwLabel + ")");
+        g.text(font, AtomUiDraw.truncate(font, videoStatusText, halfW),
                 col2X, ty + 2, AtomUiDraw.TEXT_MUTED, true);
     }
 }

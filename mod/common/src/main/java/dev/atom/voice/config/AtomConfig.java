@@ -130,6 +130,7 @@ public final class AtomConfig {
     public String keyWhisper = "";
 
     // Head-video settings
+    public boolean disableAllVideo = false;
     public boolean videoEnabled = false;
     public VideoTrackMode videoTrackMode = VideoTrackMode.BILLBOARD;
     public VideoAspectRatio videoAspectRatio = VideoAspectRatio.RATIO_4_3;
@@ -263,6 +264,7 @@ public final class AtomConfig {
         pttHoldMs = 180;
         agcEnabled = false;
         denoiserMode = AtomHudState.DenoiserMode.RNNOISE;
+        disableAllVideo = false;
         videoEnabled = false;
         videoTrackMode = VideoTrackMode.BILLBOARD;
         videoAspectRatio = VideoAspectRatio.RATIO_4_3;
@@ -319,6 +321,7 @@ public final class AtomConfig {
             pushToTalk = Boolean.parseBoolean(p.getProperty("pushToTalk", String.valueOf(pushToTalk)));
             pttHoldMs = Math.max(0, Math.min(500, parseInt(p, "pttHoldMs", pttHoldMs)));
             agcEnabled = Boolean.parseBoolean(p.getProperty("agcEnabled", String.valueOf(agcEnabled)));
+            disableAllVideo = Boolean.parseBoolean(p.getProperty("disableAllVideo", String.valueOf(disableAllVideo)));
             videoEnabled = Boolean.parseBoolean(p.getProperty("videoEnabled", String.valueOf(videoEnabled)));
             videoOffsetX = parseFloat(p, "videoOffsetX", videoOffsetX);
             videoScale = parseFloat(p, "videoScale", videoScale);
@@ -424,6 +427,7 @@ public final class AtomConfig {
         p.setProperty("pttHoldMs", String.valueOf(pttHoldMs));
         p.setProperty("agcEnabled", String.valueOf(agcEnabled));
         p.setProperty("denoiserMode", denoiserMode.name());
+        p.setProperty("disableAllVideo", String.valueOf(disableAllVideo));
         p.setProperty("videoEnabled", String.valueOf(videoEnabled));
         p.setProperty("videoTrackMode", videoTrackMode.name());
         p.setProperty("videoAspectRatio", videoAspectRatio.name());

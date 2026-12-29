@@ -96,6 +96,12 @@ public final class RemoteVideoManager {
         senderByUuid.put(uuid, senderId);
     }
 
+    public void clearAllVideo(AtomNative api) {
+        for (Integer id : peersBySender.keySet().toArray(new Integer[0])) {
+            clearPeerVideo(api, id);
+        }
+    }
+
     public void clearPeerVideo(AtomNative api, int senderId) {
         if (api != null) {
             try { api.videoRemoveDecoder(senderId); } catch (Throwable ignored) {}

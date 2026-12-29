@@ -11,8 +11,12 @@ import dev.atom.voice.server.fabric.AtomFabricServerPayloads.GroupActionPayload;
 import dev.atom.voice.server.fabric.AtomFabricServerPayloads.GroupSyncPayload;
 import dev.atom.voice.server.fabric.AtomFabricServerPayloads.PeerKeyPayload;
 import dev.atom.voice.server.fabric.AtomFabricServerPayloads.SessionInitPayload;
+import dev.atom.voice.server.fabric.AtomFabricServerPayloads.SvcPlayerState;
+import dev.atom.voice.server.fabric.AtomFabricServerPayloads.SvcPlayerStatePayload;
+import dev.atom.voice.server.fabric.AtomFabricServerPayloads.SvcPlayerStatesPayload;
 import dev.atom.voice.server.fabric.AtomFabricServerPayloads.SvcRequestSecretPayload;
 import dev.atom.voice.server.fabric.AtomFabricServerPayloads.SvcSecretPayload;
+import dev.atom.voice.server.fabric.AtomFabricServerPayloads.SvcUpdateStatePayload;
 import net.fabricmc.api.ModInitializer;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
@@ -152,6 +156,12 @@ public final class AtomFabricServerMod implements ModInitializer {
                 MinecraftServer server = context.server();
                 server.execute(() -> handleSvcRequestSecret(server, player, payload));
             });
+            ServerPlayNetworking.registerGlobalReceiver(SvcUpdateStatePayload.TYPE, (payload, context) -> {
+                ServerPlayer player = context.player();
+                MinecraftServer server = context.server();
+                server.execute(() -> broadcastSvcState(server,
+                        new SvcPlayerState(payload.disabled(), false, player.getUUID(), player.getName().getString(), null)));
+            });
         }
 
         ServerPlayNetworking.registerGlobalReceiver(GroupActionPayload.TYPE, (payload, context) -> {
@@ -178,6 +188,9 @@ public final class AtomFabricServerMod implements ModInitializer {
                     if (!p.getUUID().equals(uuid) && ServerPlayNetworking.canSend(p, PeerKeyPayload.TYPE)) {
                         ServerPlayNetworking.send(p, pkt);
                     }
+                }
+                if (AtomFabricServerPayloads.isSvcBridgeRegistered()) {
+                    broadcastSvcState(server, new SvcPlayerState(false, true, uuid, handler.player.getName().getString(), null));
                 }
             }
             broadcastGroups(server);
@@ -212,6 +225,9 @@ public final class AtomFabricServerMod implements ModInitializer {
         if (ServerPlayNetworking.canSend(player, GroupSyncPayload.TYPE)) {
             ServerPlayNetworking.send(player, GroupSyncPayload.fromCore(res.groupsForJoiner()));
         }
+        if (AtomFabricServerPayloads.isSvcBridgeRegistered()) {
+            broadcastSvcState(server, new SvcPlayerState(sessions.isMuted(uuid), false, uuid, player.getName().getString(), null));
+        }
     }
 
     private void handleSvcRequestSecret(MinecraftServer server, ServerPlayer player, SvcRequestSecretPayload req) {
@@ -220,15 +236,33 @@ public final class AtomFabricServerMod implements ModInitializer {
         var res = sessions.onSvcRequestSecret(uuid, player.getName().getString(), req.compatibilityVersion());
         if (res == null) return;
         if (ServerPlayNetworking.canSend(player, SvcSecretPayload.TYPE)) {
-            UUID connId = req.compatibilityVersion() >= 19 ? uuid : null;
             ServerPlayNetworking.send(player, new SvcSecretPayload(
-                    res.secret(), connId, res.udpPort(), uuid, (byte) 0, 1024,
+                    res.secret(), res.udpPort(), uuid, (byte) 0, 1024,
                     res.maxVoiceDistance(), 1000, false, res.udpHost() == null ? "" : res.udpHost(), res.allowRecording()));
         }
+        if (ServerPlayNetworking.canSend(player, SvcPlayerStatesPayload.TYPE)) {
+            var snap = sessions.connectedPeersSnapshot();
+            var states = new java.util.ArrayList<SvcPlayerState>(snap.size());
+            for (var info : snap) {
+                states.add(new SvcPlayerState(info.muted(), false, info.uuid(), info.name(), null));
+            }
+            ServerPlayNetworking.send(player, new SvcPlayerStatesPayload(states));
+        }
+        broadcastSvcState(server, new SvcPlayerState(sessions.isMuted(uuid), false, uuid, player.getName().getString(), null));
         PeerKeyPayload announce = PeerKeyPayload.fromCore(res.announceToAtomPeers());
         for (ServerPlayer other : server.getPlayerList().getPlayers()) {
             if (!other.getUUID().equals(uuid) && ServerPlayNetworking.canSend(other, PeerKeyPayload.TYPE)) {
                 ServerPlayNetworking.send(other, announce);
+            }
+        }
+    }
+
+    private void broadcastSvcState(MinecraftServer server, SvcPlayerState state) {
+        if (!AtomFabricServerPayloads.isSvcBridgeRegistered()) return;
+        SvcPlayerStatePayload pkt = new SvcPlayerStatePayload(state);
+        for (ServerPlayer p : server.getPlayerList().getPlayers()) {
+            if (ServerPlayNetworking.canSend(p, SvcPlayerStatePayload.TYPE)) {
+                ServerPlayNetworking.send(p, pkt);
             }
         }
     }

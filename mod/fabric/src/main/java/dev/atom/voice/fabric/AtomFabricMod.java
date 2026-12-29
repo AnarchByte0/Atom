@@ -525,6 +525,7 @@ public final class AtomFabricMod implements ClientModInitializer {
     }
 
     public boolean isVideoSupportedOnServer() {
+        if (config.disableAllVideo) return false;
         if (client == null) return true;
         String proto = client.hud.activeProtocol;
         if ("SVC".equals(proto) || "PLASMO".equals(proto)) return false;
@@ -694,7 +695,19 @@ public final class AtomFabricMod implements ClientModInitializer {
         } catch (Throwable ignored) {}
     }
 
+    public void setAllVideoDisabled(boolean disabled) {
+        config.disableAllVideo = disabled;
+        if (disabled) {
+            setCameraEnabled(false);
+            remoteVideo.clearAllVideo(client != null ? client.nativeApi() : null);
+        }
+        saveConfig();
+    }
+
     public void setCameraEnabled(boolean enabled) {
+        if (enabled && config.disableAllVideo) {
+            enabled = false;
+        }
         config.videoEnabled = enabled;
         client.hud.cameraEnabled = enabled;
         if (enabled) lastVideoTxMs = System.currentTimeMillis();
@@ -1943,6 +1956,7 @@ public final class AtomFabricMod implements ClientModInitializer {
             for (int i = 0; i < 4; i++) {
                 AtomNative.PolledVideo v = api.clientPollVideoFrame(udpClientHandle, 65536);
                 if (v == null) break;
+                if (config.disableAllVideo) continue;
                 UUID peerUuid = remoteVideo.uuidForSender(v.senderId());
                 if (peerUuid != null && config.hiddenVideoPlayers.contains(peerUuid)) continue;
                 int decodeResult = remoteVideo.onEncodedFrame(api, v.senderId(), v.payload());
@@ -2189,8 +2203,8 @@ public final class AtomFabricMod implements ClientModInitializer {
                 peerRoom = cache.reverb;
             }
 
-            int screenPx = sp.screenPx();
-            int visFlags = config.hiddenVideoPlayers.contains(p.getUUID()) ? 1 : 0;
+            int screenPx = config.disableAllVideo ? 0 : sp.screenPx();
+            int visFlags = (config.disableAllVideo || config.hiddenVideoPlayers.contains(p.getUUID())) ? 1 : 0;
 
             try {
                 cachedOcclusionByPeer.put(senderId, occlusion);

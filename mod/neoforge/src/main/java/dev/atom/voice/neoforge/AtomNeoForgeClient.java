@@ -101,6 +101,9 @@ public final class AtomNeoForgeClient {
         this.config.load(this.configFile);
         this.core = new AtomClientCore(gameDir);
         this.core.hud.denoiserMode = this.config.denoiserMode;
+        if (this.config.disableAllVideo) {
+            this.config.videoEnabled = false;
+        }
         this.core.hud.cameraEnabled = this.config.videoEnabled;
         try {
             core.initLocalOrDownload();
@@ -473,7 +476,25 @@ public final class AtomNeoForgeClient {
         syncLoopbackParams();
     }
 
+    public void setAllVideoDisabled(boolean disabled) {
+        config.disableAllVideo = disabled;
+        if (disabled) {
+            config.videoEnabled = false;
+            core.hud.cameraEnabled = false;
+            stopWebcam();
+            remoteVideo.clear();
+        }
+        config.save(configFile);
+    }
+
     public void toggleCamera() {
+        if (config.disableAllVideo) {
+            config.videoEnabled = false;
+            core.hud.cameraEnabled = false;
+            stopWebcam();
+            config.save(configFile);
+            return;
+        }
         config.videoEnabled = !config.videoEnabled;
         core.hud.cameraEnabled = config.videoEnabled;
         if (config.videoEnabled) {
@@ -660,7 +681,7 @@ public final class AtomNeoForgeClient {
         }
 
         // 1b) Capture & transmit webcam frame on Atom servers when camera is active
-        if (config.videoEnabled && !cameraHandle.equals(MemorySegment.NULL) && (tickCounter % Math.max(1, 20 / Math.max(1, config.videoMaxFps)) == 0)) {
+        if (!config.disableAllVideo && config.videoEnabled && !cameraHandle.equals(MemorySegment.NULL) && (tickCounter % Math.max(1, 20 / Math.max(1, config.videoMaxFps)) == 0)) {
             try {
                 if (!api.clientIsVideoPaused(udpClient)) {
                     int n = api.cameraPollFrame(cameraHandle, lastCamSeq, camOutW, camOutH, camOutSeq, camRgbaScratch, 192L * 144L * 4L);
@@ -709,7 +730,7 @@ public final class AtomNeoForgeClient {
         }
 
         // 2b) Decode incoming remote peer webcam frames into off-heap ABGR cache
-        if (config.videoEnabled) {
+        if (!config.disableAllVideo && config.videoEnabled) {
             remoteVideo.pollIncomingFrames(api, udpClient);
         }
 
@@ -760,7 +781,9 @@ public final class AtomNeoForgeClient {
                     int maxDistMm = config.sendDistanceData
                             ? (int) Math.min(Integer.MAX_VALUE, Math.round(maxDist * 1000.0))
                             : 0;
-                    api.clientSendVisibility(udpClient, peerId, res.screenPx(), 0, 0, distMm, maxDistMm);
+                    int screenPx = config.disableAllVideo ? 0 : res.screenPx();
+                    int visFlags = config.disableAllVideo ? 1 : 0;
+                    api.clientSendVisibility(udpClient, peerId, screenPx, 0, visFlags, distMm, maxDistMm);
                 }
             } catch (Throwable ignored) {}
         }
