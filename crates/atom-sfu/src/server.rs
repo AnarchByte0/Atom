@@ -716,9 +716,12 @@ impl SfuServer {
                 return;
             };
 
-            viewer.visibility.clear();
-            for e in update.entries {
-                viewer.visibility.insert(e.player_id, e);
+            if update.entries.is_empty() {
+                viewer.visibility.clear();
+            } else {
+                for e in update.entries {
+                    viewer.visibility.insert(e.player_id, e);
+                }
             }
 
             // Re-evaluate PAUSE_VIDEO / RESUME_VIDEO & dynamic SET_CODEC for every sender

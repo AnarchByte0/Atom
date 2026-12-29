@@ -116,6 +116,10 @@ public final class WebcamTextureManager {
     }
 
     public boolean tickUpload(AtomNative api, int maxFps) {
+        return tickUpload(api, maxFps, true);
+    }
+
+    public boolean tickUpload(AtomNative api, int maxFps, boolean uploadGpuTexture) {
         if (!running || cameraHandle.equals(MemorySegment.NULL) || api == null) return false;
         long now = System.currentTimeMillis();
         if (!hasLiveFrame && startedAtMs > 0L && (now - startedAtMs) >= 3000L) {
@@ -140,20 +144,22 @@ public final class WebcamTextureManager {
             this.lastFrameH = h;
             this.lastFrameBytes = w * h * 4;
 
-            ensureTexture(w, h);
-            NativeImage img = dynamicTexture.pixels();
-            if (img == null) return false;
+            if (uploadGpuTexture) {
+                ensureTexture(w, h);
+                NativeImage img = dynamicTexture.pixels();
+                if (img == null) return false;
 
-            if (!McCompat.copyAbgrToNativeImage(img, rgbaBuf, w * h * 4)) {
-                long off = 0L;
-                for (int y = 0; y < h; y++) {
-                    for (int x = 0; x < w; x++) {
-                        img.setPixelABGR(x, y, rgbaBuf.get(ValueLayout.JAVA_INT_UNALIGNED, off));
-                        off += 4L;
+                if (!McCompat.copyAbgrToNativeImage(img, rgbaBuf, w * h * 4)) {
+                    long off = 0L;
+                    for (int y = 0; y < h; y++) {
+                        for (int x = 0; x < w; x++) {
+                            img.setPixelABGR(x, y, rgbaBuf.get(ValueLayout.JAVA_INT_UNALIGNED, off));
+                            off += 4L;
+                        }
                     }
                 }
+                dynamicTexture.upload();
             }
-            dynamicTexture.upload();
             this.hasLiveFrame = true;
 
             fpsFramesInWindow++;

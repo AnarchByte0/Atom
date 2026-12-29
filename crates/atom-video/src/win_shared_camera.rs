@@ -430,7 +430,9 @@ pub(crate) fn run_shared_camera_loop(
 
         if let Some(ref active) = session {
             let arrived = active.frame_ready.swap(false, Ordering::AcqRel);
-            if arrived || last_frame_at.elapsed() >= Duration::from_millis(33) {
+            if last_frame_at.elapsed() >= Duration::from_millis(30)
+                && (arrived || last_frame_at.elapsed() >= Duration::from_millis(33))
+            {
                 match active.reader.TryAcquireLatestFrame() {
                     Ok(frame_ref) => {
                         if let Ok(video_frame) = frame_ref.VideoMediaFrame() {
@@ -512,7 +514,7 @@ pub(crate) fn run_shared_camera_loop(
             }
         }
 
-        thread::sleep(Duration::from_millis(if got_frame { 16 } else { 10 }));
+        thread::sleep(Duration::from_millis(if got_frame { 33 } else { 10 }));
     }
 
     if let Some(old) = session.take() {

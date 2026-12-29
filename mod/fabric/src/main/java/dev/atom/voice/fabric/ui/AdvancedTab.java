@@ -110,7 +110,7 @@ public final class AdvancedTab implements AtomTab {
 
         ctx.addWidget().accept(AtomButton.textPill(cx + btnW + gap, row2Y, btnW, 20,
                 () -> cfg.hardwareVideoEncode
-                        ? ("Auto (" + (hwHasAv1Encode ? "AV1" : "H.264") + ")")
+                        ? ("Auto (" + (cfg.preferAv1 && hwHasAv1Encode ? "AV1" : "H.264") + ")")
                         : ((dd.isOpen(DD_ENC) ? "▴ " : "▾ ") + (cfg.preferAv1 ? I18n.tr("Енкодер: AV1") : I18n.tr("Енкодер: H.264"))),
                 true, () -> {
                     if (cfg.hardwareVideoEncode) return;
@@ -284,7 +284,7 @@ public final class AdvancedTab implements AtomTab {
                 && mod.client().nativeApi() != null
                 && mod.client().nativeApi().videoHwHasAv1Encode();
         String codecDisplay = mod.config().hardwareVideoEncode
-                ? (hwHasAv1Encode ? "AV1" : hud.activeVideoCodec)
+                ? (mod.config().preferAv1 && hwHasAv1Encode ? "AV1" : hud.activeVideoCodec)
                 : (mod.config().preferAv1 ? "AV1" : hud.activeVideoCodec);
         g.text(font, AtomUiDraw.truncate(font, I18n.tr("Трафік (RX / TX): ") + hud.rxBitrateKbps + " / " + hud.txBitrateKbps + I18n.tr(" кб/с"), halfW),
                 col1X, ty + 2, AtomUiDraw.TEXT_MUTED, true);

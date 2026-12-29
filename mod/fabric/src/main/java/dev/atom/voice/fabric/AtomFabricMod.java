@@ -336,7 +336,9 @@ public final class AtomFabricMod implements ClientModInitializer {
                     micMonitorAutoInitTried = true;
                     ensureMicMonitorRunning();
                 }
-                boolean newCamFrame = webcam.tickUpload(client.nativeApi(), config.videoMaxFps);
+                boolean needSelfTexture = (mc.gui.screen() instanceof AtomScreen)
+                        || (mc.player != null && config.showOwnVideoInThirdPerson && !mc.options.getCameraType().isFirstPerson());
+                boolean newCamFrame = webcam.tickUpload(client.nativeApi(), config.videoMaxFps, needSelfTexture);
                 tickMultiplayer(mc, newCamFrame);
             }
             if (mc.player == null) {

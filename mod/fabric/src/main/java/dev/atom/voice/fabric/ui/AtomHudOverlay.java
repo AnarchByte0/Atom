@@ -441,7 +441,7 @@ public final class AtomHudOverlay {
             GuiGraphicsExtractor g, int x, int y, int w, int h, int rgb, int peakAlpha, float edgeFloor, float power
     ) {
         if (peakAlpha <= 0 || w <= 0 || h <= 0) return;
-        int segs = Math.min(w, 64);
+        int segs = Math.min(w, 12);
         for (int i = 0; i < segs; i++) {
             int sx = x + (i * w) / segs;
             int ex = x + ((i + 1) * w) / segs;
@@ -461,14 +461,17 @@ public final class AtomHudOverlay {
             int rgb, int peakAlpha, float edgeFloor, float power
     ) {
         if (peakAlpha <= 0 || barW <= 0 || sliceW <= 0) return;
-        for (int px = sliceX; px < sliceX + sliceW; px++) {
-            float norm = ((px - barX + 0.5f) / barW) * 2.0f - 1.0f;
+        int segs = Math.min(sliceW, 4);
+        for (int i = 0; i < segs; i++) {
+            int sx = sliceX + (i * sliceW) / segs;
+            int ex = sliceX + ((i + 1) * sliceW) / segs;
+            float norm = (((sx + ex) * 0.5f - barX) / barW) * 2.0f - 1.0f;
             float center = Math.max(0.0f, 1.0f - norm * norm);
             float shaped = (float) Math.pow(center, power);
             float weight = edgeFloor + (1.0f - edgeFloor) * shaped;
             int a = Math.max(0, Math.min(255, Math.round(peakAlpha * weight)));
-            if (a > 0) {
-                g.fill(px, y, px + 1, y + 1, (a << 24) | (rgb & 0x00FFFFFF));
+            if (a > 0 && ex > sx) {
+                g.fill(sx, y, ex, y + 1, (a << 24) | (rgb & 0x00FFFFFF));
             }
         }
     }
