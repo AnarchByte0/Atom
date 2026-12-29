@@ -101,9 +101,25 @@ async fn sfu_audio_fanout_visibility_and_codec_negotiation() {
     c1.send(&audio_pkt).await.unwrap();
 
     let mut buf = [0u8; MAX_UDP_PAYLOAD];
-    let n = recv_with_timeout(&c2, &mut buf).await.expect("peer 2 should receive audio");
-    let (_, _, pt) = PacketEnvelope::open(&mc1, Direction::Media, &buf[..n]).unwrap();
-    assert_eq!(pt, b"hello-atom-voice");
+    // The SFU may deliver periodic PauseVideo confirmations (from the step-1
+    // keepalives) ahead of the audio packet; skip non-audio datagrams.
+    let mut audio_pt = None;
+    for _ in 0..6 {
+        let Some(n) = recv_with_timeout(&c2, &mut buf).await else {
+            break;
+        };
+        let Ok((_, pkt_type)) = PacketHeader::peek_packet_type(&buf[..n]) else {
+            continue;
+        };
+        if pkt_type != PacketType::Audio {
+            continue;
+        }
+        if let Ok((_, _, pt)) = PacketEnvelope::open(&mc1, Direction::Media, &buf[..n]) {
+            audio_pt = Some(pt);
+            break;
+        }
+    }
+    assert_eq!(audio_pt.as_deref(), Some(b"hello-atom-voice".as_slice()));
 
     // 3. Peer 2 sees Peer 1 -> SFU should send SET_CODEC(AV1), RESUME_VIDEO and a
     //    guaranteed REQUEST_KEYFRAME to Peer 1

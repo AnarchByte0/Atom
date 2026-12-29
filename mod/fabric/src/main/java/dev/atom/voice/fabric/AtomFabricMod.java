@@ -134,6 +134,9 @@ public final class AtomFabricMod implements ClientModInitializer {
     private boolean lastHwDisabledState = false;
     private long videoPauseTransitions = 0L;
     private long hwDisabledTransitions = 0L;
+    // TX-stuck diagnostics: last time an encoded webcam frame was actually sent.
+    private volatile long lastVideoTxMs = System.currentTimeMillis();
+    private volatile long lastVideoDiagLogMs = 0L;
     private final InWorldScreenRenderer inWorldScreens = new InWorldScreenRenderer();
     private final SoundPhysicsBridge soundPhysics = new SoundPhysicsBridge();
     private final Arena netArena = Arena.ofShared();
@@ -693,6 +696,7 @@ public final class AtomFabricMod implements ClientModInitializer {
     public void setCameraEnabled(boolean enabled) {
         config.videoEnabled = enabled;
         client.hud.cameraEnabled = enabled;
+        if (enabled) lastVideoTxMs = System.currentTimeMillis();
         if (enabled && nativeReady && client.nativeApi() != null) {
             if (!startWebcamSafely()) {
                 lastError = webcam.statusText();
@@ -1780,6 +1784,27 @@ public final class AtomFabricMod implements ClientModInitializer {
             }
         } catch (Throwable ignored) {}
 
+        // TX-stuck diagnostic: at most once per 10 s, only when the camera is on
+        // and no encoded frame reached the SFU for >5 s.
+        if (isCameraEnabled() && !udpClientHandle.equals(MemorySegment.NULL)) {
+            long diagNow = System.currentTimeMillis();
+            if (diagNow - lastVideoDiagLogMs >= 10_000L) {
+                lastVideoDiagLogMs = diagNow;
+                if (diagNow - lastVideoTxMs >= 5_000L) {
+                    int mode = 0;
+                    try {
+                        mode = api.clientTargetVideoMode(udpClientHandle);
+                    } catch (Throwable ignored) {}
+                    System.out.println("[Atom] Video TX stuck? paused=" + lastVideoPausedState
+                            + ", camLive=" + webcam.isLive()
+                            + ", fps=" + webcam.liveFps()
+                            + ", mode=" + mode
+                            + ", hwDisabled=" + lastHwDisabledState
+                            + ", sinceTxMs=" + (diagNow - lastVideoTxMs));
+                }
+            }
+        }
+
         // 1) Drain outgoing mic audio frames when speaking
         if (!loopbackHandle.equals(MemorySegment.NULL)) {
             try {
@@ -1802,6 +1827,7 @@ public final class AtomFabricMod implements ClientModInitializer {
                 EncodedWebcamFrame done = pendingEncodedFrame;
                 if (done != null) {
                     pendingEncodedFrame = null;
+                    lastVideoTxMs = System.currentTimeMillis();
                     if (done.low() != null && done.low().length > 0) {
                         MemorySegment.copy(done.low(), 0, txVideoScratch, ValueLayout.JAVA_BYTE, 0L, done.low().length);
                         api.clientSendVideoFrame(

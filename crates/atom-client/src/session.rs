@@ -1,10 +1,11 @@
 use atom_protocol::{
     AudioMeta, AudioMode, CoalescedBatch, Direction, MAX_UDP_PAYLOAD, MediaCipher, MediaMeta,
     PROTOCOL_VERSION, PacketEnvelope, PacketHeader, PacketType, ReplayWindow, SpatialLayer,
-    StreamControl, StreamControlOpcode, StreamType, TemporalLayer, VideoCodecId, VisibilityEntry,
-    VisibilityUpdate,
+    StreamControl, StreamControlOpcode, StreamType, TemporalLayer, VideoCodecId, VideoMeta,
+    VisibilityEntry, VisibilityUpdate,
 };
-use atom_video::{EncodedFrame, VideoFragmenter, VideoReassembler};
+use atom_video::VideoReassembler;
+use atom_video::fragment::{MAX_FRAGS_PER_FRAME, MAX_VIDEO_FRAG_PAYLOAD};
 use parking_lot::Mutex;
 use rtrb::{Consumer, Producer, RingBuffer};
 use rustc_hash::FxHashMap;
@@ -81,6 +82,12 @@ struct TelemetryCounters {
     pli_target: AtomicU32,
     /// Elapsed ms (client start base) of the last PLI sent by the RX thread.
     pli_last_ms: AtomicU64,
+    /// Elapsed ms when PauseVideo was last received (0 = not paused). Refreshed by
+    /// every PauseVideo (the SFU re-confirms state every ~2 s) so the watchdog in
+    /// is_video_paused can tell a lost Resume from a legitimate pause.
+    video_paused_since_ms: AtomicU64,
+    /// Elapsed ms of the last pause-transition log line (5 s rate limit).
+    pause_log_ms: AtomicU64,
 }
 
 struct PeerCrypto {
@@ -105,7 +112,7 @@ pub struct AtomClient {
     /// Control sequence and the AEAD nonce are shared with the RX thread (PLI sends).
     control_seq: Arc<AtomicU32>,
     nonce: Arc<AtomicU64>,
-    fragmenter: VideoFragmenter,
+    video_frame_id: u8,
     peer_keys: Arc<Mutex<FxHashMap<u16, PeerCrypto>>>,
     rx_audio_consumer: Consumer<ReceivedAudio>,
     rx_video_consumer: Consumer<ReceivedVideo>,
@@ -178,7 +185,7 @@ impl AtomClient {
             video_seq: 1,
             control_seq,
             nonce,
-            fragmenter: VideoFragmenter::new(),
+            video_frame_id: 0,
             peer_keys,
             rx_audio_consumer,
             rx_video_consumer,
@@ -328,10 +335,6 @@ impl AtomClient {
             nonce,
             &update.encode(),
         )?;
-        let sent_ms = self.start_instant.elapsed().as_millis() as u64;
-        self.stats
-            .last_keepalive_sent_ms
-            .store(sent_ms, Ordering::Relaxed);
         self.stats
             .tx_bytes_window
             .fetch_add(pkt.len() as u64, Ordering::Relaxed);
@@ -405,19 +408,39 @@ impl AtomClient {
         timestamp_us: u32,
         data: Vec<u8>,
     ) -> Result<(), ClientError> {
-        let frame = EncodedFrame {
-            codec,
-            spatial_layer,
-            temporal_layer,
-            is_keyframe,
-            timestamp_us,
-            data,
-        };
+        let total_len = 4usize.saturating_add(data.len());
+        let max_frame_bytes = MAX_FRAGS_PER_FRAME * MAX_VIDEO_FRAG_PAYLOAD;
+        if total_len > max_frame_bytes {
+            return Err(ClientError::Video(atom_video::VideoError::FrameTooLarge {
+                got: total_len,
+                max: max_frame_bytes,
+            }));
+        }
         self.stats
             .active_video_codec
             .store(codec as u8, Ordering::Relaxed);
-        let frags = self.fragmenter.fragment(&frame, StreamType::VideoHead)?;
-        for frag in frags {
+
+        let frag_cnt = total_len.div_ceil(MAX_VIDEO_FRAG_PAYLOAD).max(1) as u8;
+        let frame_id = self.video_frame_id;
+        self.video_frame_id = self.video_frame_id.wrapping_add(1);
+        let ts_bytes = timestamp_us.to_be_bytes();
+        let mut frag_buf = [0u8; MAX_VIDEO_FRAG_PAYLOAD];
+
+        for idx in 0..frag_cnt {
+            let chunk_start = idx as usize * MAX_VIDEO_FRAG_PAYLOAD;
+            let chunk_end = (chunk_start + MAX_VIDEO_FRAG_PAYLOAD).min(total_len);
+            let frag_len = chunk_end - chunk_start;
+            let frag_slice = if idx == 0 {
+                frag_buf[..4].copy_from_slice(&ts_bytes);
+                let data_take = frag_len - 4;
+                frag_buf[4..4 + data_take].copy_from_slice(&data[..data_take]);
+                &frag_buf[..frag_len]
+            } else {
+                let d_start = chunk_start - 4;
+                let d_end = chunk_end - 4;
+                &data[d_start..d_end]
+            };
+
             let seq = self.next_video_seq();
             let nonce = self.next_nonce();
             let hdr = PacketHeader {
@@ -426,14 +449,23 @@ impl AtomClient {
                 flags: 0,
                 sender_id: self.sender_id,
                 seq,
-                media_meta: MediaMeta::Video(frag.meta),
+                media_meta: MediaMeta::Video(VideoMeta {
+                    stream_type: StreamType::VideoHead,
+                    codec,
+                    spatial_layer,
+                    temporal_layer,
+                    is_keyframe,
+                    frame_id,
+                    frag_idx: idx,
+                    frag_cnt,
+                }),
             };
             let pkt = PacketEnvelope::seal(
                 &self.media_cipher,
                 Direction::Media,
                 &hdr,
                 nonce,
-                &frag.payload,
+                frag_slice,
             )?;
             self.stats
                 .tx_bytes_window
@@ -452,7 +484,32 @@ impl AtomClient {
     }
 
     pub fn is_video_paused(&self) -> bool {
-        self.stats.video_paused.load(Ordering::Relaxed)
+        if !self.stats.video_paused.load(Ordering::Relaxed) {
+            return false;
+        }
+        let since_ms = self.stats.video_paused_since_ms.load(Ordering::Relaxed);
+        let now_ms = self.start_instant.elapsed().as_millis() as u64;
+        // Watchdog: PauseVideo has not been refreshed for >5 s although the SFU
+        // re-confirms state every ~2 s, so a ResumeVideo packet was almost
+        // certainly lost. Never block the webcam forever on one lost packet.
+        if since_ms > 0
+            && now_ms.saturating_sub(since_ms) > 5000
+            && self
+                .stats
+                .video_paused
+                .compare_exchange(true, false, Ordering::Relaxed, Ordering::Relaxed)
+                .is_ok()
+        {
+            self.stats.video_paused_since_ms.store(0, Ordering::Relaxed);
+            self.stats.keyframe_requested.store(true, Ordering::Relaxed);
+            let last_log = self.stats.pause_log_ms.load(Ordering::Relaxed);
+            if now_ms.saturating_sub(last_log) >= 5000 {
+                self.stats.pause_log_ms.store(now_ms, Ordering::Relaxed);
+                eprintln!("[AtomClient] video_paused watchdog: auto-resumed after >5s without PauseVideo refresh");
+            }
+            return false;
+        }
+        true
     }
 
     pub fn take_keyframe_request(&self) -> bool {
@@ -565,11 +622,29 @@ fn rx_loop(
                 {
                     match ctrl.opcode {
                         StreamControlOpcode::PauseVideo => {
-                            stats.video_paused.store(true, Ordering::Relaxed);
+                            let was_paused = stats.video_paused.swap(true, Ordering::Relaxed);
+                            let now_ms = start_instant.elapsed().as_millis() as u64;
+                            stats.video_paused_since_ms.store(now_ms, Ordering::Relaxed);
+                            if !was_paused {
+                                let last_log = stats.pause_log_ms.load(Ordering::Relaxed);
+                                if now_ms.saturating_sub(last_log) >= 5000 {
+                                    stats.pause_log_ms.store(now_ms, Ordering::Relaxed);
+                                    eprintln!("[AtomClient] video_paused false->true (PauseVideo from SFU)");
+                                }
+                            }
                         }
                         StreamControlOpcode::ResumeVideo => {
-                            stats.video_paused.store(false, Ordering::Relaxed);
+                            let was_paused = stats.video_paused.swap(false, Ordering::Relaxed);
+                            stats.video_paused_since_ms.store(0, Ordering::Relaxed);
                             stats.keyframe_requested.store(true, Ordering::Relaxed);
+                            if was_paused {
+                                let now_ms = start_instant.elapsed().as_millis() as u64;
+                                let last_log = stats.pause_log_ms.load(Ordering::Relaxed);
+                                if now_ms.saturating_sub(last_log) >= 5000 {
+                                    stats.pause_log_ms.store(now_ms, Ordering::Relaxed);
+                                    eprintln!("[AtomClient] video_paused true->false (ResumeVideo from SFU)");
+                                }
+                            }
                         }
                         StreamControlOpcode::RequestKeyframe => {
                             stats.keyframe_requested.store(true, Ordering::Relaxed);

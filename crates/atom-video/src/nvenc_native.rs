@@ -749,7 +749,6 @@ impl NvencHardwareEncoder {
             } else {
                 0
             };
-            self.force_idr = false;
             let mut pic = NvEncPicParams {
                 version: nvencapi_struct_version_ext(7, self.info.active_major, self.info.active_minor),
                 input_width: w,
@@ -771,6 +770,11 @@ impl NvencHardwareEncoder {
             self.frame_idx += 1;
 
             let enc_rc = enc_fn(self.encoder, &mut pic);
+            if enc_rc == NV_ENC_SUCCESS {
+                // Only consume the forced-IDR request once the picture was accepted;
+                // a failed encode must retry the IDR on the next frame.
+                self.force_idr = false;
+            }
             let mut output = None;
             if enc_rc == NV_ENC_SUCCESS {
                 let mut lock = NvEncLockBitstream {

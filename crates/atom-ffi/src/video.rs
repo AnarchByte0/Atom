@@ -14,6 +14,8 @@ pub struct CameraHandle {
     fps_ctrl_low: Mutex<DynamicFpsController>,
     pipeline: Mutex<VideoCodecPipeline>,
     fallback_codec: Mutex<CompactYuvCodec>,
+    luma_scratch: Mutex<Vec<u8>>,
+    scaled_scratch: Mutex<Vec<u8>>,
 }
 
 #[derive(Default)]
@@ -100,6 +102,8 @@ pub extern "C" fn atom_camera_start(
                 fps_ctrl_low: Mutex::new(DynamicFpsController::new(3, 20, 3.5)),
                 pipeline: Mutex::new(VideoCodecPipeline::new()),
                 fallback_codec: Mutex::new(CompactYuvCodec::new()),
+                luma_scratch: Mutex::new(Vec::new()),
+                scaled_scratch: Mutex::new(Vec::new()),
             })),
             Err(_) => ptr::null_mut(),
         }
@@ -192,18 +196,23 @@ unsafe fn encode_rgba_with_ctrl(
         if rgba.len() < w * h * 4 {
             return AtomStatus::InvalidArg as i32;
         }
-        // Fast downsampled luma probe for DynamicFpsController (every 4th pixel)
-        let luma: Vec<u8> = rgba
-            .as_chunks::<16>()
-            .0
-            .iter()
-            .map(|px| ((px[0] as u16 + px[1] as u16 * 2 + px[2] as u16) >> 2) as u8)
-            .collect();
-        let should_send = fps_ctrl
-            .lock()
-            .ok()
-            .map(|mut c| c.should_encode(&luma, now_ms, vad_active != 0))
-            .unwrap_or(true);
+        // Fast downsampled luma probe for DynamicFpsController (every 4th pixel, zero-alloc scratch reuse)
+        let should_send = unsafe {
+            let Ok(mut luma) = (*handle).luma_scratch.lock() else {
+                return 0;
+            };
+            luma.clear();
+            let chunks = rgba.as_chunks::<16>().0;
+            luma.reserve(chunks.len());
+            for px in chunks {
+                luma.push(((px[0] as u16 + px[1] as u16 * 2 + px[2] as u16) >> 2) as u8);
+            }
+            fps_ctrl
+                .lock()
+                .ok()
+                .map(|mut c| c.should_encode(&luma, now_ms, vad_active != 0))
+                .unwrap_or(true)
+        };
         if !should_send {
             return 0;
         }
@@ -305,9 +314,15 @@ pub unsafe extern "C" fn atom_video_encode_scaled_rgba(
         if rgba.len() < (src_w as usize) * (src_h as usize) * 4 {
             return AtomStatus::InvalidArg as i32;
         }
-        let mut scaled = vec![0u8; (dst_w as usize) * (dst_h as usize) * 4];
-        atom_video::resize_rgba_cover(rgba, src_w, src_h, dst_w, dst_h, &mut scaled);
+        let scaled_len = (dst_w as usize) * (dst_h as usize) * 4;
         unsafe {
+            let Ok(mut scaled) = (*handle).scaled_scratch.lock() else {
+                return AtomStatus::InvalidArg as i32;
+            };
+            if scaled.len() != scaled_len {
+                scaled.resize(scaled_len, 0);
+            }
+            atom_video::resize_rgba_cover(rgba, src_w, src_h, dst_w, dst_h, &mut scaled);
             encode_rgba_with_ctrl(
                 handle,
                 &(*handle).fps_ctrl_low,

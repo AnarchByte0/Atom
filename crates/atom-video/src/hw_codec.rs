@@ -482,10 +482,15 @@ impl VideoCodecPipeline {
                 // recreated per frame on the caller thread.
                 if (w & !1) == 192 && (h & !1) == 144 {
                     self.hw_misses += 1;
-                    if self.hw_misses >= 60 {
+                    if self.hw_misses >= 10 {
+                        // Sustained HW failure: disable HW permanently and fall
+                        // through to the CPU encoder for THIS frame (no frame drop).
+                        // hw_misses resets on every successful HW frame above.
                         self.hw_disabled = true;
+                    } else {
+                        // Brief async latency: skip this frame, HW produces next.
+                        return None;
                     }
-                    return None;
                 }
             }
         } else if is_prefer_av1()

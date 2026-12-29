@@ -492,8 +492,16 @@ pub(crate) fn run_shared_camera_loop(
         }
 
         // Hot-reconnect if another app (OBS/Discord) renegotiated or restarted the camera.
-        if session.is_none() || (!got_frame && last_frame_at.elapsed() >= Duration::from_secs(3)) {
+        // The no-frames window is 10 s (virtual cameras such as Iriun/OBS Virtual Cam
+        // can stall for several seconds during renegotiation) and failed reopen
+        // attempts are paced by a 2 s sleep instead of resetting last_frame_at, which
+        // previously spun an endless close -> open -> close cycle every ~3 s.
+        if session.is_none() || (!got_frame && last_frame_at.elapsed() >= Duration::from_secs(10)) {
             if let Some(old) = session.take() {
+                eprintln!(
+                    "[AtomCamera] Closing camera session after {:?} without frames; reopening",
+                    last_frame_at.elapsed()
+                );
                 old.close();
             }
             if stop.load(Ordering::Relaxed) {
@@ -502,13 +510,17 @@ pub(crate) fn run_shared_camera_loop(
             match open_best_session(preferred_name, camera_idx) {
                 Ok(new_session) => {
                     session = Some(new_session);
+                    // A freshly opened session gets the full 10 s frame window.
                     last_frame_at = Instant::now();
+                    eprintln!("[AtomCamera] Camera session reopened; waiting for frames");
                     continue;
                 }
-                Err(_) => {
-                    // Wait briefly and retry until user stops or camera becomes available.
-                    thread::sleep(Duration::from_millis(250));
-                    last_frame_at = Instant::now();
+                Err(e) => {
+                    eprintln!("[AtomCamera] Camera reopen failed: {e}; retrying in 2s");
+                    thread::sleep(Duration::from_secs(2));
+                    // Intentionally do NOT reset last_frame_at here: the 2 s sleep
+                    // paces retries, and once a session opens it still gets its
+                    // full no-frames window before the next reopen cycle.
                     continue;
                 }
             }

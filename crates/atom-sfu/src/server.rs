@@ -58,6 +58,8 @@ struct PeerState {
     video_paused: bool,
     /// Elapsed ms (SFU start base) when ResumeVideo was last sent to this peer.
     last_resume_ms: u64,
+    /// Elapsed ms (SFU start base) when PauseVideo was last sent to this peer.
+    last_pause_ms: u64,
     /// Active video codec last commanded to this sender via `SET_CODEC`.
     active_video_codec: VideoCodecId,
     /// Demand-driven video stream mode:
@@ -268,8 +270,11 @@ impl SfuServer {
                 limiter: parking_lot::Mutex::new(PeerRateLimiter::with_video_kbps(player_kbps)),
                 visibility: FxHashMap::default(),
                 congestion_level: 0,
-                video_paused: true,
+                // Start unpaused: a fresh sender may stream immediately on connect;
+                // the first visibility/keepalive evaluation pauses it if nobody watches.
+                video_paused: false,
                 last_resume_ms: 0,
+                last_pause_ms: 0,
                 active_video_codec: VideoCodecId::H264,
                 target_video_mode: 2,
                 last_audio_ms: std::sync::atomic::AtomicU64::new(0),
@@ -421,7 +426,7 @@ impl SfuServer {
         };
 
         match header.packet_type {
-            PacketType::KeepAlive => self.handle_keepalive(header.sender_id, raw, src),
+            PacketType::KeepAlive => self.handle_keepalive(header.sender_id, raw, src).await,
             PacketType::Audio => self.handle_audio(header, raw, src),
             PacketType::Video => self.handle_video(header, raw, src).await,
             PacketType::Feedback => self.handle_feedback(header.sender_id, raw, src),
@@ -431,18 +436,71 @@ impl SfuServer {
         }
     }
 
-    fn handle_keepalive(&self, sender_id: u16, raw: &[u8], src: SocketAddr) {
-        let mut peers = self.inner.peers.write();
-        let Some(peer) = peers.get_mut(&sender_id) else {
-            return;
+    async fn handle_keepalive(&self, sender_id: u16, raw: &[u8], src: SocketAddr) {
+        // Periodic state confirmation on the sender keepalive cadence (~1 s from
+        // clients): a single lost ResumeVideo/PauseVideo UDP packet must never
+        // wedge the webcam in the wrong state until visibility happens to change.
+        let controls: Vec<(SocketAddr, Vec<u8>)> = {
+            let mut peers = self.inner.peers.write();
+            let accepted = {
+                let Some(peer) = peers.get_mut(&sender_id) else {
+                    return;
+                };
+                if !peer.limiter.lock().control_pps.allow(1.0) {
+                    return;
+                }
+                let ok = PacketEnvelope::open_rotating(&peer.control_cipher, Direction::ClientToServer, raw)
+                    .map(|(hdr, _, _)| hdr)
+                    .ok()
+                    .filter(|hdr| peer.control_replay.check_and_update(hdr.seq).is_ok());
+                if ok.is_some() {
+                    peer.addr = Some(src);
+                }
+                ok.is_some()
+            };
+            if !accepted {
+                return;
+            }
+            let now_ms = self.inner.start_instant.elapsed().as_millis().max(1) as u64;
+            let has_visible_viewer = peers.values().any(|v| {
+                v.sender_id != sender_id
+                    && v.visibility.get(&sender_id).is_some_and(|vis| {
+                        vis.screen_px > 0 && (vis.flags & VisibilityEntry::FLAG_HIDDEN_BY_USER) == 0
+                    })
+            });
+            let mut out = Vec::with_capacity(2);
+            if let Some(peer) = peers.get_mut(&sender_id) {
+                if has_visible_viewer {
+                    if peer.video_paused
+                        || peer.last_resume_ms == 0
+                        || now_ms.saturating_sub(peer.last_resume_ms) >= 2000
+                    {
+                        peer.video_paused = false;
+                        peer.last_resume_ms = now_ms;
+                        if let Some(pkt) = peer.build_control(StreamControlOpcode::ResumeVideo, sender_id, 0b111) {
+                            out.push(pkt);
+                        }
+                        if let Some(pkt) = peer.build_control(StreamControlOpcode::RequestKeyframe, sender_id, 0) {
+                            out.push(pkt);
+                        }
+                    }
+                } else if !peer.video_paused {
+                    peer.video_paused = true;
+                    peer.last_pause_ms = now_ms;
+                    if let Some(pkt) = peer.build_control(StreamControlOpcode::PauseVideo, sender_id, 0) {
+                        out.push(pkt);
+                    }
+                } else if peer.last_pause_ms == 0 || now_ms.saturating_sub(peer.last_pause_ms) >= 2000 {
+                    peer.last_pause_ms = now_ms;
+                    if let Some(pkt) = peer.build_control(StreamControlOpcode::PauseVideo, sender_id, 0) {
+                        out.push(pkt);
+                    }
+                }
+            }
+            out
         };
-        if !peer.limiter.lock().control_pps.allow(1.0) {
-            return;
-        }
-        if let Ok((hdr, _, _)) = PacketEnvelope::open_rotating(&peer.control_cipher, Direction::ClientToServer, raw)
-            && peer.control_replay.check_and_update(hdr.seq).is_ok()
-        {
-            peer.addr = Some(src);
+        for (addr, pkt) in controls {
+            let _ = self.inner.socket.send_to(&pkt, addr).await;
         }
     }
 
@@ -793,7 +851,7 @@ impl SfuServer {
                         if let Some(pkt) = sender.build_control(StreamControlOpcode::RequestKeyframe, sid, 0) {
                             out.push(pkt);
                         }
-                    } else if now_ms.saturating_sub(sender.last_resume_ms) >= 1500 {
+                    } else if sender.last_resume_ms == 0 || now_ms.saturating_sub(sender.last_resume_ms) >= 1500 {
                         // ResumeVideo is a single UDP packet; if it was lost the sender
                         // stays paused forever while the SFU thinks it resumed. Re-send
                         // Resume + RequestKeyframe periodically while viewers exist.
@@ -807,6 +865,15 @@ impl SfuServer {
                     }
                 } else if !sender.video_paused {
                     sender.video_paused = true;
+                    sender.last_pause_ms = now_ms;
+                    if let Some(pkt) = sender.build_control(StreamControlOpcode::PauseVideo, sid, 0) {
+                        out.push(pkt);
+                    }
+                } else if sender.last_pause_ms == 0 || now_ms.saturating_sub(sender.last_pause_ms) >= 2000 {
+                    // Periodically re-confirm PauseVideo as well (single UDP packet):
+                    // refreshes the client's pause watchdog timestamp so a legitimate
+                    // pause is never mistaken for a lost Resume.
+                    sender.last_pause_ms = now_ms;
                     if let Some(pkt) = sender.build_control(StreamControlOpcode::PauseVideo, sid, 0) {
                         out.push(pkt);
                     }
