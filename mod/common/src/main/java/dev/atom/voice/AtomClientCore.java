@@ -17,7 +17,7 @@ import java.nio.file.Path;
  */
 public final class AtomClientCore {
     public static final String DEFAULT_REPO = "AnarchByte0/Atom";
-    public static final String DEFAULT_VERSION = "2.4.1";
+    public static final String DEFAULT_VERSION = "3.0.0";
 
     public final AtomHudState hud = new AtomHudState();
     private final Path modulesRoot;
@@ -39,6 +39,30 @@ public final class AtomClientCore {
                 .resolve(DEFAULT_VERSION)
                 .resolve(platform.id())
                 .resolve(platform.libraryFileName(GitHubModuleManager.MODULE_CORE.replace('-', '_')));
+    }
+
+    public Path localServerCorePath() {
+        Platform platform = Platform.detect();
+        return modulesRoot
+                .resolve(DEFAULT_VERSION)
+                .resolve(platform.id())
+                .resolve(platform.libraryFileName("atom_server_core"));
+    }
+
+    /**
+     * Server-side loader: prefers the tiny SFU-only `atom_server_core` library when present,
+     * falling back to the full `atom_core` module.
+     */
+    public boolean initServerOrDownload() throws Throwable {
+        Path serverLocal = localServerCorePath();
+        if (Files.isRegularFile(serverLocal)) {
+            AtomNative api = new AtomNative(serverLocal, true);
+            api.verifyAbiVersion();
+            this.nativeApi = api;
+            GitHubModuleManager.pruneOldVersions(modulesRoot, DEFAULT_VERSION);
+            return true;
+        }
+        return initLocalOrDownload();
     }
 
     /**

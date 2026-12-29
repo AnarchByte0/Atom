@@ -1,4 +1,6 @@
+#[cfg(feature = "client")]
 pub mod audio;
+#[cfg(feature = "client")]
 pub mod client;
 #[cfg(feature = "compat")]
 pub mod compat;

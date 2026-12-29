@@ -1,8 +1,38 @@
 use crate::ProtocolError;
+use aes_gcm::{
+    Aes128Gcm, Key as AesKey, Nonce as AesNonce,
+    aead::{Aead as AesAead, KeyInit as AesKeyInit, Payload as AesPayload},
+};
 use chacha20poly1305::{
     ChaCha20Poly1305, Key, Nonce,
     aead::{Aead, KeyInit, Payload},
 };
+
+/// AEAD cipher suite for Atom media packets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum CipherSuite {
+    ChaCha20Poly1305 = 0,
+    Aes128Gcm = 1,
+}
+
+/// Selects hardware-accelerated `AES-128-GCM` when AES-NI / ARMv8 Crypto is available,
+/// falling back to `ChaCha20-Poly1305` otherwise.
+#[inline]
+pub fn preferred_cipher_suite() -> CipherSuite {
+    #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+    {
+        if std::is_x86_feature_detected!("aes") {
+            return CipherSuite::Aes128Gcm;
+        }
+    }
+    #[cfg(target_arch = "aarch64")]
+    {
+        return CipherSuite::Aes128Gcm;
+    }
+    #[cfg(not(target_arch = "aarch64"))]
+    CipherSuite::ChaCha20Poly1305
+}
 
 pub fn generate_key() -> [u8; 32] {
     let mut key = [0u8; 32];
@@ -19,17 +49,50 @@ pub enum Direction {
 }
 
 #[derive(Clone)]
+enum CipherImpl {
+    ChaCha(Box<ChaCha20Poly1305>),
+    Aes128(Box<Aes128Gcm>),
+}
+
+#[derive(Clone)]
 pub struct MediaCipher {
-    cipher: ChaCha20Poly1305,
+    cipher: CipherImpl,
+    suite: CipherSuite,
     key_epoch: u8,
 }
 
 impl MediaCipher {
+    /// Creates a `ChaCha20-Poly1305` cipher (wire-compatible default for legacy peers).
     pub fn new(key: &[u8; 32], key_epoch: u8) -> Self {
+        Self::new_with_suite(key, key_epoch, CipherSuite::ChaCha20Poly1305)
+    }
+
+    /// Creates a cipher using the fastest suite supported by the current CPU
+    /// (`AES-128-GCM` via AES-NI / ARMv8 Crypto when available, else `ChaCha20-Poly1305`).
+    pub fn new_fast(key: &[u8; 32], key_epoch: u8) -> Self {
+        Self::new_with_suite(key, key_epoch, preferred_cipher_suite())
+    }
+
+    pub fn new_with_suite(key: &[u8; 32], key_epoch: u8, suite: CipherSuite) -> Self {
+        let cipher = match suite {
+            CipherSuite::ChaCha20Poly1305 => {
+                CipherImpl::ChaCha(Box::new(ChaCha20Poly1305::new(Key::from_slice(key))))
+            }
+            CipherSuite::Aes128Gcm => {
+                let mut k16 = [0u8; 16];
+                k16.copy_from_slice(&key[..16]);
+                CipherImpl::Aes128(Box::new(<Aes128Gcm as AesKeyInit>::new(&AesKey::<Aes128Gcm>::from(k16))))
+            }
+        };
         Self {
-            cipher: ChaCha20Poly1305::new(Key::from_slice(key)),
+            cipher,
+            suite,
             key_epoch,
         }
+    }
+
+    pub fn suite(&self) -> CipherSuite {
+        self.suite
     }
 
     pub fn key_epoch(&self) -> u8 {
@@ -60,15 +123,26 @@ impl MediaCipher {
         plaintext: &[u8],
     ) -> Result<Vec<u8>, ProtocolError> {
         let nonce_bytes = Self::build_nonce(self.key_epoch, direction, sender_id, explicit_nonce);
-        self.cipher
-            .encrypt(
-                Nonce::from_slice(&nonce_bytes),
-                Payload {
+        match &self.cipher {
+            CipherImpl::ChaCha(c) => c
+                .encrypt(
+                    Nonce::from_slice(&nonce_bytes),
+                    Payload {
+                        msg: plaintext,
+                        aad,
+                    },
+                )
+                .map_err(|_| ProtocolError::EncryptFailed),
+            CipherImpl::Aes128(c) => AesAead::encrypt(
+                c.as_ref(),
+                &AesNonce::from(nonce_bytes),
+                AesPayload {
                     msg: plaintext,
                     aad,
                 },
             )
-            .map_err(|_| ProtocolError::EncryptFailed)
+            .map_err(|_| ProtocolError::EncryptFailed),
+        }
     }
 
     pub fn decrypt(
@@ -80,15 +154,26 @@ impl MediaCipher {
         ciphertext_with_tag: &[u8],
     ) -> Result<Vec<u8>, ProtocolError> {
         let nonce_bytes = Self::build_nonce(self.key_epoch, direction, sender_id, explicit_nonce);
-        self.cipher
-            .decrypt(
-                Nonce::from_slice(&nonce_bytes),
-                Payload {
+        match &self.cipher {
+            CipherImpl::ChaCha(c) => c
+                .decrypt(
+                    Nonce::from_slice(&nonce_bytes),
+                    Payload {
+                        msg: ciphertext_with_tag,
+                        aad,
+                    },
+                )
+                .map_err(|_| ProtocolError::AuthFailed),
+            CipherImpl::Aes128(c) => AesAead::decrypt(
+                c.as_ref(),
+                &AesNonce::from(nonce_bytes),
+                AesPayload {
                     msg: ciphertext_with_tag,
                     aad,
                 },
             )
-            .map_err(|_| ProtocolError::AuthFailed)
+            .map_err(|_| ProtocolError::AuthFailed),
+        }
     }
 }
 
@@ -200,5 +285,19 @@ mod tests {
 
         assert_eq!(rx.decrypt(Direction::Media, 5, 1, b"aad", &ct1).unwrap(), b"hello1");
         assert_eq!(rx.decrypt(Direction::Media, 5, 2, b"aad", &ct2).unwrap(), b"hello2");
+    }
+
+    #[test]
+    fn aes128_gcm_roundtrip_and_tamper_reject() {
+        let key = [0x42u8; 32];
+        let c = MediaCipher::new_with_suite(&key, 3, CipherSuite::Aes128Gcm);
+        assert_eq!(c.suite(), CipherSuite::Aes128Gcm);
+        let ct = c.encrypt(Direction::Media, 7, 99, b"hdr", b"voice-payload").unwrap();
+        let pt = c.decrypt(Direction::Media, 7, 99, b"hdr", &ct).unwrap();
+        assert_eq!(pt, b"voice-payload");
+        assert!(c.decrypt(Direction::Media, 7, 99, b"bad", &ct).is_err());
+        let fast = MediaCipher::new_fast(&key, 3);
+        let fct = fast.encrypt(Direction::Media, 7, 100, b"h", b"ok").unwrap();
+        assert_eq!(fast.decrypt(Direction::Media, 7, 100, b"h", &fct).unwrap(), b"ok");
     }
 }

@@ -11,16 +11,17 @@ workspace = true
 crate-type = ["cdylib", "rlib"]
 
 [features]
-default = ["video", "compat", "sfu"]
-video = []
-compat = []
-sfu = []
+default = ["client", "video", "compat", "sfu"]
+client = ["dep:atom-audio", "dep:atom-client"]
+video = ["dep:atom-video"]
+compat = ["dep:atom-compat"]
+sfu = ["dep:atom-sfu"]
 
 [dependencies]
 atom-protocol.workspace = true
-atom-audio.workspace = true
-atom-video.workspace = true
-atom-sfu.workspace = true
-atom-client.workspace = true
-atom-compat = { path = "../atom-compat" }
+atom-audio = { workspace = true, optional = true }
+atom-video = { workspace = true, optional = true }
+atom-sfu = { workspace = true, optional = true }
+atom-client = { workspace = true, optional = true }
+atom-compat = { path = "../atom-compat", optional = true }
 tokio.workspace = true

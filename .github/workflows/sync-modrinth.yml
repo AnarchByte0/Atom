@@ -39,11 +39,11 @@ jobs:
               'src="mod/fabric/src/main/resources/assets/atom/icon.png"',
               'src="https://raw.githubusercontent.com/AnarchByte0/Atom/main/mod/fabric/src/main/resources/assets/atom/icon.png"',
           )
-          for rel in ("README.uk.md", "docs/SERVER_SETUP.md", "docs/ARCHITECTURE.md", "docs/PROTOCOL.md", "LICENSE-MIT", "LICENSE-APACHE"):
+          for rel in ("README.uk.md", "README.de.md", "README.es.md", "README.fr.md", "README.pl.md", "README.zh.md", "docs/SERVER_SETUP.md", "docs/ARCHITECTURE.md", "docs/PROTOCOL.md", "LICENSE-MIT", "LICENSE-APACHE"):
               body = body.replace(f"({rel})", f"(https://github.com/AnarchByte0/Atom/blob/main/{rel})")
 
           payload = json.dumps({
-              "description": "Free open-source 3D proximity voice chat & overhead webcam video mod (Fabric, NeoForge, Paper, Velocity) — Rust + Java 25, SVC compatible.",
+              "description": "Free open-source 3D proximity voice chat & live overhead webcams for Minecraft — native Rust engine with binaural HRTF, AI noise suppression, and SVC/Plasmo compatibility.",
               "body": body,
           }).encode("utf-8")
 

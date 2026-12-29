@@ -377,6 +377,32 @@ public final class AtomSmokeTest {
                 throw new AssertionError("AtomVoiceClientApi speaking listener did not fire");
             }
 
+            // Verify AtomVoiceServerApi addon bridge
+            java.util.concurrent.atomic.AtomicBoolean srvConnected = new java.util.concurrent.atomic.AtomicBoolean(false);
+            java.util.concurrent.atomic.AtomicBoolean srvAudio = new java.util.concurrent.atomic.AtomicBoolean(false);
+            dev.atom.voice.api.AtomVoiceServerApi.registerConnectListener(id -> {
+                if (u1.equals(id)) srvConnected.set(true);
+            });
+            dev.atom.voice.api.AtomVoiceServerApi.registerCustomAudioListener(evt -> {
+                if ("music_discs".equals(evt.categoryId()) && evt.opusFrame().length == 3) {
+                    srvAudio.set(true);
+                }
+            });
+            if (!dev.atom.voice.api.AtomVoiceServerApi.registerVolumeCategory("music_discs", "Music Discs", "AudioPlayer discs")
+                    || !"Music Discs".equals(dev.atom.voice.api.AtomVoiceServerApi.getVolumeCategories().get("music_discs"))) {
+                throw new AssertionError("AtomVoiceServerApi volume category registration failed");
+            }
+            dev.atom.voice.api.AtomVoiceServerApi.notifyConnected(u1);
+            boolean audioDispatched = dev.atom.voice.api.AtomVoiceServerApi.broadcastCustomAudio(
+                    "music_discs", "overworld", 0, 64, 0, 32.0f, new byte[]{1, 2, 3}
+            );
+            if (!srvConnected.get() || !srvAudio.get() || !audioDispatched) {
+                throw new AssertionError("AtomVoiceServerApi connect/custom audio dispatch failed");
+            }
+            if (!dev.atom.voice.api.AtomVoiceServerApi.unregisterVolumeCategory("music_discs")) {
+                throw new AssertionError("AtomVoiceServerApi volume category unregistration failed");
+            }
+
             AtomNative.ClientStats c2Stats = nativeApi.clientStats(c2);
             System.out.println("PASS: Atom modular HTTP(SHA-256) + Java 25 FFM (ABI v" + nativeApi.abiVersion()
                     + ") + Rust SFU + 2-player E2E + CompatDetector (platform=" + platform.id()

@@ -11,7 +11,7 @@ members = [
 ]
 
 [workspace.package]
-version = "2.4.1"
+version = "3.0.0"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 
@@ -42,3 +42,9 @@ thiserror = "2"
 cpal = "0.15"
 nnnoiseless = "0.5"
 nokhwa = { version = "0.10", default-features = false, features = ["input-native", "decoding"] }
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+strip = true

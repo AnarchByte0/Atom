@@ -1,17 +1,27 @@
 package dev.atom.voice.neoforge;
 
+import dev.atom.voice.neoforge.compat.NeoMcCompat;
 import dev.atom.voice.ui.AtomHudState;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 
 /**
- * 6-tab zero-Fabric-dependency settings screen for NeoForge 26.2-26.4.x.
- * Tabs: General, Sound, Camera, Players, Groups, Advanced.
+ * 6-tab Dark Stone zero-Fabric-dependency settings screen for NeoForge 26.2-26.4.x.
+ * Uses {@link NeoMcCompat.NeoBaseScreen} for cross-version MC 26.2 / 26.3 / 26.4.x rendering.
  */
-public final class AtomNeoForgeScreen extends Screen {
+public final class AtomNeoForgeScreen extends NeoMcCompat.NeoBaseScreen {
     private static final String[] TABS = {"General", "Sound", "Camera", "Players", "Groups", "Advanced"};
+    private static final int CARD_W = 360;
+    private static final int CARD_H = 216;
+    private static final int BG_CARD = 0xE61E1E1E;
+    private static final int BORDER_OUTER = 0xFF000000;
+    private static final int BORDER_HI = 0xFF5D5D5D;
+    private static final int BORDER_LO = 0xFF141414;
+    private static final int ACCENT_GREEN = 0xFF55FF55;
+    private static final int TEXT_MUTED = 0xFFA0A0A0;
 
     private final AtomNeoForgeClient client;
     private final Screen parent;
@@ -411,6 +421,28 @@ public final class AtomNeoForgeScreen extends Screen {
 
     private static String onOff(boolean v) {
         return v ? "ON" : "OFF";
+    }
+
+    @Override
+    protected void renderNeo(GuiGraphicsExtractor g, int mouseX, int mouseY, float partialTick) {
+        g.fill(0, 0, this.width, this.height, 0x77000000);
+        int x = (this.width - CARD_W) / 2;
+        int y = Math.max(12, this.height / 2 - 108);
+        // Dark Stone 3D beveled card matching Fabric AtomUiDraw
+        g.fill(x, y, x + CARD_W, y + CARD_H, BORDER_OUTER);
+        g.fill(x + 1, y + 1, x + CARD_W - 1, y + CARD_H - 1, BG_CARD);
+        g.fill(x + 1, y + 1, x + CARD_W - 1, y + 2, BORDER_HI);
+        g.fill(x + 1, y + 1, x + 2, y + CARD_H - 1, BORDER_HI);
+        g.fill(x + 1, y + CARD_H - 2, x + CARD_W - 1, y + CARD_H - 1, BORDER_LO);
+        g.fill(x + CARD_W - 2, y + 1, x + CARD_W - 1, y + CARD_H - 1, BORDER_LO);
+
+        // Status indicator dot (top-right)
+        boolean connected = !"NONE".equals(client.core().hud.activeProtocol);
+        int dotColor = connected ? ACCENT_GREEN : TEXT_MUTED;
+        g.fill(x + CARD_W - 14, y + 8, x + CARD_W - 8, y + 14, BORDER_OUTER);
+        g.fill(x + CARD_W - 13, y + 9, x + CARD_W - 9, y + 13, dotColor);
+
+        renderNeoSuper(g, mouseX, mouseY, partialTick);
     }
 
     @Override

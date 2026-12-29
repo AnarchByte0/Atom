@@ -92,6 +92,8 @@ public final class AtomNeoForgeClient {
     private volatile MemorySegment compatClient = MemorySegment.NULL;
     private volatile MemorySegment loopback = MemorySegment.NULL;
     private volatile MemorySegment rustClientEngine = MemorySegment.NULL;
+    private final AtomNeoForgeVideo remoteVideo = new AtomNeoForgeVideo();
+    private final AtomNeoForgeHud hudOverlay;
     private int tickCounter = 0;
 
     public AtomNeoForgeClient(Path gameDir) {
@@ -114,9 +116,11 @@ public final class AtomNeoForgeClient {
             System.out.println("[Atom NeoForge] Native engine unavailable: " + t.getMessage());
         }
 
+        this.hudOverlay = new AtomNeoForgeHud(this);
         NeoForge.EVENT_BUS.addListener(this::onJoinServer);
         NeoForge.EVENT_BUS.addListener(this::onLeaveServer);
         NeoForge.EVENT_BUS.addListener(this::onClientTick);
+        NeoForge.EVENT_BUS.addListener(this.hudOverlay::onRenderGui);
 
         AtomVoiceClientApi.bindProvider(new AtomVoiceClientApi.Provider() {
             @Override public boolean isConnected() {
@@ -704,6 +708,11 @@ public final class AtomNeoForgeClient {
             runSpatialScanner(api, false);
         }
 
+        // 2b) Decode incoming remote peer webcam frames into off-heap ABGR cache
+        if (config.videoEnabled) {
+            remoteVideo.pollIncomingFrames(api, udpClient);
+        }
+
         // 3) Keepalive + telemetry every 20 ticks (~1 s)
         if (tickCounter % 20 == 0) {
             try {
@@ -915,6 +924,21 @@ public final class AtomNeoForgeClient {
         return core.nativeApi().videoLipsyncCheck(peerId, videoTsUs, audioTsUs);
     }
 
+    public boolean isInActiveGroup(UUID playerUuid) {
+        return playerUuid != null && activeGroupMembers.contains(playerUuid);
+    }
+
+    public boolean isPeerSpeaking(UUID playerUuid) {
+        if (playerUuid == null || core.nativeApi() == null || rustClientEngine.equals(MemorySegment.NULL)) {
+            return false;
+        }
+        Integer peerId = peerUuidToId.get(playerUuid);
+        if (peerId == null) peerId = compatPeerIds.get(playerUuid);
+        if (peerId == null) return false;
+        return core.nativeApi().clientEngineIsSpeaking(rustClientEngine, peerId, System.currentTimeMillis());
+    }
+
+    public AtomNeoForgeVideo remoteVideo() { return remoteVideo; }
     public boolean isSpeaking() { return speaking; }
     public boolean isWhispering() { return whispering; }
     public float[] uiAnimState() { return uiAnimState; }

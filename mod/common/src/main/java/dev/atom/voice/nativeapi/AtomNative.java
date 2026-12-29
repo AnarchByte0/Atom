@@ -122,6 +122,10 @@ public final class AtomNative {
     public static final int STATUS_INTERNAL_PANIC = -99;
 
     public AtomNative(Path libraryPath) {
+        this(libraryPath, false);
+    }
+
+    public AtomNative(Path libraryPath, boolean serverOnly) {
         this.linker = Linker.nativeLinker();
         this.lookup = SymbolLookup.libraryLookup(libraryPath, Arena.global());
 
@@ -129,17 +133,63 @@ public final class AtomNative {
                 FunctionDescriptor.of(ValueLayout.JAVA_INT));
         this.abiVersion = downcall("atom_abi_version",
                 FunctionDescriptor.of(ValueLayout.JAVA_INT));
-        this.audioInputDeviceCount = downcall("atom_audio_input_device_count",
+        if (serverOnly) {
+            this.audioInputDeviceCount = null;
+            this.audioOutputDeviceCount = null;
+            this.audioInputDeviceName = null;
+            this.audioOutputDeviceName = null;
+            this.loopbackStart = null;
+            this.loopbackSetParams = null;
+            this.loopbackSetOpusMode = null;
+            this.loopbackSetMonitor = null;
+            this.loopbackSetAgc = null;
+            this.loopbackStartRecording = null;
+            this.loopbackStopRecording = null;
+            this.loopbackIsRecording = null;
+            this.videoLipsyncCheck = null;
+            this.videoHwBackend = null;
+            this.videoSetHwEncode = null;
+            this.videoSetPreferAv1 = null;
+            this.videoSetPreferAv1Decode = null;
+            this.screenDecodeRgba = null;
+            this.screenRemove = null;
+            this.uiPollState = null;
+            this.loopbackLevel = null;
+            this.loopbackSpeechProb = null;
+            this.loopbackPollTxAudio = null;
+            this.loopbackPushRxAudio = null;
+            this.loopbackSetPeerSpatial = null;
+            this.loopbackSetPeerSpatial3d = null;
+            this.loopbackRemovePeer = null;
+            this.loopbackStop = null;
+            this.cameraDeviceCount = null;
+            this.cameraDeviceName = null;
+            this.cameraStart = null;
+            this.cameraSetFaceMask = null;
+            this.cameraPollFrame = null;
+            this.videoEncodeRgba = null;
+            this.videoEncodeScaledRgba = null;
+            this.videoDecodeRgba = null;
+            this.videoDecodeRgbaForPeer = null;
+            this.videoDecodeAbgrForPeer = null;
+            this.audioSmoothAcoustics = null;
+            this.loopbackUpdatePeersBatch = null;
+            this.videoDecodeYuv420ForPeer = null;
+            this.videoRemoveDecoder = null;
+            this.cameraRequestKeyframe = null;
+            this.cameraStop = null;
+        } else {
+        this.audioInputDeviceCount = optionalDowncall("atom_audio_input_device_count",
                 FunctionDescriptor.of(ValueLayout.JAVA_INT));
-        this.audioOutputDeviceCount = downcall("atom_audio_output_device_count",
+        this.audioOutputDeviceCount = optionalDowncall("atom_audio_output_device_count",
                 FunctionDescriptor.of(ValueLayout.JAVA_INT));
-        this.audioInputDeviceName = downcall("atom_audio_input_device_name",
+        this.audioInputDeviceName = optionalDowncall("atom_audio_input_device_name",
                 FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG));
-        this.audioOutputDeviceName = downcall("atom_audio_output_device_name",
+        this.audioOutputDeviceName = optionalDowncall("atom_audio_output_device_name",
                 FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG));
-        this.loopbackStart = downcall("atom_loopback_start",
+        this.loopbackStart = optionalDowncall("atom_loopback_start",
                 FunctionDescriptor.of(ValueLayout.ADDRESS, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT));
-        this.loopbackSetParams = downcall("atom_loopback_set_params",
+        this.loopbackSetParams = optionalDowncall("atom_loopback_set_params",
                 FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_FLOAT, ValueLayout.JAVA_FLOAT, ValueLayout.JAVA_BYTE, ValueLayout.JAVA_BYTE));
         this.loopbackSetOpusMode = optionalDowncall("atom_loopback_set_opus_mode",
                 FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_BYTE));
@@ -170,47 +220,47 @@ public final class AtomNative {
                 FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.JAVA_INT));
         this.uiPollState = optionalDowncall("atom_ui_poll_state",
                 FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_FLOAT, ValueLayout.JAVA_FLOAT, ValueLayout.JAVA_BYTE, ValueLayout.JAVA_BYTE, ValueLayout.ADDRESS));
-        this.loopbackLevel = downcall("atom_loopback_level",
+        this.loopbackLevel = optionalDowncall("atom_loopback_level",
                 FunctionDescriptor.of(ValueLayout.JAVA_FLOAT, ValueLayout.ADDRESS));
         this.loopbackSpeechProb = optionalDowncall("atom_loopback_speech_prob",
                 FunctionDescriptor.of(ValueLayout.JAVA_FLOAT, ValueLayout.ADDRESS));
-        this.loopbackPollTxAudio = downcall("atom_loopback_poll_tx_audio",
+        this.loopbackPollTxAudio = optionalDowncall("atom_loopback_poll_tx_audio",
                 FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG));
-        this.loopbackPushRxAudio = downcall("atom_loopback_push_rx_audio",
+        this.loopbackPushRxAudio = optionalDowncall("atom_loopback_push_rx_audio",
                 FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_SHORT, ValueLayout.JAVA_LONG, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG));
-        this.loopbackSetPeerSpatial = downcall("atom_loopback_set_peer_spatial",
+        this.loopbackSetPeerSpatial = optionalDowncall("atom_loopback_set_peer_spatial",
                 FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_SHORT, ValueLayout.JAVA_FLOAT, ValueLayout.JAVA_FLOAT, ValueLayout.JAVA_FLOAT, ValueLayout.JAVA_FLOAT));
         this.loopbackSetPeerSpatial3d = optionalDowncall("atom_loopback_set_peer_spatial_3d",
                 FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_SHORT, ValueLayout.JAVA_FLOAT, ValueLayout.JAVA_FLOAT, ValueLayout.JAVA_FLOAT, ValueLayout.JAVA_FLOAT, ValueLayout.JAVA_FLOAT, ValueLayout.JAVA_FLOAT));
-        this.loopbackRemovePeer = downcall("atom_loopback_remove_peer",
+        this.loopbackRemovePeer = optionalDowncall("atom_loopback_remove_peer",
                 FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_SHORT));
-        this.loopbackStop = downcall("atom_loopback_stop",
+        this.loopbackStop = optionalDowncall("atom_loopback_stop",
                 FunctionDescriptor.ofVoid(ValueLayout.ADDRESS));
 
-        this.cameraDeviceCount = downcall("atom_camera_device_count",
+        this.cameraDeviceCount = optionalDowncall("atom_camera_device_count",
                 FunctionDescriptor.of(ValueLayout.JAVA_INT));
-        this.cameraDeviceName = downcall("atom_camera_device_name",
+        this.cameraDeviceName = optionalDowncall("atom_camera_device_name",
                 FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG));
-        this.cameraStart = downcall("atom_camera_start",
+        this.cameraStart = optionalDowncall("atom_camera_start",
                 FunctionDescriptor.of(ValueLayout.ADDRESS, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT));
-        this.cameraSetFaceMask = downcall("atom_camera_set_face_mask",
+        this.cameraSetFaceMask = optionalDowncall("atom_camera_set_face_mask",
                 FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_BYTE));
-        this.cameraPollFrame = downcall("atom_camera_poll_frame",
+        this.cameraPollFrame = optionalDowncall("atom_camera_poll_frame",
                 FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG,
                         ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS,
                         ValueLayout.ADDRESS, ValueLayout.JAVA_LONG));
-        this.videoEncodeRgba = downcall("atom_video_encode_rgba",
+        this.videoEncodeRgba = optionalDowncall("atom_video_encode_rgba",
                 FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT,
                         ValueLayout.ADDRESS, ValueLayout.JAVA_LONG, ValueLayout.JAVA_LONG, ValueLayout.JAVA_BYTE,
                         ValueLayout.ADDRESS, ValueLayout.JAVA_LONG));
-        this.videoEncodeScaledRgba = downcall("atom_video_encode_scaled_rgba",
+        this.videoEncodeScaledRgba = optionalDowncall("atom_video_encode_scaled_rgba",
                 FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT,
                         ValueLayout.ADDRESS, ValueLayout.JAVA_LONG, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT,
                         ValueLayout.JAVA_LONG, ValueLayout.JAVA_BYTE, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG));
-        this.videoDecodeRgba = downcall("atom_video_decode_rgba",
+        this.videoDecodeRgba = optionalDowncall("atom_video_decode_rgba",
                 FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG,
                         ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG));
-        this.videoDecodeRgbaForPeer = downcall("atom_video_decode_rgba_for_peer",
+        this.videoDecodeRgbaForPeer = optionalDowncall("atom_video_decode_rgba_for_peer",
                 FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.JAVA_SHORT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG,
                         ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG));
         this.videoDecodeAbgrForPeer = optionalDowncall("atom_video_decode_abgr_for_peer",
@@ -223,15 +273,16 @@ public final class AtomNative {
                 FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_FLOAT,
                         ValueLayout.JAVA_FLOAT, ValueLayout.JAVA_FLOAT, ValueLayout.JAVA_FLOAT,
                         ValueLayout.ADDRESS, ValueLayout.JAVA_LONG));
-        this.videoDecodeYuv420ForPeer = downcall("atom_video_decode_yuv420_for_peer",
+        this.videoDecodeYuv420ForPeer = optionalDowncall("atom_video_decode_yuv420_for_peer",
                 FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.JAVA_SHORT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG,
                         ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG));
-        this.videoRemoveDecoder = downcall("atom_video_remove_decoder",
+        this.videoRemoveDecoder = optionalDowncall("atom_video_remove_decoder",
                 FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.JAVA_SHORT));
-        this.cameraRequestKeyframe = downcall("atom_camera_request_keyframe",
+        this.cameraRequestKeyframe = optionalDowncall("atom_camera_request_keyframe",
                 FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS));
-        this.cameraStop = downcall("atom_camera_stop",
+        this.cameraStop = optionalDowncall("atom_camera_stop",
                 FunctionDescriptor.ofVoid(ValueLayout.ADDRESS));
+        }
 
         this.sfuStart = downcall("atom_sfu_start",
                 FunctionDescriptor.of(ValueLayout.ADDRESS, ValueLayout.JAVA_SHORT));
@@ -258,21 +309,6 @@ public final class AtomNative {
         this.sfuStop = downcall("atom_sfu_stop",
                 FunctionDescriptor.ofVoid(ValueLayout.ADDRESS));
 
-        this.clientCreate = downcall("atom_client_create",
-                FunctionDescriptor.of(ValueLayout.ADDRESS, ValueLayout.JAVA_SHORT, ValueLayout.JAVA_SHORT, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.JAVA_INT));
-        this.clientCreateAddr = downcall("atom_client_create_addr",
-                FunctionDescriptor.of(ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG, ValueLayout.JAVA_SHORT, ValueLayout.JAVA_SHORT, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.JAVA_INT));
-        this.clientAddPeerKey = downcall("atom_client_add_peer_key",
-                FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_SHORT, ValueLayout.ADDRESS));
-        this.clientRemovePeerKey = downcall("atom_client_remove_peer_key",
-                FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_SHORT));
-        this.clientStats = downcall("atom_client_stats",
-                FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS));
-        this.clientSendKeepalive = downcall("atom_client_send_keepalive",
-                FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS));
-
-        this.compatCountSvcVolumes = optionalDowncall("atom_compat_count_svc_volumes",
-                FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG));
         this.sessionMgrCreate = optionalDowncall("atom_session_mgr_create",
                 FunctionDescriptor.of(ValueLayout.ADDRESS));
         this.sessionMgrDestroy = optionalDowncall("atom_session_mgr_destroy",
@@ -285,58 +321,106 @@ public final class AtomNative {
                 FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_SHORT));
         this.sessionMgrPeerCount = optionalDowncall("atom_session_mgr_peer_count",
                 FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS));
-        this.clientEngineCreate = optionalDowncall("atom_client_engine_create",
-                FunctionDescriptor.of(ValueLayout.ADDRESS));
-        this.clientEngineDestroy = optionalDowncall("atom_client_engine_destroy",
-                FunctionDescriptor.ofVoid(ValueLayout.ADDRESS));
-        this.clientEngineMarkSpeaking = optionalDowncall("atom_client_engine_mark_speaking",
-                FunctionDescriptor.ofVoid(ValueLayout.ADDRESS, ValueLayout.JAVA_SHORT, ValueLayout.JAVA_LONG));
-        this.clientEngineIsSpeaking = optionalDowncall("atom_client_engine_is_speaking",
-                FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_SHORT, ValueLayout.JAVA_LONG));
-        this.clientEngineVideoLodMs = optionalDowncall("atom_client_engine_video_lod_ms",
-                FunctionDescriptor.of(ValueLayout.JAVA_LONG, ValueLayout.ADDRESS, ValueLayout.JAVA_SHORT, ValueLayout.JAVA_LONG));
-        this.audioHudAnimStep = optionalDowncall("atom_audio_hud_anim_step",
-                FunctionDescriptor.ofVoid(ValueLayout.JAVA_FLOAT, ValueLayout.JAVA_FLOAT, ValueLayout.JAVA_FLOAT,
-                        ValueLayout.JAVA_LONG, ValueLayout.ADDRESS, ValueLayout.ADDRESS));
-        this.audioComputeSpatial3d = optionalDowncall("atom_audio_compute_spatial_3d",
-                FunctionDescriptor.ofVoid(
-                        ValueLayout.JAVA_DOUBLE, ValueLayout.JAVA_DOUBLE, ValueLayout.JAVA_DOUBLE,
-                        ValueLayout.JAVA_FLOAT, ValueLayout.JAVA_FLOAT,
-                        ValueLayout.JAVA_DOUBLE, ValueLayout.JAVA_DOUBLE, ValueLayout.JAVA_DOUBLE,
-                        ValueLayout.JAVA_FLOAT, ValueLayout.JAVA_FLOAT, ValueLayout.JAVA_BYTE,
-                        ValueLayout.ADDRESS));
-        this.clientSendVisibility = downcall("atom_client_send_visibility",
-                FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_SHORT, ValueLayout.JAVA_SHORT, ValueLayout.JAVA_BYTE, ValueLayout.JAVA_BYTE, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT));
-        this.clientSendAudio = downcall("atom_client_send_audio",
-                FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_BYTE, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG));
-        this.clientSendVideoFrame = downcall("atom_client_send_video_frame",
-                FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_BYTE, ValueLayout.JAVA_BYTE, ValueLayout.JAVA_BYTE, ValueLayout.JAVA_BYTE, ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG));
-        this.clientPollAudio = downcall("atom_client_poll_audio",
-                FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG));
-        this.clientPollVideoFrame = downcall("atom_client_poll_video_frame",
-                FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG));
-        this.clientIsVideoPaused = downcall("atom_client_is_video_paused",
-                FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS));
-        this.clientTakeKeyframeRequest = downcall("atom_client_take_keyframe_request",
-                FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS));
-        this.clientTargetVideoMode = downcall("atom_client_target_video_mode",
-                FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS));
-        this.clientDestroy = downcall("atom_client_destroy",
-                FunctionDescriptor.ofVoid(ValueLayout.ADDRESS));
 
-        this.compatCreate = downcall("atom_compat_create",
-                FunctionDescriptor.of(ValueLayout.ADDRESS, ValueLayout.JAVA_BYTE, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG, ValueLayout.JAVA_SHORT, ValueLayout.ADDRESS, ValueLayout.ADDRESS));
-        this.compatSendKeepalive = downcall("atom_compat_send_keepalive",
-                FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS));
-        this.compatSendAudio = downcall("atom_compat_send_audio",
-                FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_BYTE, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG));
-        this.compatPollAudio = downcall("atom_compat_poll_audio",
-                FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG,
-                        ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS));
-        this.compatIsAuthenticated = downcall("atom_compat_is_authenticated",
-                FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS));
-        this.compatDestroy = downcall("atom_compat_destroy",
-                FunctionDescriptor.ofVoid(ValueLayout.ADDRESS));
+        if (serverOnly) {
+            this.clientCreate = null;
+            this.clientCreateAddr = null;
+            this.clientAddPeerKey = null;
+            this.clientRemovePeerKey = null;
+            this.clientStats = null;
+            this.clientSendKeepalive = null;
+            this.compatCountSvcVolumes = null;
+            this.clientEngineCreate = null;
+            this.clientEngineDestroy = null;
+            this.clientEngineMarkSpeaking = null;
+            this.clientEngineIsSpeaking = null;
+            this.clientEngineVideoLodMs = null;
+            this.audioHudAnimStep = null;
+            this.audioComputeSpatial3d = null;
+            this.clientSendVisibility = null;
+            this.clientSendAudio = null;
+            this.clientSendVideoFrame = null;
+            this.clientPollAudio = null;
+            this.clientPollVideoFrame = null;
+            this.clientIsVideoPaused = null;
+            this.clientTakeKeyframeRequest = null;
+            this.clientTargetVideoMode = null;
+            this.clientDestroy = null;
+            this.compatCreate = null;
+            this.compatSendKeepalive = null;
+            this.compatSendAudio = null;
+            this.compatPollAudio = null;
+            this.compatIsAuthenticated = null;
+            this.compatDestroy = null;
+        } else {
+            this.clientCreate = optionalDowncall("atom_client_create",
+                    FunctionDescriptor.of(ValueLayout.ADDRESS, ValueLayout.JAVA_SHORT, ValueLayout.JAVA_SHORT, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.JAVA_INT));
+            this.clientCreateAddr = optionalDowncall("atom_client_create_addr",
+                    FunctionDescriptor.of(ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG, ValueLayout.JAVA_SHORT, ValueLayout.JAVA_SHORT, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.JAVA_INT));
+            this.clientAddPeerKey = optionalDowncall("atom_client_add_peer_key",
+                    FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_SHORT, ValueLayout.ADDRESS));
+            this.clientRemovePeerKey = optionalDowncall("atom_client_remove_peer_key",
+                    FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_SHORT));
+            this.clientStats = optionalDowncall("atom_client_stats",
+                    FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS));
+            this.clientSendKeepalive = optionalDowncall("atom_client_send_keepalive",
+                    FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS));
+
+            this.compatCountSvcVolumes = optionalDowncall("atom_compat_count_svc_volumes",
+                    FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG));
+            this.clientEngineCreate = optionalDowncall("atom_client_engine_create",
+                    FunctionDescriptor.of(ValueLayout.ADDRESS));
+            this.clientEngineDestroy = optionalDowncall("atom_client_engine_destroy",
+                    FunctionDescriptor.ofVoid(ValueLayout.ADDRESS));
+            this.clientEngineMarkSpeaking = optionalDowncall("atom_client_engine_mark_speaking",
+                    FunctionDescriptor.ofVoid(ValueLayout.ADDRESS, ValueLayout.JAVA_SHORT, ValueLayout.JAVA_LONG));
+            this.clientEngineIsSpeaking = optionalDowncall("atom_client_engine_is_speaking",
+                    FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_SHORT, ValueLayout.JAVA_LONG));
+            this.clientEngineVideoLodMs = optionalDowncall("atom_client_engine_video_lod_ms",
+                    FunctionDescriptor.of(ValueLayout.JAVA_LONG, ValueLayout.ADDRESS, ValueLayout.JAVA_SHORT, ValueLayout.JAVA_LONG));
+            this.audioHudAnimStep = optionalDowncall("atom_audio_hud_anim_step",
+                    FunctionDescriptor.ofVoid(ValueLayout.JAVA_FLOAT, ValueLayout.JAVA_FLOAT, ValueLayout.JAVA_FLOAT,
+                            ValueLayout.JAVA_LONG, ValueLayout.ADDRESS, ValueLayout.ADDRESS));
+            this.audioComputeSpatial3d = optionalDowncall("atom_audio_compute_spatial_3d",
+                    FunctionDescriptor.ofVoid(
+                            ValueLayout.JAVA_DOUBLE, ValueLayout.JAVA_DOUBLE, ValueLayout.JAVA_DOUBLE,
+                            ValueLayout.JAVA_FLOAT, ValueLayout.JAVA_FLOAT,
+                            ValueLayout.JAVA_DOUBLE, ValueLayout.JAVA_DOUBLE, ValueLayout.JAVA_DOUBLE,
+                            ValueLayout.JAVA_FLOAT, ValueLayout.JAVA_FLOAT, ValueLayout.JAVA_BYTE,
+                            ValueLayout.ADDRESS));
+            this.clientSendVisibility = optionalDowncall("atom_client_send_visibility",
+                    FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_SHORT, ValueLayout.JAVA_SHORT, ValueLayout.JAVA_BYTE, ValueLayout.JAVA_BYTE, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT));
+            this.clientSendAudio = optionalDowncall("atom_client_send_audio",
+                    FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_BYTE, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG));
+            this.clientSendVideoFrame = optionalDowncall("atom_client_send_video_frame",
+                    FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_BYTE, ValueLayout.JAVA_BYTE, ValueLayout.JAVA_BYTE, ValueLayout.JAVA_BYTE, ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG));
+            this.clientPollAudio = optionalDowncall("atom_client_poll_audio",
+                    FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG));
+            this.clientPollVideoFrame = optionalDowncall("atom_client_poll_video_frame",
+                    FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG));
+            this.clientIsVideoPaused = optionalDowncall("atom_client_is_video_paused",
+                    FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS));
+            this.clientTakeKeyframeRequest = optionalDowncall("atom_client_take_keyframe_request",
+                    FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS));
+            this.clientTargetVideoMode = optionalDowncall("atom_client_target_video_mode",
+                    FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS));
+            this.clientDestroy = optionalDowncall("atom_client_destroy",
+                    FunctionDescriptor.ofVoid(ValueLayout.ADDRESS));
+
+            this.compatCreate = optionalDowncall("atom_compat_create",
+                    FunctionDescriptor.of(ValueLayout.ADDRESS, ValueLayout.JAVA_BYTE, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG, ValueLayout.JAVA_SHORT, ValueLayout.ADDRESS, ValueLayout.ADDRESS));
+            this.compatSendKeepalive = optionalDowncall("atom_compat_send_keepalive",
+                    FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS));
+            this.compatSendAudio = optionalDowncall("atom_compat_send_audio",
+                    FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_BYTE, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG));
+            this.compatPollAudio = optionalDowncall("atom_compat_poll_audio",
+                    FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG,
+                            ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS));
+            this.compatIsAuthenticated = optionalDowncall("atom_compat_is_authenticated",
+                    FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS));
+            this.compatDestroy = optionalDowncall("atom_compat_destroy",
+                    FunctionDescriptor.ofVoid(ValueLayout.ADDRESS));
+        }
     }
 
     private MethodHandle downcall(String name, FunctionDescriptor descriptor) {

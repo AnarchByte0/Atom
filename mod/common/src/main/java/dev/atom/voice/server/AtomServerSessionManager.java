@@ -61,6 +61,7 @@ public final class AtomServerSessionManager {
     private final java.util.Set<UUID> broadcastingPlayers = ConcurrentHashMap.newKeySet();
     private final Map<String, BroadcastZone> broadcastZones = new ConcurrentHashMap<>();
     private final Map<String, WorldScreen> worldScreens = new ConcurrentHashMap<>();
+    private final Map<String, String> volumeCategories = new ConcurrentHashMap<>();
     private final Map<UUID, Long> pendingVoiceCheck = new ConcurrentHashMap<>();
     private final AtomicInteger nextSenderId = new AtomicInteger(1);
     private final AtomicInteger nextGroupNumericId = new AtomicInteger(1);
@@ -77,6 +78,79 @@ public final class AtomServerSessionManager {
     private final Map<UUID, Integer> rustPeerIds = new ConcurrentHashMap<>();
     private volatile int sfuPort = 0;
     private volatile Path configFile;
+
+    public AtomServerSessionManager() {
+        bindServerApi();
+    }
+
+    private void bindServerApi() {
+        dev.atom.voice.api.AtomVoiceServerApi.bindProvider(new dev.atom.voice.api.AtomVoiceServerApi.Provider() {
+            @Override
+            public boolean isPlayerConnected(UUID playerUuid) {
+                return isConnected(playerUuid);
+            }
+
+            @Override
+            public boolean isPlayerMuted(UUID playerUuid) {
+                return isMuted(playerUuid);
+            }
+
+            @Override
+            public boolean isPlayerBroadcasting(UUID playerUuid) {
+                return isBroadcasting(playerUuid);
+            }
+
+            @Override
+            public String getPlayerGroup(UUID playerUuid) {
+                String g = activeGroupNameFor(playerUuid);
+                return g == null ? "" : g;
+            }
+
+            @Override
+            public int getConnectedCount() {
+                return sessions.size();
+            }
+
+            @Override
+            public void setPlayerMuted(UUID playerUuid, boolean muted) {
+                if (muted) {
+                    mutedPlayers.add(playerUuid);
+                } else {
+                    mutedPlayers.remove(playerUuid);
+                }
+                PeerSession ps = sessions.get(playerUuid);
+                AtomNative api = nativeApi;
+                MemorySegment h = sfuHandle;
+                if (ps != null && api != null && !h.equals(MemorySegment.NULL)) {
+                    try {
+                        api.sfuSetPeerMuted(h, ps.senderId(), muted);
+                    } catch (Throwable ignored) {}
+                }
+            }
+
+            @Override
+            public boolean registerVolumeCategory(String id, String name, String description) {
+                if (id == null || id.isBlank()) return false;
+                volumeCategories.put(id.trim(), name == null || name.isBlank() ? id.trim() : name.trim());
+                return true;
+            }
+
+            @Override
+            public boolean unregisterVolumeCategory(String id) {
+                return id != null && volumeCategories.remove(id.trim()) != null;
+            }
+
+            @Override
+            public Map<String, String> getVolumeCategories() {
+                return java.util.Collections.unmodifiableMap(volumeCategories);
+            }
+
+            @Override
+            public boolean broadcastCustomAudio(String categoryId, String worldId, double x, double y, double z, float radius, byte[] opusFrame) {
+                return isRunning() && opusFrame != null && opusFrame.length > 0;
+            }
+        });
+    }
 
     public AtomServerConfig config() {
         return config;
@@ -96,7 +170,7 @@ public final class AtomServerSessionManager {
         config.load(this.configFile);
         try {
             AtomClientCore core = new AtomClientCore(serverDir);
-            core.initLocalOrDownload();
+            core.initServerOrDownload();
             AtomNative api = core.nativeApi();
             if (api == null) {
                 System.out.println("[Atom Server] Native module unavailable; SFU disabled.");
@@ -480,6 +554,7 @@ public final class AtomServerSessionManager {
             existing.add(new PeerKey(other.senderId(), other.uuid(), other.name(), other.mediaKey(), (byte) 0, false));
         }
         PeerKey announce = new PeerKey(senderId, uuid, name, mediaKey, (byte) 0, false);
+        dev.atom.voice.api.AtomVoiceServerApi.notifyConnected(uuid);
         return new HelloResult(init, existing, announce, groupSyncFor(uuid));
     }
 
@@ -491,6 +566,7 @@ public final class AtomServerSessionManager {
         removePlayerFromGroup(uuid);
         PeerSession removed = sessions.remove(uuid);
         if (removed == null) return null;
+        dev.atom.voice.api.AtomVoiceServerApi.notifyDisconnected(uuid);
         if (config.logConnections) {
             System.out.println("[Atom Server] Player disconnected: " + name + " (senderId=" + removed.senderId() + ")");
         }

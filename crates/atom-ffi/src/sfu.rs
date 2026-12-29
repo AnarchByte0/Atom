@@ -40,7 +40,13 @@ pub unsafe extern "C" fn atom_sfu_start_addr(
         let bind_addr: SocketAddr = format!("{host}:{bind_port}")
             .parse()
             .unwrap_or_else(|_| format!("0.0.0.0:{bind_port}").parse().unwrap());
-        let Ok(runtime) = Runtime::new() else {
+        let Ok(runtime) = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .thread_stack_size(512 * 1024)
+            .thread_name("atom-sfu")
+            .enable_all()
+            .build()
+        else {
             return std::ptr::null_mut();
         };
         let cfg = SfuConfig {
