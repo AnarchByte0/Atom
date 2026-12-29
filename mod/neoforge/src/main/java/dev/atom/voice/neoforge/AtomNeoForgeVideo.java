@@ -26,17 +26,12 @@ public final class AtomNeoForgeVideo {
     public void pollIncomingFrames(AtomNative api, MemorySegment udpClient) {
         if (api == null || udpClient == null || udpClient.equals(MemorySegment.NULL)) return;
         try {
+            // TODO(neoforge-parity): remote head-video rendering is not implemented on
+            // NeoForge yet (no player render layer / texture upload path). Drain the
+            // queue without decoding: decoding here burned tick-thread CPU for frames
+            // that were thrown away, since nothing ever rendered them.
             for (int i = 0; i < 6; i++) {
-                AtomNative.PolledVideo vf = api.clientPollVideoFrame(udpClient, 65536);
-                if (vf == null) break;
-                int bytes = api.videoDecodeAbgrForPeer(vf.senderId(), vf.payload(), outW, outH, abgrScratch, MAX_ABGR_BYTES);
-                if (bytes > 0) {
-                    int w = outW.get(ValueLayout.JAVA_INT, 0);
-                    int h = outH.get(ValueLayout.JAVA_INT, 0);
-                    if (w > 0 && h > 0) {
-                        frames.put(vf.senderId(), new RemoteFrame(w, h, System.currentTimeMillis()));
-                    }
-                }
+                if (api.clientPollVideoFrame(udpClient, 65536) == null) break;
             }
         } catch (Throwable ignored) {}
     }

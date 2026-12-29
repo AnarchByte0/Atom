@@ -458,14 +458,17 @@ pub unsafe extern "C" fn atom_client_engine_video_lod_ms(
     sender_id: u16,
     now_ms: u64,
 ) -> u64 {
-    if handle.is_null() {
-        return atom_client::engine::OFF_SCREEN_INTERVAL_MS;
-    }
-    unsafe {
-        (*handle)
-            .0
-            .lock()
-            .map(|eng| eng.video_lod_interval_ms(sender_id, now_ms))
-            .unwrap_or(atom_client::engine::OFF_SCREEN_INTERVAL_MS)
-    }
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        if handle.is_null() {
+            return atom_client::engine::OFF_SCREEN_INTERVAL_MS;
+        }
+        unsafe {
+            (*handle)
+                .0
+                .lock()
+                .map(|eng| eng.video_lod_interval_ms(sender_id, now_ms))
+                .unwrap_or(atom_client::engine::OFF_SCREEN_INTERVAL_MS)
+        }
+    }))
+    .unwrap_or(atom_client::engine::OFF_SCREEN_INTERVAL_MS)
 }

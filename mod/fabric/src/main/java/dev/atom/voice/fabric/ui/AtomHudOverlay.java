@@ -32,6 +32,9 @@ public final class AtomHudOverlay {
     private static float muteAnim = 0.0f;
     private static float deafenAnim = 0.0f;
     private static long lastFrameMs = 0L;
+    private static String cachedTelemetryLoss = "";
+    private static float cachedTelemetryLossValue = Float.NaN;
+    private static long cachedTelemetryLossMs = 0L;
 
     public HudElement asHudElement() {
         return McCompat.wrapHud(this::extractRenderState);
@@ -136,8 +139,15 @@ public final class AtomHudOverlay {
         if (cfg.showDebugTelemetry) {
             Font font = mcRef.font;
             if (font != null) {
+                if (Float.isNaN(cachedTelemetryLossValue)
+                        || Math.abs(hud.packetLossPercent - cachedTelemetryLossValue) > 0.05f
+                        || now - cachedTelemetryLossMs >= 1000L) {
+                    cachedTelemetryLoss = String.format(java.util.Locale.ROOT, "%.1f%%", hud.packetLossPercent);
+                    cachedTelemetryLossValue = hud.packetLossPercent;
+                    cachedTelemetryLossMs = now;
+                }
                 String tel = "UDP " + hud.udpPingMs + "ms | "
-                        + String.format("%.1f%%", hud.packetLossPercent)
+                        + cachedTelemetryLoss
                         + " | " + hud.rxBitrateKbps + "/" + hud.txBitrateKbps + " kb/s"
                         + " | " + hud.activeVideoCodec;
                 int tw = font.width(tel) + 12;

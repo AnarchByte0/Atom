@@ -262,6 +262,7 @@ fn run_camera_thread(
 
     let mut scratch = Vec::<u8>::with_capacity((target_w * target_h * 4) as usize);
     let mut seq = 0u64;
+    let mut loop_started = std::time::Instant::now();
 
     while !stop.load(Ordering::Relaxed) {
         let frame = match camera.frame() {
@@ -297,6 +298,16 @@ fn run_camera_thread(
             std::mem::swap(&mut guard.rgba, &mut scratch);
         }
         frame_seq.store(seq, Ordering::Release);
+
+        // Pace processing to ~30 fps: consumers need at most 30 fps, but USB cameras
+        // often deliver 60-90 fps. Without this we box-filter every sensor frame and
+        // burn a core for frames nobody reads (latest-frame slot is overwritten).
+        let elapsed = loop_started.elapsed();
+        let budget = Duration::from_millis(33);
+        if elapsed < budget {
+            thread::sleep(budget - elapsed);
+        }
+        loop_started = std::time::Instant::now();
     }
 
     let _ = camera.stop_stream();

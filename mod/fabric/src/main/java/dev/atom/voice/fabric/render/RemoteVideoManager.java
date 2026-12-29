@@ -19,6 +19,8 @@ import java.util.concurrent.ConcurrentHashMap;
  */
 public final class RemoteVideoManager {
     private static final long STALE_TIMEOUT_MS = 2500L;
+    private static final java.util.concurrent.atomic.AtomicLong LAST_ERROR_LOG_MS =
+            new java.util.concurrent.atomic.AtomicLong(0L);
     private static final int MAX_DECODE_PIXELS = 256 * 256 * 4;
     // Packed planar YUV420p (I420) is 1.5 bytes/pixel (2.67x smaller than RGBA8888).
     private static final int MAX_DECODE_YUV = 256 * 256 * 3 / 2;
@@ -75,7 +77,15 @@ public final class RemoteVideoManager {
     private volatile AtomNative lastApi;
 
     public void registerPeer(int senderId, UUID uuid, String name) {
-        peersBySender.put(senderId, new PeerVideo(senderId, uuid, name));
+        PeerVideo previous = peersBySender.put(senderId, new PeerVideo(senderId, uuid, name));
+        if (previous != null) {
+            // Re-registration (new session reusing the sender id): release the old
+            // GPU/native texture instead of leaking it.
+            peerByEntityId.values().removeIf(v -> v == previous);
+            if (previous.texture != null) {
+                try { previous.texture.close(); } catch (Throwable ignored) {}
+            }
+        }
         senderByUuid.put(uuid, senderId);
     }
 
@@ -159,6 +169,9 @@ public final class RemoteVideoManager {
                     }
                     return;
                 }
+                // Decoder recognized the packet but reported inconsistent dimensions:
+                // do not pointlessly retry the same packet through YUV/RGBA decoders.
+                return;
             }
 
             int yuvBytes = api.videoDecodeYuv420ForPeer(senderId, encoded, outW, outH, yuvBuf, MAX_DECODE_YUV);
@@ -199,7 +212,13 @@ public final class RemoteVideoManager {
             pv.texture.upload();
             pv.lastFrameMs = now;
             pv.lastUploadMs = now;
-        } catch (Throwable ignored) {}
+        } catch (Throwable t) {
+            long nowMs = System.currentTimeMillis();
+            long lastLog = LAST_ERROR_LOG_MS.get();
+            if (nowMs - lastLog >= 5000L && LAST_ERROR_LOG_MS.compareAndSet(lastLog, nowMs)) {
+                System.out.println("[Atom] Remote video decode error: " + t);
+            }
+        }
     }
 
     private void ensureTexture(PeerVideo pv, int senderId, int w, int h) {
@@ -232,7 +251,7 @@ public final class RemoteVideoManager {
         }
     }
 
-    /** LUT-accelerated BT.601 YUV420p (I420) -> ABGR upload matching `atom_video_yuv.fsh`. */
+    /** LUT-accelerated BT.601 YUV420p (I420) -> ABGR CPU upload into the RGBA texture. */
     private void uploadYuv420(PeerVideo pv, int senderId, int w, int h, int cw, int ch, byte[] yuv) {
         ensureTexture(pv, senderId, w, h);
         NativeImage img = pv.texture.pixels();
@@ -260,29 +279,27 @@ public final class RemoteVideoManager {
         pv.lastFrameMs = System.currentTimeMillis();
     }
 
-    public static final Identifier YUV420_SHADER_ID =
-            Identifier.fromNamespaceAndPath("atom", "shaders/core/atom_yuv420");
-
-    /** Planar Y/U/V texture triplet for GPU YUV420p shader rendering (`atom_yuv420`). */
-    public record YuvTextures(Identifier y, Identifier u, Identifier v) {}
-
-    /**
-     * Returns planar Y/U/V textures when multi-sampler GPU YUV420p rendering is enabled by the
-     * active MC 26.x RenderPipeline, or null to fall back cleanly to the LUT-accelerated RGBA path.
-     */
-    public YuvTextures yuvTexturesForEntity(int entityId) {
-        return null;
-    }
-
     /** Returns the active remote video texture for a player entity ID, or null if none / stale. */
     public Identifier textureForEntity(int entityId) {
         PeerVideo cached = peerByEntityId.get(entityId);
         if (cached != null) {
             if (cached.texture == null) return null;
-            long now = System.currentTimeMillis();
-            if (now - cached.lastFrameMs > STALE_TIMEOUT_MS) return null;
-            cached.lastRenderedMs = now;
-            return cached.textureId;
+            // Entity ids are reused after despawn: never trust the cache blindly,
+            // otherwise a departed player's video can stick to a new player.
+            Minecraft mcNow = Minecraft.getInstance();
+            if (mcNow.level != null && mcNow.level.getEntity(entityId) instanceof Player currentPlayer) {
+                Integer currentSender = senderByUuid.get(currentPlayer.getUUID());
+                if (currentSender == null || currentSender.intValue() != cached.senderId) {
+                    peerByEntityId.remove(entityId, cached);
+                    cached = null;
+                }
+            }
+            if (cached != null) {
+                long now = System.currentTimeMillis();
+                if (now - cached.lastFrameMs > STALE_TIMEOUT_MS) return null;
+                cached.lastRenderedMs = now;
+                return cached.textureId;
+            }
         }
         Minecraft mc = Minecraft.getInstance();
         if (mc.level == null) return null;

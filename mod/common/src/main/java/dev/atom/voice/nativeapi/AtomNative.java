@@ -25,7 +25,6 @@ public final class AtomNative {
     private final MethodHandle loopbackStartRecording;
     private final MethodHandle loopbackStopRecording;
     private final MethodHandle loopbackIsRecording;
-    private final MethodHandle videoLipsyncCheck;
     private final MethodHandle videoHwBackend;
     private final MethodHandle videoSetHwEncode;
     private final MethodHandle videoSetPreferAv1;
@@ -146,7 +145,6 @@ public final class AtomNative {
             this.loopbackStartRecording = null;
             this.loopbackStopRecording = null;
             this.loopbackIsRecording = null;
-            this.videoLipsyncCheck = null;
             this.videoHwBackend = null;
             this.videoSetHwEncode = null;
             this.videoSetPreferAv1 = null;
@@ -203,8 +201,6 @@ public final class AtomNative {
                 FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS));
         this.loopbackIsRecording = optionalDowncall("atom_loopback_is_recording",
                 FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS));
-        this.videoLipsyncCheck = optionalDowncall("atom_video_lipsync_check",
-                FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.JAVA_SHORT, ValueLayout.JAVA_LONG, ValueLayout.JAVA_LONG));
         this.videoHwBackend = optionalDowncall("atom_video_hw_backend",
                 FunctionDescriptor.of(ValueLayout.JAVA_INT));
         this.videoSetHwEncode = optionalDowncall("atom_video_set_hw_encode",
@@ -527,16 +523,6 @@ public final class AtomNative {
             return (int) loopbackIsRecording.invokeExact(handle) == 1;
         } catch (Throwable t) {
             return false;
-        }
-    }
-
-    /** Checks A/V lip-sync for `peerId`: returns 0 (Display), 1 (Hold), or -1 (Drop). */
-    public int videoLipsyncCheck(int peerId, long videoTsUs, long audioTsUs) {
-        if (videoLipsyncCheck == null) return 0;
-        try {
-            return (int) videoLipsyncCheck.invokeExact((short) peerId, videoTsUs, audioTsUs);
-        } catch (Throwable t) {
-            return 0;
         }
     }
 

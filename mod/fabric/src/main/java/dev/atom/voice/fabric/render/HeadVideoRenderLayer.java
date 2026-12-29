@@ -26,6 +26,8 @@ public final class HeadVideoRenderLayer extends RenderLayer<AvatarRenderState, P
     private static final Identifier SOLID_WHITE_TEXTURE =
             Identifier.fromNamespaceAndPath("atom", "dynamic/solid_white");
     private static volatile boolean whiteTexRegistered = false;
+    private static final java.util.concurrent.atomic.AtomicLong LAST_ERROR_LOG_MS =
+            new java.util.concurrent.atomic.AtomicLong(0L);
     public static volatile boolean inGuiPreview = false;
     private static final int FULL_BRIGHT = 0x00F000F0;
 
@@ -191,10 +193,7 @@ public final class HeadVideoRenderLayer extends RenderLayer<AvatarRenderState, P
             final float fu0 = u0 == 0.0f ? inset : 1.0f - inset;
             final float fu1 = u1 == 1.0f ? 1.0f - inset : inset;
 
-            final RemoteVideoManager.YuvTextures yuvTex = isSelf ? null : mod.remoteVideo().yuvTexturesForEntity(state.id);
-            final var videoRenderType = yuvTex != null
-                    ? McCompat.entityVideoYuvRenderType(yuvTex.y(), yuvTex.u(), yuvTex.v())
-                    : McCompat.entityVideoRenderType(videoTex);
+            final var videoRenderType = McCompat.entityVideoRenderType(videoTex);
 
             collector.submitCustomGeometry(
                     poseStack,
@@ -215,7 +214,12 @@ public final class HeadVideoRenderLayer extends RenderLayer<AvatarRenderState, P
             );
 
             poseStack.popPose();
-        } catch (Throwable ignored) {
+        } catch (Throwable t) {
+            long nowMs = System.currentTimeMillis();
+            long lastLog = LAST_ERROR_LOG_MS.get();
+            if (nowMs - lastLog >= 5000L && LAST_ERROR_LOG_MS.compareAndSet(lastLog, nowMs)) {
+                System.out.println("[Atom] HeadVideoRenderLayer error: " + t);
+            }
         }
     }
 }

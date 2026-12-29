@@ -7,7 +7,6 @@ import dev.atom.voice.loader.Platform;
 import dev.atom.voice.nativeapi.AtomNative;
 import dev.atom.voice.net.AtomHandshake;
 import dev.atom.voice.net.ServerProtocolDetector;
-import dev.atom.voice.render.VulkanHeadVideoRenderer;
 import dev.atom.voice.server.AtomServerConfig;
 import dev.atom.voice.server.AtomServerSessionManager;
 import dev.atom.voice.server.AtomWireCodec;
@@ -32,6 +31,18 @@ import java.util.Set;
  * 6. Verifies multi-protocol server detection priority (Atom > SVC > Plasmo > NONE).
  */
 public final class AtomSmokeTest {
+    // Screen-space size estimate for a video quad (formerly VulkanHeadVideoRenderer,
+    // removed as dead code; this smoke test is its only caller).
+    private static int estimateScreenPx(double distanceBlocks, double quadSizeBlocks, int viewportHeightPx, double fovDeg) {
+        if (distanceBlocks <= 0.1) {
+            return viewportHeightPx;
+        }
+        double halfFovRad = Math.toRadians(fovDeg * 0.5);
+        double frustumHeightAtDist = 2.0 * distanceBlocks * Math.tan(halfFovRad);
+        int px = (int) Math.round((quadSizeBlocks / frustumHeightAtDist) * viewportHeightPx);
+        return Math.max(0, Math.min(viewportHeightPx, px));
+    }
+
     private static byte[] randomKey(SecureRandom rng) {
         byte[] k = new byte[32];
         rng.nextBytes(k);
@@ -141,7 +152,7 @@ public final class AtomSmokeTest {
             nativeApi.clientSendKeepalive(c2);
             Thread.sleep(25);
 
-            int screenPx = VulkanHeadVideoRenderer.estimateScreenPx(5.0, 1.0, 1080, 70.0);
+            int screenPx = estimateScreenPx(5.0, 1.0, 1080, 70.0);
             nativeApi.clientSendVisibility(c2, 1, screenPx, 0, 0);
             Thread.sleep(20);
 

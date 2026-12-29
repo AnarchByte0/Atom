@@ -918,12 +918,6 @@ public final class AtomNeoForgeClient {
         }
     }
 
-    /** Evaluates A/V lip-sync offset for a remote peer via Rust AvLipSync. */
-    public int checkPeerLipSync(int peerId, long videoTsUs, long audioTsUs) {
-        if (!nativeReady || core.nativeApi() == null) return 0;
-        return core.nativeApi().videoLipsyncCheck(peerId, videoTsUs, audioTsUs);
-    }
-
     public boolean isInActiveGroup(UUID playerUuid) {
         return playerUuid != null && activeGroupMembers.contains(playerUuid);
     }

@@ -59,6 +59,7 @@ import java.lang.foreign.ValueLayout;
 import java.net.InetSocketAddress;
 import java.net.SocketAddress;
 import java.nio.ByteBuffer;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -129,6 +130,22 @@ public final class AtomFabricMod implements ClientModInitializer {
     private final Arena netArena = Arena.ofShared();
     private final MemorySegment txAudioScratch = netArena.allocate(4096);
     private final MemorySegment txVideoScratch = netArena.allocate(65536);
+    // Background webcam encoding: the Rust codec pipeline is mutex-protected, but the
+    // Rust client handle is not thread-safe, so only encoding moves off the tick thread
+    // and encoded frames are sent by the tick thread on the next tick.
+    private final MemorySegment encodeRgbaCopy = netArena.allocate(192 * 144 * 4);
+    private final MemorySegment encodeOutCopy = netArena.allocate(65536);
+    private final java.util.concurrent.ExecutorService videoEncodeExec =
+            java.util.concurrent.Executors.newSingleThreadExecutor(runnable -> {
+                Thread thread = new Thread(runnable, "atom-video-encode");
+                thread.setDaemon(true);
+                return thread;
+            });
+    private final java.util.concurrent.atomic.AtomicBoolean videoEncodeBusy =
+            new java.util.concurrent.atomic.AtomicBoolean(false);
+    private volatile EncodedWebcamFrame pendingEncodedFrame;
+
+    private record EncodedWebcamFrame(byte[] low, byte[] mid, int tsUs) {}
     private int tickCounter = 0;
     private final WebcamTextureManager webcam = new WebcamTextureManager();
     private volatile boolean micTesting = false;
@@ -332,36 +349,56 @@ public final class AtomFabricMod implements ClientModInitializer {
         });
 
         try {
-            boolean fromCache = client.initLocalOrDownload();
-            AtomNative api = client.nativeApi();
-            api.videoSetHwEncode(config.hardwareVideoEncode);
-            api.videoSetPreferAv1(config.preferAv1);
-            api.videoSetPreferAv1Decode(config.preferAv1Decode);
-            int proto = api.protocolVersion();
-            this.abiVersion = api.abiVersion();
-            refreshDevices();
-            this.nativeReady = true;
-
-            MemorySegment sfu = api.sfuStart(0);
-            int sfuPort = 0;
-            if (!sfu.equals(MemorySegment.NULL)) {
-                sfuPort = api.sfuLocalPort(sfu);
-                api.sfuStop(sfu);
+            if (Files.isRegularFile(client.localCorePath())) {
+                boolean fromCache = client.initLocalOrDownload();
+                finishNativeInit(client.nativeApi(), fromCache);
+            } else {
+                // Downloading the native engine can take tens of seconds; never block
+                // game startup on it. Tick handlers already gate on nativeReady.
+                Thread initThread = new Thread(() -> {
+                    try {
+                        client.initCore();
+                        finishNativeInit(client.nativeApi(), false);
+                    } catch (Throwable t) {
+                        nativeReady = false;
+                        lastError = t.getClass().getSimpleName();
+                        System.out.println("[Atom] Native engine download/init failed: " + t);
+                    }
+                }, "atom-native-init");
+                initThread.setDaemon(true);
+                initThread.start();
             }
-
-            System.out.println("[Atom] Initialized successfully (source="
-                    + (fromCache ? "local-cache" : "github-release")
-                    + ", proto=v" + proto
-                    + ", abi=v" + this.abiVersion
-                    + ", audioDevs=" + inputDevices.size() + "/" + outputDevices.size()
-                    + ", cameras=" + cameraDevices.size()
-                    + ", sfuSelfTestPort=" + sfuPort + ")");
         } catch (Throwable t) {
             this.nativeReady = false;
             this.lastError = t.getClass().getSimpleName();
             System.out.println("[Atom] Native engine unavailable during test init: "
                     + t.getClass().getSimpleName() + ": " + t.getMessage());
         }
+    }
+
+    private void finishNativeInit(AtomNative api, boolean fromCache) throws Throwable {
+        api.videoSetHwEncode(config.hardwareVideoEncode);
+        api.videoSetPreferAv1(config.preferAv1);
+        api.videoSetPreferAv1Decode(config.preferAv1Decode);
+        int proto = api.protocolVersion();
+        this.abiVersion = api.abiVersion();
+        refreshDevices();
+        this.nativeReady = true;
+
+        MemorySegment sfu = api.sfuStart(0);
+        int sfuPort = 0;
+        if (!sfu.equals(MemorySegment.NULL)) {
+            sfuPort = api.sfuLocalPort(sfu);
+            api.sfuStop(sfu);
+        }
+
+        System.out.println("[Atom] Initialized successfully (source="
+                + (fromCache ? "local-cache" : "github-release")
+                + ", proto=v" + proto
+                + ", abi=v" + this.abiVersion
+                + ", audioDevs=" + inputDevices.size() + "/" + outputDevices.size()
+                + ", cameras=" + cameraDevices.size()
+                + ", sfuSelfTestPort=" + sfuPort + ")");
     }
 
     public void refreshDevices() {
@@ -575,6 +612,8 @@ public final class AtomFabricMod implements ClientModInitializer {
         Minecraft mc = Minecraft.getInstance();
         if (mc == null || mc.getConnection() == null) return;
         String clean = playerName.trim();
+        // Never interpolate unvalidated (potentially server-supplied) names into a command.
+        if (!clean.matches("[A-Za-z0-9_]{3,16}")) return;
         if (!compatClientHandle.equals(MemorySegment.NULL)) {
             mc.getConnection().sendCommand("voicechat invite " + clean);
         } else {
@@ -1526,6 +1565,7 @@ public final class AtomFabricMod implements ClientModInitializer {
         compatRadiusByPeer.clear();
         compatGroupPeers.clear();
         cachedOcclusionByPeer.clear();
+        acousticCache.clear();
         cachedRoomSize = 0f;
         svcGroups.clear();
         svcCategories.clear();
@@ -1683,47 +1723,79 @@ public final class AtomFabricMod implements ClientModInitializer {
         //    mode 3 = dual LOW+MID simulcast only when near viewers + >=3 far viewers exist
         if (newCamFrame && isCameraEnabled() && webcam.isLive() && !webcam.cameraHandle().equals(MemorySegment.NULL)) {
             try {
+                // Drain the previous background encode result on this thread: the Rust
+                // client handle is not thread-safe, so sends stay on the tick thread.
+                EncodedWebcamFrame done = pendingEncodedFrame;
+                if (done != null) {
+                    pendingEncodedFrame = null;
+                    if (done.low() != null && done.low().length > 0) {
+                        MemorySegment.copy(done.low(), 0, txVideoScratch, ValueLayout.JAVA_BYTE, 0L, done.low().length);
+                        api.clientSendVideoFrame(
+                                udpClientHandle,
+                                AtomHandshake.VIDEO_CODEC_H264,
+                                AtomHandshake.SPATIAL_LOW,
+                                AtomHandshake.TEMPORAL_15_FPS,
+                                true, done.tsUs(), txVideoScratch, done.low().length
+                        );
+                    }
+                    if (done.mid() != null && done.mid().length > 0) {
+                        MemorySegment.copy(done.mid(), 0, txVideoScratch, ValueLayout.JAVA_BYTE, 0L, done.mid().length);
+                        api.clientSendVideoFrame(
+                                udpClientHandle,
+                                AtomHandshake.VIDEO_CODEC_H264,
+                                AtomHandshake.SPATIAL_MID,
+                                AtomHandshake.TEMPORAL_15_FPS,
+                                true, done.tsUs(), txVideoScratch, done.mid().length
+                        );
+                    }
+                }
                 if (!api.clientIsVideoPaused(udpClientHandle)) {
                     if (api.clientTakeKeyframeRequest(udpClientHandle)) {
                         api.cameraRequestKeyframe(webcam.cameraHandle());
                     }
                     int mode = api.clientTargetVideoMode(udpClientHandle);
-                    long nowMs = System.currentTimeMillis();
-                    boolean speaking = isSpeaking();
-                    int tsUs = (int) (System.nanoTime() / 1000L);
-                    if (mode == 1 || mode == 3) {
-                        int lowLen = api.videoEncodeScaledRgba(
-                                webcam.cameraHandle(),
-                                webcam.lastFrameW(), webcam.lastFrameH(),
-                                webcam.rgbaBuffer(), webcam.lastFrameBytes(),
-                                128, 96, nowMs, speaking, txVideoScratch, 65536
-                        );
-                        if (lowLen > 0) {
-                            api.clientSendVideoFrame(
-                                    udpClientHandle,
-                                    AtomHandshake.VIDEO_CODEC_H264,
-                                    AtomHandshake.SPATIAL_LOW,
-                                    AtomHandshake.TEMPORAL_15_FPS,
-                                    true, tsUs, txVideoScratch, lowLen
-                            );
-                        }
-                    }
-                    if (mode == 2 || mode == 3) {
-                        int midLen = api.videoEncodeRgba(
-                                webcam.cameraHandle(),
-                                webcam.lastFrameW(), webcam.lastFrameH(),
-                                webcam.rgbaBuffer(), webcam.lastFrameBytes(),
-                                nowMs, speaking, txVideoScratch, 65536
-                        );
-                        if (midLen > 0) {
-                            api.clientSendVideoFrame(
-                                    udpClientHandle,
-                                    AtomHandshake.VIDEO_CODEC_H264,
-                                    AtomHandshake.SPATIAL_MID,
-                                    AtomHandshake.TEMPORAL_15_FPS,
-                                    true, tsUs, txVideoScratch, midLen
-                            );
-                        }
+                    // Encode on a background thread (Rust codec pipeline is mutex-protected);
+                    // drop the frame if encoding is still busy. Snapshot the shared rgba
+                    // buffer first because the next webcam tick overwrites it.
+                    if (videoEncodeBusy.compareAndSet(false, true)) {
+                        MemorySegment.copy(webcam.rgbaBuffer(), 0L, encodeRgbaCopy, 0L, webcam.lastFrameBytes());
+                        int frameW = webcam.lastFrameW();
+                        int frameH = webcam.lastFrameH();
+                        int frameBytes = webcam.lastFrameBytes();
+                        long nowMs = System.currentTimeMillis();
+                        boolean speaking = isSpeaking();
+                        int tsUs = (int) (System.nanoTime() / 1000L);
+                        MemorySegment camHandle = webcam.cameraHandle();
+                        videoEncodeExec.execute(() -> {
+                            try {
+                                byte[] low = null;
+                                byte[] mid = null;
+                                if (mode == 1 || mode == 3) {
+                                    int lowLen = api.videoEncodeScaledRgba(
+                                            camHandle, frameW, frameH,
+                                            encodeRgbaCopy, frameBytes,
+                                            128, 96, nowMs, speaking, encodeOutCopy, 65536);
+                                    if (lowLen > 0) {
+                                        low = encodeOutCopy.asSlice(0, lowLen).toArray(ValueLayout.JAVA_BYTE);
+                                    }
+                                }
+                                if (mode == 2 || mode == 3) {
+                                    int midLen = api.videoEncodeRgba(
+                                            camHandle, frameW, frameH,
+                                            encodeRgbaCopy, frameBytes,
+                                            nowMs, speaking, encodeOutCopy, 65536);
+                                    if (midLen > 0) {
+                                        mid = encodeOutCopy.asSlice(0, midLen).toArray(ValueLayout.JAVA_BYTE);
+                                    }
+                                }
+                                if (low != null || mid != null) {
+                                    pendingEncodedFrame = new EncodedWebcamFrame(low, mid, tsUs);
+                                }
+                            } catch (Throwable ignored) {
+                            } finally {
+                                videoEncodeBusy.set(false);
+                            }
+                        });
                     }
                 }
             } catch (Throwable ignored) {}

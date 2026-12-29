@@ -20,6 +20,8 @@ public final class WebcamTextureManager {
     public static final int CAPTURE_W = 192;
     public static final int CAPTURE_H = 144;
     private static final int MAX_BYTES = CAPTURE_W * CAPTURE_H * 4;
+    private static final java.util.concurrent.atomic.AtomicLong LAST_ERROR_LOG_MS =
+            new java.util.concurrent.atomic.AtomicLong(0L);
 
     private final Arena pollArena = Arena.ofShared();
     private final MemorySegment outW = pollArena.allocate(ValueLayout.JAVA_INT);
@@ -85,6 +87,12 @@ public final class WebcamTextureManager {
                 api.cameraStop(cameraHandle);
                 System.out.println("[Atom] Webcam stopped");
             } catch (Throwable ignored) {}
+        }
+        if (dynamicTexture != null) {
+            try { dynamicTexture.close(); } catch (Throwable ignored) {}
+            dynamicTexture = null;
+            texW = 0;
+            texH = 0;
         }
         this.cameraHandle = MemorySegment.NULL;
         this.running = false;
@@ -158,7 +166,12 @@ public final class WebcamTextureManager {
                 statusText = "LIVE";
             }
             return true;
-        } catch (Throwable ignored) {
+        } catch (Throwable t) {
+            long nowMs = System.currentTimeMillis();
+            long lastLog = LAST_ERROR_LOG_MS.get();
+            if (nowMs - lastLog >= 5000L && LAST_ERROR_LOG_MS.compareAndSet(lastLog, nowMs)) {
+                System.out.println("[Atom] Webcam frame upload error: " + t);
+            }
             return false;
         }
     }

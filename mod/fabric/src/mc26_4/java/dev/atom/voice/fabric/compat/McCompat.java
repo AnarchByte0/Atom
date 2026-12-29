@@ -2,6 +2,7 @@ package dev.atom.voice.fabric.compat;
 
 import com.mojang.blaze3d.platform.InputConstants;
 import com.mojang.blaze3d.platform.NativeImage;
+import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.math.Axis;
 import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElement;
@@ -10,6 +11,7 @@ import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.GuiPipeline;
 import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.gui.screens.social.EntityPortraitWidget;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.client.renderer.rendertype.RenderType;
 import net.minecraft.client.renderer.rendertype.RenderTypes;
@@ -103,11 +105,6 @@ public final class McCompat {
         return RenderTypes.entityTranslucentCull(tex);
     }
 
-    /** Multi-sampler YUV420p hook matching `atom_video_yuv.{vsh,fsh}` (falls back to RGBA entity layer). */
-    public static RenderType entityVideoYuvRenderType(Identifier texY, Identifier texU, Identifier texV) {
-        return entityVideoRenderType(texY);
-    }
-
     public static void rotateAxis(PoseStack poseStack, Axis axis, float degrees) {
         poseStack.rotateDegrees(axis, degrees);
     }
@@ -117,7 +114,11 @@ public final class McCompat {
             int x1, int y1, int x2, int y2,
             int scale, float yOffset, float mouseX, float mouseY, LocalPlayer player
     ) {
-        // InventoryScreen.extractEntityInInventoryFollowsMouse was removed in 26.4.1.
+        // 26.4.1 removed InventoryScreen.extractEntityInInventoryFollowsMouse; vanilla
+        // moved the same helper to EntityPortraitWidget (scale/yOffset semantics carry
+        // over 1:1, and it reads the mouse position from the extractor itself).
+        EntityPortraitWidget.extractEntityInInventoryFollowsMouse(
+                g, x1, y1, x2, y2, (float) scale, yOffset, player);
     }
 
     public interface DynTex {
@@ -139,14 +140,20 @@ public final class McCompat {
             @Override
             public void upload() {
                 try {
-                    NativeImage copy = new NativeImage(w, h, false);
-                    copy.copyFrom(img);
-                    TextureResources next = TextureResources.from2dImage(() -> label, copy);
-                    if (current != null) {
-                        current.close();
+                    if (current == null) {
+                        // One-time GPU allocation. from2dImage reads img but neither
+                        // retains nor closes it, so img stays owned by this DynTex.
+                        current = TextureResources.from2dImage(() -> label, img);
+                        Minecraft.getInstance().getTextureManager().registerProvider(
+                                id, new ExternalTextureProvider(current));
+                    } else {
+                        // In-place update of the existing GPU texture (its usage flags
+                        // include COPY_DST). The previous implementation recreated the
+                        // GPU texture every frame and leaked the NativeImage copy,
+                        // because from2dImage does not close its input either.
+                        img.writeToGpuTexture(
+                                RenderSystem.getDevice().createCommandEncoder(), current.texture());
                     }
-                    current = next;
-                    Minecraft.getInstance().getTextureManager().registerProvider(id, new ExternalTextureProvider(next));
                 } catch (Throwable ignored) {}
             }
 
