@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "atom",
-  "version": "3.0.20",
+  "version": "3.1.0",
   "name": "Atom Voice & Video",
   "description": "3D proximity voice chat & live overhead webcams for Minecraft.",
   "contact": {
