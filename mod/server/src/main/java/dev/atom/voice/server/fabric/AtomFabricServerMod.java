@@ -90,23 +90,14 @@ public final class AtomFabricServerMod implements ModInitializer {
                                 .executes(ctx -> AtomServerCommands.executeBroadcast(
                                         sessions, fabricAdapter(ctx.getSource())) ? 1 : 0)));
                 dispatcher.register(Commands.literal("atom")
-                        .requires(src -> {
-                            ServerPlayer player = src.getPlayer();
-                            if (player == null) {
-                                return true;
-                            }
-                            if (src.getServer() != null && src.getServer().getPlayerList().isOp(player.nameAndId())) {
-                                return true;
-                            }
-                            return sessions.hasPermission(player.getUUID(), AtomPermissionProvider.PERM_ADMIN, false);
-                        })
                         .then(Commands.literal("reload")
-                                .executes(ctx -> AtomServerCommands.executeReload(sessions, fabricAdapter(ctx.getSource())) ? 1 : 0))
+                                .executes(ctx -> isAdmin(ctx.getSource()) && AtomServerCommands.executeReload(sessions, fabricAdapter(ctx.getSource())) ? 1 : 0))
                         .then(Commands.literal("status")
-                                .executes(ctx -> AtomServerCommands.executeStatus(sessions, fabricAdapter(ctx.getSource())) ? 1 : 0))
+                                .executes(ctx -> isAdmin(ctx.getSource()) && AtomServerCommands.executeStatus(sessions, fabricAdapter(ctx.getSource())) ? 1 : 0))
                         .then(Commands.literal("mute")
                                 .then(Commands.argument("player", EntityArgument.player())
                                         .executes(ctx -> {
+                                            if (!isAdmin(ctx.getSource())) return 0;
                                             ServerPlayer target = EntityArgument.getPlayer(ctx, "player");
                                             return AtomServerCommands.executeMute(
                                                     sessions, fabricAdapter(ctx.getSource()),
@@ -115,6 +106,7 @@ public final class AtomFabricServerMod implements ModInitializer {
                         .then(Commands.literal("unmute")
                                 .then(Commands.argument("player", EntityArgument.player())
                                         .executes(ctx -> {
+                                            if (!isAdmin(ctx.getSource())) return 0;
                                             ServerPlayer target = EntityArgument.getPlayer(ctx, "player");
                                             return AtomServerCommands.executeUnmute(
                                                     sessions, fabricAdapter(ctx.getSource()),
@@ -125,6 +117,7 @@ public final class AtomFabricServerMod implements ModInitializer {
                                         .then(Commands.argument("name", StringArgumentType.word())
                                                 .then(Commands.argument("radius", DoubleArgumentType.doubleArg(4.0, 512.0))
                                                         .executes(ctx -> {
+                                                            if (!isAdmin(ctx.getSource())) return 0;
                                                             String name = StringArgumentType.getString(ctx, "name");
                                                             double radius = DoubleArgumentType.getDouble(ctx, "radius");
                                                             var pos = ctx.getSource().getPosition();
@@ -135,12 +128,13 @@ public final class AtomFabricServerMod implements ModInitializer {
                                 .then(Commands.literal("remove")
                                         .then(Commands.argument("name", StringArgumentType.word())
                                                 .executes(ctx -> {
+                                                    if (!isAdmin(ctx.getSource())) return 0;
                                                     String name = StringArgumentType.getString(ctx, "name");
                                                     return AtomServerCommands.executeZoneRemove(
                                                             sessions, fabricAdapter(ctx.getSource()), name) ? 1 : 0;
                                                 })))
                                 .then(Commands.literal("list")
-                                        .executes(ctx -> AtomServerCommands.executeZoneList(sessions, fabricAdapter(ctx.getSource()))))));
+                                        .executes(ctx -> isAdmin(ctx.getSource()) ? AtomServerCommands.executeZoneList(sessions, fabricAdapter(ctx.getSource())) : 0))));
         });
 
         ServerPlayNetworking.registerGlobalReceiver(ClientHelloPayload.TYPE, (payload, context) -> {
@@ -207,6 +201,15 @@ public final class AtomFabricServerMod implements ModInitializer {
         if (ServerPlayNetworking.canSend(player, GroupSyncPayload.TYPE)) {
             ServerPlayNetworking.send(player, GroupSyncPayload.fromCore(res.groupsForJoiner()));
         }
+    }
+
+    private boolean isAdmin(net.minecraft.commands.CommandSourceStack src) {
+        ServerPlayer p = src.getPlayer();
+        if (p == null) return true;
+        if (src.getServer() != null && src.getServer().getPlayerList().isOp(p.nameAndId())) return true;
+        if (sessions.hasPermission(p.getUUID(), AtomPermissionProvider.PERM_ADMIN, false)) return true;
+        src.sendFailure(Component.literal("[Atom] No permission."));
+        return false;
     }
 
     private AtomServerCommands.PlatformAdapter fabricAdapter(net.minecraft.commands.CommandSourceStack src) {
