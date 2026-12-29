@@ -156,3 +156,24 @@ pub unsafe extern "C" fn atom_compat_destroy(handle: *mut CompatClientHandle) {
         let _ = unsafe { Box::from_raw(handle) };
     });
 }
+
+/// Parses an SVC `voicechat-volumes.properties` buffer and returns the number of valid entries.
+///
+/// # Safety
+/// `ptr` must point to `len` readable UTF-8 bytes when `len > 0`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn atom_compat_count_svc_volumes(ptr: *const u8, len: usize) -> i32 {
+    ffi_guard(|| {
+        if len == 0 {
+            return 0;
+        }
+        if ptr.is_null() {
+            return AtomStatus::NullPtr as i32;
+        }
+        let bytes = unsafe { std::slice::from_raw_parts(ptr, len) };
+        let Ok(text) = std::str::from_utf8(bytes) else {
+            return AtomStatus::InvalidArg as i32;
+        };
+        atom_compat::migration::parse_svc_volumes(text).len() as i32
+    })
+}

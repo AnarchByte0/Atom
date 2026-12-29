@@ -519,3 +519,46 @@ pub unsafe extern "C" fn atom_loopback_stop(handle: *mut LoopbackHandle) {
         let _ = unsafe { Box::from_raw(handle) };
     });
 }
+
+/// Computes complete 3D spatial attenuation, pan, front/elevation dots, and screen pixel LOD in Rust.
+///
+/// # Safety
+/// `out` must be a valid writable pointer to `atom_audio::dsp::Spatial3dOut`.
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn atom_audio_compute_spatial_3d(
+    lx: f64,
+    ly: f64,
+    lz: f64,
+    yaw_deg: f32,
+    pitch_deg: f32,
+    tx: f64,
+    ty: f64,
+    tz: f64,
+    radius: f32,
+    atten_factor: f32,
+    in_group: u8,
+    out: *mut atom_audio::dsp::Spatial3dOut,
+) {
+    ffi_guard_void(|| {
+        if out.is_null() {
+            return;
+        }
+        let res = atom_audio::dsp::compute_peer_spatial_3d(
+            lx,
+            ly,
+            lz,
+            yaw_deg,
+            pitch_deg,
+            tx,
+            ty,
+            tz,
+            radius,
+            atten_factor,
+            in_group != 0,
+        );
+        unsafe {
+            *out = res;
+        }
+    });
+}

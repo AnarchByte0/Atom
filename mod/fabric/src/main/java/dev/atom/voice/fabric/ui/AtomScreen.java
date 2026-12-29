@@ -97,9 +97,9 @@ public final class AtomScreen extends McCompat.AtomBaseScreen {
             final int idx = i;
             boolean isGear = (i == 6);
             int tabW = isGear ? 22 : 52;
-            String label = isGear ? "⚙" : tabs[i].title();
-            AtomButton tabBtn = AtomButton.tab(tx, ty, tabW, 20, label,
-                    () -> activeTab == idx, () -> switchTab(idx));
+            AtomButton tabBtn = isGear
+                    ? AtomButton.vectorIcon(tx, ty, tabW, 20, () -> activeTab == idx, true, AtomUiDraw::drawGearIcon, () -> switchTab(idx))
+                    : AtomButton.tab(tx, ty, tabW, 20, tabs[i].title(), () -> activeTab == idx, () -> switchTab(idx));
             if (i == 2) {
                 camTabX = tx;
                 camTabY = ty;

@@ -86,13 +86,18 @@ struct PeerPlayback {
     last_out_l: f32,
     last_out_r: f32,
     samples: VecDeque<f32>,
-    /// Jitter-buffer state: playback starts after prebuffer, resets after long starvation.
+    /// Jitter-buffer state: playback starts after adaptive prebuffer (20–80 ms), resets after starvation.
     started: bool,
     starve_frames: u32,
+    target_prebuffer_samples: usize,
+    clean_frames: u32,
+    /// Consecutive near-silent samples for DTX / silence fast-path DSP bypass.
+    silence_samples: u32,
 }
 
 impl PeerPlayback {
     fn new(sample_rate: u32) -> Self {
+        let min_prebuf = (sample_rate as usize / 50).max(1); // 20 ms
         Self {
             stereo_reverb: StereoCaveReverb::new(sample_rate),
             hrtf: BinauralHrtf::new(sample_rate),
@@ -106,6 +111,9 @@ impl PeerPlayback {
             samples: VecDeque::with_capacity(960 * 10),
             started: false,
             starve_frames: 0,
+            target_prebuffer_samples: min_prebuf,
+            clean_frames: 0,
+            silence_samples: 0,
         }
     }
 
@@ -796,9 +804,13 @@ fn run_loopback_thread(
     let mut frac = 0.0f32;
     let mut last_sample = 0.0f32;
     let mut last_raw = (0.0f32, 0.0f32);
-    // Jitter prebuffer (80 ms = 4 Opus frames): prevents 50 ms MC tick bursts
-    // from draining the buffer to zero mid-sentence.
-    let prebuffer = (out_rate * 0.08).max(1.0) as usize;
+    // Adaptive jitter prebuffer bounds (20 ms .. 80 ms at device output rate).
+    let min_prebuffer = (out_rate * 0.02).max(1.0) as usize;
+    let max_prebuffer = (out_rate * 0.08).max(min_prebuffer as f32) as usize;
+    let step_up = min_prebuffer;
+    let step_down = (out_rate * 0.01).max(1.0) as usize;
+    let clean_threshold = (out_rate * 5.0).max(1.0) as u32; // ~5 s clean audio
+    let silence_bypass_samples = (out_rate * 0.1).max(1.0) as u32; // 100 ms reverb tail cleared
     let starve_limit = (out_rate / 10.0).max(1.0) as u32;
     let mut pull_stereo = move |map_opt: &mut Option<parking_lot::MutexGuard<'_, FxHashMap<u16, PeerPlayback>>>| -> (f32, f32) {
         let vol = f32::from_bits(p_out.master_vol_bits.load(Ordering::Relaxed));
@@ -829,7 +841,7 @@ fn run_loopback_thread(
         if let Some(map) = map_opt.as_deref_mut() {
             for peer in map.values_mut() {
                 if !peer.started {
-                    if peer.samples.len() >= prebuffer {
+                    if peer.samples.len() >= peer.target_prebuffer_samples.clamp(min_prebuffer, max_prebuffer) {
                         peer.started = true;
                         peer.starve_frames = 0;
                     } else {
@@ -838,6 +850,25 @@ fn run_loopback_thread(
                 }
                 if let Some(ps) = peer.samples.pop_front() {
                     peer.starve_frames = 0;
+                    peer.clean_frames = peer.clean_frames.saturating_add(1);
+                    if peer.clean_frames >= clean_threshold {
+                        peer.clean_frames = 0;
+                        peer.target_prebuffer_samples = peer
+                            .target_prebuffer_samples
+                            .saturating_sub(step_down)
+                            .max(min_prebuffer);
+                    }
+                    // DTX / silence fast-path: skip HRTF & reverb once tail decays.
+                    if ps.abs() < 1e-4 {
+                        peer.silence_samples = peer.silence_samples.saturating_add(1);
+                        if peer.silence_samples > silence_bypass_samples {
+                            peer.last_out_l *= 0.9;
+                            peer.last_out_r *= 0.9;
+                            continue;
+                        }
+                    } else {
+                        peer.silence_samples = 0;
+                    }
                     peer.smoothed_vol += (peer.spatial.volume - peer.smoothed_vol) * 0.004;
                     peer.smoothed_pan += (peer.spatial.pan - peer.smoothed_pan) * 0.004;
                     peer.smoothed_front += (peer.spatial.front_dot - peer.smoothed_front) * 0.004;
@@ -870,7 +901,12 @@ fn run_loopback_thread(
                     left += peer.last_out_l + rl;
                     right += peer.last_out_r + rr;
                     peer.starve_frames = peer.starve_frames.saturating_add(1);
+                    peer.clean_frames = 0;
                     if peer.starve_frames > starve_limit {
+                        peer.target_prebuffer_samples = peer
+                            .target_prebuffer_samples
+                            .saturating_add(step_up)
+                            .min(max_prebuffer);
                         peer.started = false;
                         peer.starve_frames = 0;
                         peer.last_out_l = 0.0;

@@ -1,5 +1,6 @@
 pub mod backend;
 pub mod client;
+pub mod migration;
 pub mod plasmo;
 pub mod svc;
 

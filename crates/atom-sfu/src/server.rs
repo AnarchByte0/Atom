@@ -166,6 +166,7 @@ struct SfuInner {
     max_player_bitrate_kbps: std::sync::atomic::AtomicU32,
     server_video_limiter: parking_lot::Mutex<Option<TokenBucket>>,
     peers: RwLock<FxHashMap<u16, PeerState>>,
+    spatial: RwLock<crate::spatial::SpatialHashGrid>,
     pool: parking_lot::Mutex<PacketPool>,
     shutdown: Notify,
 }
@@ -213,6 +214,7 @@ impl SfuServer {
                 max_player_bitrate_kbps: std::sync::atomic::AtomicU32::new(max_player_kbps),
                 server_video_limiter: parking_lot::Mutex::new(server_limiter),
                 peers: RwLock::new(FxHashMap::default()),
+                spatial: RwLock::new(crate::spatial::SpatialHashGrid::default()),
                 pool: parking_lot::Mutex::new(PacketPool::new(128)),
                 shutdown: Notify::new(),
             }),
@@ -327,6 +329,17 @@ impl SfuServer {
 
     pub fn remove_peer(&self, sender_id: u16) {
         self.inner.peers.write().remove(&sender_id);
+        self.inner.spatial.write().remove(sender_id);
+    }
+
+    /// Updates a peer's 3D world position (in millimeters) in the O(1) spatial hash grid.
+    pub fn update_peer_position(&self, sender_id: u16, x_mm: i32, y_mm: i32, z_mm: i32) {
+        self.inner.spatial.write().update(sender_id, x_mm, y_mm, z_mm);
+    }
+
+    /// Queries peer IDs within `radius_mm` of `(x_mm, y_mm, z_mm)` using the O(1) spatial hash grid.
+    pub fn query_nearby_peers(&self, x_mm: i32, y_mm: i32, z_mm: i32, radius_mm: i32, out: &mut Vec<u16>) {
+        self.inner.spatial.read().query_radius(x_mm, y_mm, z_mm, radius_mm, out);
     }
 
     pub fn shutdown(&self) {

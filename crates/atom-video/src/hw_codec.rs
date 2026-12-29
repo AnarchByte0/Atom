@@ -4,6 +4,7 @@ use atom_protocol::CodecCaps;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 static HW_ENCODE_ENABLED: AtomicBool = AtomicBool::new(true);
+static HW_DECODE_ENABLED: AtomicBool = AtomicBool::new(true);
 static PREFER_AV1: AtomicBool = AtomicBool::new(false);
 static PREFER_AV1_DECODE: AtomicBool = AtomicBool::new(true);
 
@@ -15,6 +16,16 @@ pub fn set_hw_encode_enabled(enabled: bool) {
 /// Returns whether GPU hardware video encoding is currently enabled.
 pub fn is_hw_encode_enabled() -> bool {
     HW_ENCODE_ENABLED.load(Ordering::Relaxed)
+}
+
+/// Enables or disables GPU hardware video decoding globally (falls back to CPU `libdav1d` / `OpenH264`).
+pub fn set_hw_decode_enabled(enabled: bool) {
+    HW_DECODE_ENABLED.store(enabled, Ordering::Relaxed);
+}
+
+/// Returns whether GPU hardware video decoding is currently enabled.
+pub fn is_hw_decode_enabled() -> bool {
+    HW_DECODE_ENABLED.load(Ordering::Relaxed)
 }
 
 /// Sets whether `VideoCodecPipeline` prefers AV1 (NVENC AV1 GPU -> rav1e CPU) over H.264.
@@ -482,17 +493,19 @@ impl VideoCodecPipeline {
         if packet.first() == Some(&CompactYuvCodec::MAGIC) {
             return CompactYuvCodec::decode_to_rgba(packet);
         }
-        #[cfg(target_os = "windows")]
-        if let Some(dec) = self.mf_dec.as_mut()
-            && let Some(frame) = dec.decode_to_rgba(packet)
-        {
-            return Some(frame);
-        }
-        #[cfg(target_os = "macos")]
-        if let Some(dec) = self.vt_dec.as_mut()
-            && let Some(frame) = dec.decode_to_rgba(packet)
-        {
-            return Some(frame);
+        if is_hw_decode_enabled() {
+            #[cfg(target_os = "windows")]
+            if let Some(dec) = self.mf_dec.as_mut()
+                && let Some(frame) = dec.decode_to_rgba(packet)
+            {
+                return Some(frame);
+            }
+            #[cfg(target_os = "macos")]
+            if let Some(dec) = self.vt_dec.as_mut()
+                && let Some(frame) = dec.decode_to_rgba(packet)
+            {
+                return Some(frame);
+            }
         }
         if is_prefer_av1_decode()
             && self.av1.is_available()

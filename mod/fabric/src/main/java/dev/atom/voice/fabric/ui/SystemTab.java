@@ -21,11 +21,11 @@ public final class SystemTab implements AtomTab {
 
     private static String cornerArrow(AtomConfig.HudPosition pos) {
         return switch (pos) {
-            case BOTTOM_LEFT -> "↙";
-            case BOTTOM_RIGHT -> "↘";
-            case TOP_LEFT -> "↖";
-            case TOP_RIGHT -> "↗";
-            default -> "↙";
+            case BOTTOM_LEFT -> I18n.tr("НЛ");
+            case BOTTOM_RIGHT -> I18n.tr("НП");
+            case TOP_LEFT -> I18n.tr("ВЛ");
+            case TOP_RIGHT -> I18n.tr("ВП");
+            default -> I18n.tr("НЛ");
         };
     }
 
@@ -43,10 +43,13 @@ public final class SystemTab implements AtomTab {
         AtomFabricMod mod = ctx.mod();
         AtomConfig cfg = mod.config();
 
-        // 4 one-click HUD presets (side & corner built right into the buttons — no duplicate pills)
-        int pY = y + 63;
+        int cx = x + 8;
+        int cw = w - 16;
+
+        // 4 one-click HUD presets inside Card 2 (y+68, h=20)
+        int pY = y + 68;
         int pGap = 6;
-        int pW = (w - pGap * 3) / 4;
+        int pW = (cw - pGap * 3) / 4;
         String dockLabel = cfg.hudPosition == AtomConfig.HudPosition.HOTBAR_DOCKED
                 ? (cfg.hudDockRight ? I18n.tr("Біля ▶") : I18n.tr("◀ Біля"))
                 : I18n.tr("Біля хотб.");
@@ -54,10 +57,10 @@ public final class SystemTab implements AtomTab {
                 ? (I18n.tr("Кут ") + cornerArrow(cfg.hudPosition))
                 : I18n.tr("У куті");
 
-        ctx.addWidget().accept(AtomButton.tab(x, pY, pW, 20, I18n.tr("Хотбар"),
+        ctx.addWidget().accept(AtomButton.tab(cx, pY, pW, 20, I18n.tr("Хотбар"),
                 () -> cfg.hudPosition == AtomConfig.HudPosition.HOTBAR_ONLY,
                 () -> { cfg.applyHudPreset(AtomConfig.HudPosition.HOTBAR_ONLY); mod.saveConfig(); ctx.rebuild().run(); }));
-        ctx.addWidget().accept(AtomButton.tab(x + (pW + pGap), pY, pW, 20, dockLabel,
+        ctx.addWidget().accept(AtomButton.tab(cx + (pW + pGap), pY, pW, 20, dockLabel,
                 () -> cfg.hudPosition == AtomConfig.HudPosition.HOTBAR_DOCKED,
                 () -> {
                     if (cfg.hudPosition == AtomConfig.HudPosition.HOTBAR_DOCKED) {
@@ -68,7 +71,7 @@ public final class SystemTab implements AtomTab {
                     mod.saveConfig();
                     ctx.rebuild().run();
                 }));
-        ctx.addWidget().accept(AtomButton.tab(x + (pW + pGap) * 2, pY, pW, 20, cornerLabel,
+        ctx.addWidget().accept(AtomButton.tab(cx + (pW + pGap) * 2, pY, pW, 20, cornerLabel,
                 cfg::isCornerHud,
                 () -> {
                     AtomConfig.HudPosition next = cfg.isCornerHud()
@@ -78,84 +81,84 @@ public final class SystemTab implements AtomTab {
                     mod.saveConfig();
                     ctx.rebuild().run();
                 }));
-        ctx.addWidget().accept(AtomButton.tab(x + (pW + pGap) * 3, pY, w - (pW + pGap) * 3, 20, I18n.tr("Сховано"),
+        ctx.addWidget().accept(AtomButton.tab(cx + (pW + pGap) * 3, pY, cw - (pW + pGap) * 3, 20, I18n.tr("Сховано"),
                 () -> cfg.hudPosition == AtomConfig.HudPosition.HIDDEN,
                 () -> { cfg.applyHudPreset(AtomConfig.HudPosition.HIDDEN); mod.saveConfig(); ctx.rebuild().run(); }));
 
         // HUD element toggles under explicit "Елементи HUD" label (hide video toggles when server has no video)
-        int tY = y + 100;
+        int tY = y + 106;
         int tGap = 4;
         if (mod.isVideoSupportedOnServer()) {
-            int tW = (w - tGap * 5) / 6;
-            ctx.addWidget().accept(AtomButton.toggleDot(x, tY, tW, 20,
+            int tW = (cw - tGap * 5) / 6;
+            ctx.addWidget().accept(AtomButton.toggleDot(cx, tY, tW, 20,
                     () -> I18n.tr("Мік."), () -> cfg.hudShowMic,
                     () -> { cfg.hudShowMic = !cfg.hudShowMic; mod.saveConfig(); }));
-            ctx.addWidget().accept(AtomButton.toggleDot(x + (tW + tGap), tY, tW, 20,
+            ctx.addWidget().accept(AtomButton.toggleDot(cx + (tW + tGap), tY, tW, 20,
                     () -> I18n.tr("Кам."), () -> cfg.hudShowCamera,
                     () -> { cfg.hudShowCamera = !cfg.hudShowCamera; mod.saveConfig(); }));
-            ctx.addWidget().accept(AtomButton.toggleDot(x + (tW + tGap) * 2, tY, tW, 20,
+            ctx.addWidget().accept(AtomButton.toggleDot(cx + (tW + tGap) * 2, tY, tW, 20,
                     () -> I18n.tr("Голос"), () -> cfg.hudSpeakGlow,
                     () -> { cfg.hudSpeakGlow = !cfg.hudSpeakGlow; mod.saveConfig(); }));
-            ctx.addWidget().accept(AtomButton.toggleDot(x + (tW + tGap) * 3, tY, tW, 20,
+            ctx.addWidget().accept(AtomButton.toggleDot(cx + (tW + tGap) * 3, tY, tW, 20,
                     () -> I18n.tr("Мут"), () -> cfg.hudMuteTint,
                     () -> { cfg.hudMuteTint = !cfg.hudMuteTint; mod.saveConfig(); }));
-            ctx.addWidget().accept(AtomButton.toggleDot(x + (tW + tGap) * 4, tY, tW, 20,
+            ctx.addWidget().accept(AtomButton.toggleDot(cx + (tW + tGap) * 4, tY, tW, 20,
                     () -> I18n.tr("Група"), () -> cfg.hudShowGroupMembers,
                     () -> { cfg.hudShowGroupMembers = !cfg.hudShowGroupMembers; mod.saveConfig(); }));
-            ctx.addWidget().accept(AtomButton.toggleDot(x + (tW + tGap) * 5, tY, w - (tW + tGap) * 5, 20,
+            ctx.addWidget().accept(AtomButton.toggleDot(cx + (tW + tGap) * 5, tY, cw - (tW + tGap) * 5, 20,
                     () -> "REC", () -> cfg.hudBlinkRecDot,
                     () -> { cfg.hudBlinkRecDot = !cfg.hudBlinkRecDot; mod.saveConfig(); }));
         } else {
-            int tW = (w - tGap * 3) / 4;
-            ctx.addWidget().accept(AtomButton.toggleDot(x, tY, tW, 20,
+            int tW = (cw - tGap * 3) / 4;
+            ctx.addWidget().accept(AtomButton.toggleDot(cx, tY, tW, 20,
                     () -> I18n.tr("Мік."), () -> cfg.hudShowMic,
                     () -> { cfg.hudShowMic = !cfg.hudShowMic; mod.saveConfig(); }));
-            ctx.addWidget().accept(AtomButton.toggleDot(x + (tW + tGap), tY, tW, 20,
+            ctx.addWidget().accept(AtomButton.toggleDot(cx + (tW + tGap), tY, tW, 20,
                     () -> I18n.tr("Голос"), () -> cfg.hudSpeakGlow,
                     () -> { cfg.hudSpeakGlow = !cfg.hudSpeakGlow; mod.saveConfig(); }));
-            ctx.addWidget().accept(AtomButton.toggleDot(x + (tW + tGap) * 2, tY, tW, 20,
+            ctx.addWidget().accept(AtomButton.toggleDot(cx + (tW + tGap) * 2, tY, tW, 20,
                     () -> I18n.tr("Мут"), () -> cfg.hudMuteTint,
                     () -> { cfg.hudMuteTint = !cfg.hudMuteTint; mod.saveConfig(); }));
-            ctx.addWidget().accept(AtomButton.toggleDot(x + (tW + tGap) * 3, tY, w - (tW + tGap) * 3, 20,
+            ctx.addWidget().accept(AtomButton.toggleDot(cx + (tW + tGap) * 3, tY, cw - (tW + tGap) * 3, 20,
                     () -> I18n.tr("Група"), () -> cfg.hudShowGroupMembers,
                     () -> { cfg.hudShowGroupMembers = !cfg.hudShowGroupMembers; mod.saveConfig(); }));
         }
 
-        // Fine-tune sliders (intensity always shown unless HIDDEN; position sliders shown for non-HOTBAR_ONLY)
+        // Fine-tune sliders inside Card 2 (y+134, h=22)
         boolean showPositionSliders = cfg.hudPosition != AtomConfig.HudPosition.HOTBAR_ONLY
                 && cfg.hudPosition != AtomConfig.HudPosition.HIDDEN;
         boolean showIntensitySlider = cfg.hudPosition != AtomConfig.HudPosition.HIDDEN;
         if (showPositionSliders) {
-            int sY = y + 125;
+            int sY = y + 136;
             int sGap = 6;
-            int sW = (w - sGap * 3) / 4;
-            ctx.addWidget().accept(new AtomSlider(x, sY, sW, 22,
+            int sW = (cw - sGap * 3) / 4;
+            ctx.addWidget().accept(new AtomSlider(cx, sY, sW, 22,
                     I18n.tr("Зсув X"),
                     () -> (cfg.hudOffsetX + 200) / 400.0,
                     () -> (cfg.hudOffsetX >= 0 ? "+" : "") + cfg.hudOffsetX,
                     f -> cfg.hudOffsetX = -200 + (int) Math.round(f * 400.0),
                     mod::saveConfig));
-            ctx.addWidget().accept(new AtomSlider(x + sW + sGap, sY, sW, 22,
+            ctx.addWidget().accept(new AtomSlider(cx + sW + sGap, sY, sW, 22,
                     I18n.tr("Зсув Y"),
                     () -> (cfg.hudOffsetY + 120) / 240.0,
                     () -> (cfg.hudOffsetY >= 0 ? "+" : "") + cfg.hudOffsetY,
                     f -> cfg.hudOffsetY = -120 + (int) Math.round(f * 240.0),
                     mod::saveConfig));
-            ctx.addWidget().accept(new AtomSlider(x + (sW + sGap) * 2, sY, sW, 22,
+            ctx.addWidget().accept(new AtomSlider(cx + (sW + sGap) * 2, sY, sW, 22,
                     I18n.tr("Масштаб"),
                     () -> (cfg.hudScale - 0.75f) / 1.0f,
                     () -> Math.round(cfg.hudScale * 100) + "%",
                     f -> cfg.hudScale = 0.75f + (float) f,
                     mod::saveConfig));
-            ctx.addWidget().accept(new AtomSlider(x + (sW + sGap) * 3, sY, w - (sW + sGap) * 3, 22,
+            ctx.addWidget().accept(new AtomSlider(cx + (sW + sGap) * 3, sY, cw - (sW + sGap) * 3, 22,
                     I18n.tr("Яскравість"),
                     () -> (cfg.hudIntensity - 0.30f) / 1.70f,
                     () -> Math.round(cfg.hudIntensity * 100) + "%",
                     f -> cfg.hudIntensity = 0.30f + (float) f * 1.70f,
                     mod::saveConfig));
         } else if (showIntensitySlider) {
-            int sY = y + 125;
-            ctx.addWidget().accept(new AtomSlider(x, sY, w, 22,
+            int sY = y + 136;
+            ctx.addWidget().accept(new AtomSlider(cx, sY, cw, 22,
                     I18n.tr("Яскравість підсвітки"),
                     () -> (cfg.hudIntensity - 0.30f) / 1.70f,
                     () -> Math.round(cfg.hudIntensity * 100) + "%",
@@ -172,10 +175,13 @@ public final class SystemTab implements AtomTab {
         boolean speaking = mod.isSpeaking();
         boolean camOn = mod.isCameraEnabled() && mod.isVideoSupportedOnServer();
 
-        AtomHudOverlay.renderHudDemo(g, font, x, y + 2, w, 56, cfg, mod.isVideoSupportedOnServer(), demoMicMuted, demoDeafened, speaking, camOn);
+        // Card 1: Live HUD preview
+        AtomHudOverlay.renderHudDemo(g, font, x, y + 2, w, 54, cfg, mod.isVideoSupportedOnServer(), demoMicMuted, demoDeafened, speaking, camOn);
         if (cfg.hudPosition != AtomConfig.HudPosition.TOP_LEFT && cfg.hudPosition != AtomConfig.HudPosition.TOP_RIGHT) {
             g.text(font, I18n.tr("Прев’ю HUD"), x + 6, y + 8, AtomUiDraw.TEXT_MUTED, true);
         }
-        g.text(font, I18n.tr("Елементи HUD"), x + 1, y + 89, AtomUiDraw.TEXT_MUTED, true);
+        // Card 2: Standardized Dark Stone controls container
+        AtomUiDraw.drawMcSlot(g, x, y + 60, w, 130);
+        g.text(font, I18n.tr("Елементи HUD"), x + 8, y + 95, AtomUiDraw.TEXT_MUTED, true);
     }
 }

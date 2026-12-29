@@ -12,7 +12,7 @@ use std::net::{SocketAddr, UdpSocket};
 /// Default receive buffer: survives ~3200 coalesced voice datagrams.
 pub const DEFAULT_RECV_BUF: usize = 4 << 20;
 /// Default send buffer: enough for a full flush tick of fan-out to many viewers.
-pub const DEFAULT_SEND_BUF: usize = 1 << 20;
+pub const DEFAULT_SEND_BUF: usize = 4 << 20;
 
 /// Binds a UDP socket on `addr` with enlarged kernel buffers.
 /// Buffer sizes are best-effort: values above the OS maximum are clamped

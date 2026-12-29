@@ -267,3 +267,118 @@ pub unsafe extern "C" fn atom_sfu_stop(handle: *mut SfuHandle) {
         boxed.runtime.shutdown_timeout(Duration::from_millis(200));
     });
 }
+
+/// Opaque handle to a Rust-managed authoritative `SessionManager`.
+pub struct SessionMgrHandle(std::sync::Mutex<atom_sfu::SessionManager>);
+
+#[unsafe(no_mangle)]
+pub extern "C" fn atom_session_mgr_create() -> *mut SessionMgrHandle {
+    Box::into_raw(Box::new(SessionMgrHandle(std::sync::Mutex::new(
+        atom_sfu::SessionManager::new(),
+    ))))
+}
+
+/// # Safety
+/// `handle` must be null or a valid pointer returned by `atom_session_mgr_create`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn atom_session_mgr_destroy(handle: *mut SessionMgrHandle) {
+    ffi_guard_void(|| {
+        if !handle.is_null() {
+            let _ = unsafe { Box::from_raw(handle) };
+        }
+    });
+}
+
+/// # Safety
+/// `handle` must be valid; `uuid_ptr` must point to 16 bytes; `name_ptr` must point to `name_len` UTF-8 bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn atom_session_mgr_join(
+    handle: *mut SessionMgrHandle,
+    uuid_ptr: *const u8,
+    name_ptr: *const u8,
+    name_len: usize,
+) -> i32 {
+    ffi_guard(|| {
+        if handle.is_null() || uuid_ptr.is_null() || (name_len > 0 && name_ptr.is_null()) {
+            return AtomStatus::NullPtr as i32;
+        }
+        let mut uuid = [0u8; 16];
+        let name = unsafe {
+            std::ptr::copy_nonoverlapping(uuid_ptr, uuid.as_mut_ptr(), 16);
+            if name_len == 0 {
+                String::new()
+            } else {
+                String::from_utf8_lossy(std::slice::from_raw_parts(name_ptr, name_len)).into_owned()
+            }
+        };
+        let sid = unsafe {
+            (*handle)
+                .0
+                .lock()
+                .map(|mut m| m.join_player(uuid, name))
+                .unwrap_or(0)
+        };
+        sid as i32
+    })
+}
+
+/// # Safety
+/// `handle` must be valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn atom_session_mgr_leave(
+    handle: *mut SessionMgrHandle,
+    sender_id: u16,
+) -> i32 {
+    ffi_guard(|| {
+        if handle.is_null() {
+            return AtomStatus::NullPtr as i32;
+        }
+        let removed = unsafe {
+            (*handle)
+                .0
+                .lock()
+                .map(|mut m| m.leave_player(sender_id).is_some())
+                .unwrap_or(false)
+        };
+        i32::from(removed)
+    })
+}
+
+/// # Safety
+/// `handle` must be valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn atom_session_mgr_toggle_broadcast(
+    handle: *mut SessionMgrHandle,
+    sender_id: u16,
+) -> i32 {
+    ffi_guard(|| {
+        if handle.is_null() {
+            return AtomStatus::NullPtr as i32;
+        }
+        i32::from(unsafe {
+            (*handle)
+                .0
+                .lock()
+                .map(|mut m| m.toggle_broadcast(sender_id))
+                .unwrap_or(false)
+        })
+    })
+}
+
+/// # Safety
+/// `handle` must be valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn atom_session_mgr_peer_count(handle: *const SessionMgrHandle) -> i32 {
+    ffi_guard(|| {
+        if handle.is_null() {
+            return AtomStatus::NullPtr as i32;
+        }
+        unsafe {
+            (*handle)
+                .0
+                .lock()
+                .map(|m| m.peer_count() as i32)
+                .unwrap_or(0)
+        }
+    })
+}

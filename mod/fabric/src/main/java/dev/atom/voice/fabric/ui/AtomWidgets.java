@@ -22,6 +22,11 @@ import java.util.function.Supplier;
 public final class AtomWidgets {
     private AtomWidgets() {}
 
+    @FunctionalInterface
+    public interface VectorIconDrawer {
+        void draw(GuiGraphicsExtractor g, int cx, int cy, int color);
+    }
+
     public enum Style {
         ICON_TOGGLE,
         TAB,
@@ -29,7 +34,8 @@ public final class AtomWidgets {
         TEXT_PILL,
         PRIMARY,
         DANGER,
-        ICON_ONLY
+        ICON_ONLY,
+        VECTOR_ICON
     }
 
     public static final class AtomButton extends McCompat.AtomBaseWidget {
@@ -39,6 +45,7 @@ public final class AtomWidgets {
         private final IntSupplier accentSupplier;
         private final BooleanSupplier activeSupplier;
         private BooleanSupplier enabledSupplier = () -> true;
+        private VectorIconDrawer vectorIconDrawer;
         private final Runnable onPress;
 
         public AtomButton(
@@ -89,6 +96,12 @@ public final class AtomWidgets {
 
         public static AtomButton iconOnly(int x, int y, int w, int h, IntSupplier icon, IntSupplier accent, BooleanSupplier active, Runnable onPress) {
             return new AtomButton(x, y, w, h, Style.ICON_ONLY, () -> "", icon, accent, active, onPress);
+        }
+
+        public static AtomButton vectorIcon(int x, int y, int w, int h, BooleanSupplier active, boolean isTab, VectorIconDrawer drawer, Runnable onPress) {
+            AtomButton btn = new AtomButton(x, y, w, h, Style.VECTOR_ICON, () -> "", () -> isTab ? 1 : 0, () -> AtomUiDraw.ACCENT_GREEN, active, onPress);
+            btn.vectorIconDrawer = drawer;
+            return btn;
         }
 
         public AtomButton withEnabled(BooleanSupplier enabledSupplier) {
@@ -213,6 +226,17 @@ public final class AtomWidgets {
                     int fill = active ? (hovered ? activeHover : activeFill) : (hovered ? AtomUiDraw.BG_HOVER : AtomUiDraw.BG_PANEL);
                     AtomUiDraw.drawMcButton(g, x, y, w, h, fill, active ? accent : AtomUiDraw.BORDER_HI, AtomUiDraw.BORDER_LO, hovered, 0xFFFFFFFF);
                     AtomUiDraw.drawIcon(g, iconSupplier.getAsInt(), x + (w - 16) / 2, y + (h - 16) / 2, 16, 0xFFFFFFFF);
+                }
+                case VECTOR_ICON -> {
+                    boolean isTab = iconSupplier.getAsInt() == 1;
+                    int fill = (isTab && active) ? 0xFF2D6A4F : (hovered ? AtomUiDraw.BG_HOVER : AtomUiDraw.BG_PANEL);
+                    int hi = (isTab && active) ? 0xFF55FF55 : AtomUiDraw.BORDER_HI;
+                    int lo = (isTab && active) ? 0xFF1B4332 : AtomUiDraw.BORDER_LO;
+                    AtomUiDraw.drawMcButton(g, x, y, w, h, fill, hi, lo, hovered, 0xFFFFFFFF);
+                    if (vectorIconDrawer != null) {
+                        int col = (isTab && active) ? 0xFFFFFFFF : (hovered ? AtomUiDraw.TEXT_YELLOW : AtomUiDraw.TEXT_PRIMARY);
+                        vectorIconDrawer.draw(g, x + w / 2, y + h / 2, col);
+                    }
                 }
             }
         }

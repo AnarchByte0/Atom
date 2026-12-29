@@ -101,6 +101,45 @@ public final class AtomUiDraw {
         );
     }
 
+    /** Bold 10x10 pixel-art gear icon centered at `(cx, cy)` (2px thick strokes). */
+    public static void drawGearIcon(GuiGraphicsExtractor g, int cx, int cy, int col) {
+        int x0 = cx - 5;
+        int y0 = cy - 5;
+        // Cardinal teeth (2px thick)
+        g.fill(x0 + 4, y0, x0 + 6, y0 + 2, col);
+        g.fill(x0 + 4, y0 + 8, x0 + 6, y0 + 10, col);
+        g.fill(x0, y0 + 4, x0 + 2, y0 + 6, col);
+        g.fill(x0 + 8, y0 + 4, x0 + 10, y0 + 6, col);
+        // Diagonal teeth (2x2 corner blocks)
+        g.fill(x0 + 1, y0 + 1, x0 + 3, y0 + 3, col);
+        g.fill(x0 + 7, y0 + 1, x0 + 9, y0 + 3, col);
+        g.fill(x0 + 1, y0 + 7, x0 + 3, y0 + 9, col);
+        g.fill(x0 + 7, y0 + 7, x0 + 9, y0 + 9, col);
+        // Solid outer ring (6x6 with 2x2 center hole)
+        g.fill(x0 + 2, y0 + 2, x0 + 8, y0 + 4, col);
+        g.fill(x0 + 2, y0 + 6, x0 + 8, y0 + 8, col);
+        g.fill(x0 + 2, y0 + 4, x0 + 4, y0 + 6, col);
+        g.fill(x0 + 6, y0 + 4, x0 + 8, y0 + 6, col);
+    }
+
+    /** Bold 10x10 pixel-art circular refresh icon centered at `(cx, cy)` (2px thick strokes). */
+    public static void drawRefreshIcon(GuiGraphicsExtractor g, int cx, int cy, int col) {
+        int x0 = cx - 5;
+        int y0 = cy - 5;
+        // Top & bottom arcs (2px thick)
+        g.fill(x0 + 2, y0 + 1, x0 + 8, y0 + 3, col);
+        g.fill(x0 + 2, y0 + 7, x0 + 8, y0 + 9, col);
+        // Left & right sides
+        g.fill(x0 + 1, y0 + 2, x0 + 3, y0 + 6, col);
+        g.fill(x0 + 7, y0 + 4, x0 + 9, y0 + 8, col);
+        // Crisp 3x3 top-right arrowhead
+        g.fill(x0 + 7, y0, x0 + 9, y0 + 4, col);
+        g.fill(x0 + 5, y0 + 2, x0 + 9, y0 + 4, col);
+        // Crisp 3x3 bottom-left arrowhead
+        g.fill(x0 + 1, y0 + 6, x0 + 3, y0 + 10, col);
+        g.fill(x0 + 1, y0 + 6, x0 + 5, y0 + 8, col);
+    }
+
     /** Classic vanilla Minecraft Dark Stone slider with recessed groove and rectangular handle. */
     public static void drawSlider(
             GuiGraphicsExtractor g,

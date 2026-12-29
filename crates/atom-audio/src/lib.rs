@@ -5,6 +5,7 @@ pub mod dsp;
 pub mod jitter;
 pub mod loopback;
 pub mod recorder;
+pub mod simd;
 
 pub use codec::{AudioCodec, ImaAdpcmVoiceCodec, Pcm16Codec};
 pub use denoiser::{AudioDenoiser, DenoiserMode, ProDenoiser, RNNOISE_FRAME_SIZE, RnNoiseDenoiser};

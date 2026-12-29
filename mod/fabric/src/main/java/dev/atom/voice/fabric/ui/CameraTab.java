@@ -104,8 +104,8 @@ public final class CameraTab implements AtomTab {
                     dd.toggle(DD_CAMERA, rx, y + 47, Math.max(camW, 170), ctx.screenW(), ctx.screenH(), opts);
                 }));
 
-        ctx.addWidget().accept(AtomButton.textPill(rx + rw - refreshW, y + 25, refreshW, 20,
-                () -> "↻", false, () -> { dd.close(); mod.refreshDevices(); }));
+        ctx.addWidget().accept(AtomButton.vectorIcon(rx + rw - refreshW, y + 25, refreshW, 20,
+                () -> false, false, AtomUiDraw::drawRefreshIcon, () -> { dd.close(); mod.refreshDevices(); }));
 
         // Row 3: Tracking mode dropdown + FPS toggle (52x20)
         int fpsW = 52;

@@ -136,11 +136,13 @@ public final class WebcamTextureManager {
             NativeImage img = dynamicTexture.pixels();
             if (img == null) return false;
 
-            long off = 0L;
-            for (int y = 0; y < h; y++) {
-                for (int x = 0; x < w; x++) {
-                    img.setPixelABGR(x, y, rgbaBuf.get(ValueLayout.JAVA_INT_UNALIGNED, off));
-                    off += 4L;
+            if (!McCompat.copyAbgrToNativeImage(img, rgbaBuf, w * h * 4)) {
+                long off = 0L;
+                for (int y = 0; y < h; y++) {
+                    for (int x = 0; x < w; x++) {
+                        img.setPixelABGR(x, y, rgbaBuf.get(ValueLayout.JAVA_INT_UNALIGNED, off));
+                        off += 4L;
+                    }
                 }
             }
             dynamicTexture.upload();

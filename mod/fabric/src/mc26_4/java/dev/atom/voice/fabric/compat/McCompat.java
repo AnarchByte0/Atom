@@ -18,11 +18,63 @@ import net.minecraft.client.renderer.texture.TextureResources;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 
+import java.lang.foreign.MemorySegment;
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
+
 /**
  * Minecraft 26.4 / 26.4.1 compatibility shim.
  */
 public final class McCompat {
     private McCompat() {}
+
+    private static volatile boolean nativeImgPtrResolved = false;
+    private static Field nativeImgPixelsField;
+    private static Method nativeImgGetPointerMethod;
+
+    /**
+     * Zero-copy bulk upload from an off-heap ABGR `MemorySegment` straight into `NativeImage`'s
+     * native pixel buffer. Returns `false` if unavailable so callers can fall back cleanly.
+     */
+    public static boolean copyAbgrToNativeImage(NativeImage img, MemorySegment src, int byteLen) {
+        if (img == null || src == null || byteLen <= 0) return false;
+        try {
+            if (!nativeImgPtrResolved) {
+                synchronized (McCompat.class) {
+                    if (!nativeImgPtrResolved) {
+                        try {
+                            Method m = NativeImage.class.getMethod("getPointer");
+                            if (m.getReturnType() == long.class) {
+                                nativeImgGetPointerMethod = m;
+                            }
+                        } catch (Throwable ignored) {}
+                        if (nativeImgGetPointerMethod == null) {
+                            try {
+                                Field f = NativeImage.class.getDeclaredField("pixels");
+                                if (f.getType() == long.class) {
+                                    f.setAccessible(true);
+                                    nativeImgPixelsField = f;
+                                }
+                            } catch (Throwable ignored) {}
+                        }
+                        nativeImgPtrResolved = true;
+                    }
+                }
+            }
+            long ptr = 0L;
+            if (nativeImgGetPointerMethod != null) {
+                ptr = (long) nativeImgGetPointerMethod.invoke(img);
+            } else if (nativeImgPixelsField != null) {
+                ptr = nativeImgPixelsField.getLong(img);
+            }
+            if (ptr == 0L) return false;
+            MemorySegment dst = MemorySegment.ofAddress(ptr).reinterpret(byteLen);
+            MemorySegment.copy(src, 0L, dst, 0L, byteLen);
+            return true;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
 
     public static final int KEY_LWIN_CODE = 343;
     public static final int KEY_RWIN_CODE = 347;

@@ -1836,10 +1836,25 @@ public final class AtomFabricMod implements ClientModInitializer {
         } catch (Throwable ignored) {}
     }
 
+    private static final class AcousticCache {
+        double lx, ly, lz;
+        double px, py, pz;
+        float occ;
+        float reverb;
+        long lastTick = Long.MIN_VALUE / 2;
+    }
+
+    private final java.util.Map<UUID, AcousticCache> acousticCache = new java.util.concurrent.ConcurrentHashMap<>();
+    private double lastListenerReverbX = Double.NaN, lastListenerReverbY, lastListenerReverbZ;
+    private long lastListenerReverbTick = Long.MIN_VALUE / 2;
+    private long acousticTick = 0L;
+    private int acousticCursor = 0;
+
     private void runSceneScanner(Minecraft mc, AtomNative api) {
         Vec3 eye = mc.player.getEyePosition();
         float listenerYaw = mc.player.getYRot();
         float listenerPitch = mc.player.getXRot();
+        long tick = ++acousticTick;
         // Compat mode uses SVC packet radii (see per-peer volume below);
         // maxDist only drives the native Atom SFU attenuation curve.
         boolean compatMode = !compatClientHandle.equals(MemorySegment.NULL);
@@ -1847,13 +1862,33 @@ public final class AtomFabricMod implements ClientModInitializer {
                 ? Math.max(64f, config.videoMaxDistance * 2.5f)
                 : (whisperActive ? (float) serverWhisperDistance : (float) serverMaxVoiceDistance);
         float attenFactor = soundPhysics.attenuationFactor();
-        float roomSize = soundPhysics.evaluateReverbRoomSize(mc, eye);
-        if (roomSize < 0f) {
-            roomSize = estimateCaveRoomSize(mc, mc.player.blockPosition());
-        }
-        cachedRoomSize = roomSize;
 
-        for (AbstractClientPlayer p : mc.level.players()) {
+        double ldx = eye.x - lastListenerReverbX;
+        double ldy = eye.y - lastListenerReverbY;
+        double ldz = eye.z - lastListenerReverbZ;
+        boolean listenerMoved = Double.isNaN(lastListenerReverbX) || (ldx * ldx + ldy * ldy + ldz * ldz) >= 0.0625;
+        float roomSize = cachedRoomSize;
+        if (listenerMoved || (tick - lastListenerReverbTick) >= 10L) {
+            roomSize = soundPhysics.evaluateReverbRoomSize(mc, eye);
+            if (roomSize < 0f) {
+                roomSize = estimateCaveRoomSize(mc, mc.player.blockPosition());
+            }
+            cachedRoomSize = roomSize;
+            lastListenerReverbX = eye.x;
+            lastListenerReverbY = eye.y;
+            lastListenerReverbZ = eye.z;
+            lastListenerReverbTick = tick;
+        }
+
+        java.util.List<? extends AbstractClientPlayer> players = mc.level.players();
+        int playerCount = players.size();
+        int startIdx = playerCount == 0 ? 0 : Math.floorMod(acousticCursor, playerCount);
+        int raycastsDone = 0;
+        int nextCursor = startIdx;
+
+        for (int i = 0; i < playerCount; i++) {
+            int idx = (startIdx + i) % playerCount;
+            AbstractClientPlayer p = players.get(idx);
             if (p.getUUID().equals(mc.player.getUUID())) continue;
             Integer senderId = !compatClientHandle.equals(MemorySegment.NULL)
                     ? compatPeerIds.get(p.getUUID())
@@ -1864,7 +1899,10 @@ public final class AtomFabricMod implements ClientModInitializer {
             double dx = targetEye.x - eye.x;
             double dy = targetEye.y - eye.y;
             double dz = targetEye.z - eye.z;
-            double dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
+            double distSq = dx * dx + dy * dy + dz * dz;
+            double dist = Math.sqrt(distSq);
+
+            remoteVideo.updatePeerDistance(p.getUUID(), distSq);
 
             float pan = AtomSpatialMath.computePan(dx, dz, dist, listenerYaw);
             float frontDot = AtomSpatialMath.computeFrontDot(dx, dy, dz, dist, listenerYaw, listenerPitch);
@@ -1885,27 +1923,48 @@ public final class AtomFabricMod implements ClientModInitializer {
             }
             float vol = config.mutedPlayers.contains(p.getUUID()) ? 0f : baseVol * config.playerVolume(p.getUUID());
 
-            float occlusion = inAtomGroup ? 0f : soundPhysics.evaluateOcclusion(mc, eye, targetEye);
-            if (!inAtomGroup && occlusion < 0f) {
-                occlusion = 0f;
-                try {
-                    BlockHitResult hit = mc.level.clip(new ClipContext(eye, targetEye, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, mc.player));
-                    if (hit.getType() == HitResult.Type.BLOCK) {
-                        occlusion = 0.72f;
+            float occlusion = 0f;
+            float peerRoom = inAtomGroup ? 0f : roomSize;
+            if (!inAtomGroup) {
+                AcousticCache cache = acousticCache.computeIfAbsent(p.getUUID(), ignored -> new AcousticCache());
+                double cldx = eye.x - cache.lx, cldy = eye.y - cache.ly, cldz = eye.z - cache.lz;
+                double cpdx = targetEye.x - cache.px, cpdy = targetEye.y - cache.py, cpdz = targetEye.z - cache.pz;
+                boolean moved = (cldx * cldx + cldy * cldy + cldz * cldz) >= 0.0625
+                        || (cpdx * cpdx + cpdy * cpdy + cpdz * cpdz) >= 0.0625;
+                boolean stale = (tick - cache.lastTick) >= 10L;
+                if ((moved || stale || cache.lastTick < 0L) && raycastsDone < 3) {
+                    raycastsDone++;
+                    nextCursor = (idx + 1) % playerCount;
+                    float occ = soundPhysics.evaluateOcclusion(mc, eye, targetEye);
+                    if (occ < 0f) {
+                        occ = 0f;
+                        try {
+                            BlockHitResult hit = mc.level.clip(new ClipContext(eye, targetEye, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, mc.player));
+                            if (hit.getType() == HitResult.Type.BLOCK) {
+                                occ = 0.72f;
+                            }
+                        } catch (Throwable ignored) {}
                     }
-                } catch (Throwable ignored) {}
+                    float pr = roomSize;
+                    if (dist < 24.0) {
+                        float speakerRoom = soundPhysics.evaluateReverbRoomSize(mc, targetEye);
+                        if (speakerRoom >= 0f) {
+                            pr = Math.max(pr, speakerRoom * 0.85f);
+                        }
+                    }
+                    cache.lx = eye.x; cache.ly = eye.y; cache.lz = eye.z;
+                    cache.px = targetEye.x; cache.py = targetEye.y; cache.pz = targetEye.z;
+                    cache.occ = occ;
+                    cache.reverb = pr;
+                    cache.lastTick = tick;
+                }
+                occlusion = cache.occ;
+                peerRoom = cache.reverb;
             }
 
             int screenPx = AtomSpatialMath.computeScreenPx(dist);
             int visFlags = config.hiddenVideoPlayers.contains(p.getUUID()) ? 1 : 0;
 
-            float peerRoom = inAtomGroup ? 0f : roomSize;
-            if (!inAtomGroup && dist < 24.0) {
-                float speakerRoom = soundPhysics.evaluateReverbRoomSize(mc, targetEye);
-                if (speakerRoom >= 0f) {
-                    peerRoom = Math.max(peerRoom, speakerRoom * 0.85f);
-                }
-            }
             try {
                 cachedOcclusionByPeer.put(senderId, occlusion);
                 if (!loopbackHandle.equals(MemorySegment.NULL)) {
@@ -1926,6 +1985,7 @@ public final class AtomFabricMod implements ClientModInitializer {
                 }
             } catch (Throwable ignored) {}
         }
+        acousticCursor = nextCursor;
     }
 
     private float estimateCaveRoomSize(Minecraft mc, BlockPos pos) {

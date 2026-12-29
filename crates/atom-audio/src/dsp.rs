@@ -815,4 +815,88 @@ mod tests {
         let (gain_far, _) = super::compute_peer_spatial(0.0, 0.0, 0.0, 0.0, &p_far);
         assert_eq!(gain_far, 0.0);
     }
+
+    #[test]
+    fn compute_peer_spatial_3d_matches_falloff_and_lod() {
+        let out = super::compute_peer_spatial_3d(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 10.0, 48.0, 1.0, false);
+        assert!(out.volume > 0.6 && out.volume < 1.0);
+        assert!(out.front_dot > 0.99);
+        assert_eq!(out.screen_px, 18);
+        let grp = super::compute_peer_spatial_3d(0.0, 0.0, 0.0, 0.0, 0.0, 100.0, 0.0, 100.0, 48.0, 1.0, true);
+        assert_eq!(grp.volume, 1.0);
+        assert_eq!(grp.pan, 0.0);
+    }
+}
+
+/// Complete 3D spatial output matching Java's former `AtomSpatialMath`.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Spatial3dOut {
+    pub volume: f32,
+    pub pan: f32,
+    pub front_dot: f32,
+    pub elev_dot: f32,
+    pub screen_px: i32,
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn compute_peer_spatial_3d(
+    lx: f64,
+    ly: f64,
+    lz: f64,
+    yaw_deg: f32,
+    pitch_deg: f32,
+    tx: f64,
+    ty: f64,
+    tz: f64,
+    radius: f32,
+    atten_factor: f32,
+    in_group: bool,
+) -> Spatial3dOut {
+    let dx = tx - lx;
+    let dy = ty - ly;
+    let dz = tz - lz;
+    let dist = (dx * dx + dy * dy + dz * dz).sqrt();
+    let screen_px = (180.0 / dist.max(1.0)).clamp(0.0, 480.0) as i32;
+    if in_group {
+        return Spatial3dOut {
+            volume: 1.0,
+            pan: 0.0,
+            front_dot: 1.0,
+            elev_dot: 0.0,
+            screen_px,
+        };
+    }
+    let (pan, front_dot, elev_dot) = if dist <= 0.01 {
+        (0.0, 1.0, 0.0)
+    } else {
+        let yaw = (yaw_deg as f64).to_radians();
+        let pitch = (pitch_deg as f64).to_radians();
+        let right_x = -yaw.cos();
+        let right_z = -yaw.sin();
+        let pan = ((dx * right_x + dz * right_z) / dist).clamp(-1.0, 1.0) as f32;
+        let cos_p = pitch.cos();
+        let look_x = -yaw.sin() * cos_p;
+        let look_y = -pitch.sin();
+        let look_z = yaw.cos() * cos_p;
+        let front = ((dx * look_x + dy * look_y + dz * look_z) / dist).clamp(-1.0, 1.0) as f32;
+        let elev = (dy / dist).clamp(-1.0, 1.0) as f32;
+        (pan, front, elev)
+    };
+    let volume = if radius <= 0.0 || dist <= 2.0 {
+        1.0
+    } else if dist >= radius as f64 {
+        0.0
+    } else {
+        let norm = (dist - 2.0) / (radius as f64 - 2.0).max(1.0);
+        let power = 1.85 * (atten_factor.max(0.25) as f64);
+        (1.0 - norm).powf(power) as f32
+    };
+    Spatial3dOut {
+        volume,
+        pan,
+        front_dot,
+        elev_dot,
+        screen_px,
+    }
 }

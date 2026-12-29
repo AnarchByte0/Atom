@@ -83,8 +83,8 @@ public final class AtomOnboardingScreen extends McCompat.AtomBaseScreen {
                     dropdown.toggle(DD_INPUT, x, micY + 22, ddW, this.width, this.height, opts);
                 }));
 
-        addRenderableWidget(AtomButton.textPill(x + ddW + 6, micY, refreshW, 20,
-                () -> "↻", false, () -> { dropdown.close(); mod.refreshDevices(); }));
+        addRenderableWidget(AtomButton.vectorIcon(x + ddW + 6, micY, refreshW, 20,
+                () -> false, false, AtomUiDraw::drawRefreshIcon, () -> { dropdown.close(); mod.refreshDevices(); }));
 
         addRenderableWidget(AtomButton.danger(x + w - testW, micY, testW, 20,
                 () -> mod.isMicTesting() ? I18n.tr("Зупинити") : I18n.tr("Тест мікро"),

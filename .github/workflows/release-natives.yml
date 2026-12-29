@@ -152,17 +152,10 @@ jobs:
           fi
           cp "target/${{ matrix.rust_target }}/release/${{ matrix.artifact }}" "${{ matrix.platform }}-${{ matrix.out_name }}"
 
-      - name: Generate SHA-256
-        shell: bash
-        run: |
-          sha256sum "${{ matrix.platform }}-${{ matrix.out_name }}" > "${{ matrix.platform }}-${{ matrix.out_name }}.sha256"
-
       - uses: actions/upload-artifact@v6
         with:
           name: native-${{ matrix.platform }}
-          path: |
-            ${{ matrix.platform }}-${{ matrix.out_name }}
-            ${{ matrix.platform }}-${{ matrix.out_name }}.sha256
+          path: ${{ matrix.platform }}-${{ matrix.out_name }}
 
   publish-release:
     needs: [build-natives, build-mods]
