@@ -2,7 +2,7 @@
 
 <img src="mod/fabric/src/main/resources/assets/atom/icon.png" alt="Логотип Atom" width="96" height="96" />
 
-# Atom
+# Atom Voice & Video
 
 ### 3D Проксіміті-голосовий чат і живі веб-камери над головою для Minecraft
 

@@ -2,8 +2,8 @@
   "schemaVersion": 1,
   "id": "atom",
   "version": "3.0.11",
-  "name": "Atom",
-  "description": "Crystal-clear 3D proximity voice chat and live overhead webcams for Minecraft, with built-in Simple Voice Chat compatibility.",
+  "name": "Atom Voice & Video",
+  "description": "3D proximity voice chat & live overhead webcams for Minecraft.",
   "contact": {
     "homepage": "https://modrinth.com/project/atom-pro",
     "sources": "https://github.com/AnarchByte0/Atom",

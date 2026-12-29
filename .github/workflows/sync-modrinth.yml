@@ -8,6 +8,7 @@ on:
     paths:
       - README.md
       - mod/fabric/src/main/resources/assets/atom/icon.png
+      - .github/workflows/sync-modrinth.yml
 
 permissions:
   contents: read
@@ -44,7 +45,8 @@ jobs:
               body = body.replace(f"({rel})", f"(https://github.com/AnarchByte0/Atom/blob/main/{rel})")
 
           payload = json.dumps({
-              "description": "Free, open-source 3D proximity voice chat & live overhead webcams for Minecraft.",
+              "title": "Atom Voice & Video",
+              "description": "3D proximity voice chat & live overhead webcams for Minecraft.",
               "body": body,
           }).encode("utf-8")
 

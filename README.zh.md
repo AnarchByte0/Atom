@@ -2,7 +2,7 @@
 
 <img src="mod/fabric/src/main/resources/assets/atom/icon.png" alt="Atom logo" width="96" height="96" />
 
-# Atom
+# Atom Voice & Video
 
 ### 适用于 Minecraft 的 3D 近距离语音聊天与实时头顶摄像头
 

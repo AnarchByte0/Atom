@@ -2,7 +2,7 @@
 
 <img src="mod/fabric/src/main/resources/assets/atom/icon.png" alt="Atom logo" width="96" height="96" />
 
-# Atom
+# Atom Voice & Video
 
 ### Czat głosowy 3D i kamery internetowe na żywo dla Minecraft
 
