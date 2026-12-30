@@ -578,6 +578,30 @@ public final class AtomServerSessionManager {
         return g == null ? null : g.name;
     }
 
+    /** Deterministic SVC-compatible UUID for an Atom group ID. */
+    public static UUID svcGroupUuid(String atomGroupId) {
+        return UUID.nameUUIDFromBytes(("atom-group:" + atomGroupId).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+    }
+
+    /** Returns the deterministic SVC UUID of the player's active group, or {@code null}. */
+    public UUID activeSvcGroupUuidFor(UUID uuid) {
+        if (uuid == null) return null;
+        String gid = playerGroup.get(uuid);
+        if (gid == null || gid.isEmpty()) return null;
+        return svcGroupUuid(gid);
+    }
+
+    /** Resolves an SVC group UUID back to its Atom group ID, or {@code null} if unknown. */
+    public String atomGroupIdForSvcUuid(UUID svcId) {
+        if (svcId == null) return null;
+        for (ServerGroup g : groups.values()) {
+            if (svcGroupUuid(g.id).equals(svcId)) {
+                return g.id;
+            }
+        }
+        return null;
+    }
+
     /** Handles a player handshake (`ClientHello`). Returns `null` if SFU is not running. */
     public HelloResult onClientHello(UUID uuid, String name, int protocolVersion, int codecCaps) {
         pendingVoiceCheck.remove(uuid);

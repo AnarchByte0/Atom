@@ -12,6 +12,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 pub const SVC_MAGIC: u8 = 0xFF;
 pub const SVC_PKT_MIC: u8 = 1;
 pub const SVC_PKT_PLAYER_SOUND: u8 = 2;
+pub const SVC_PKT_GROUP_SOUND: u8 = 3;
 pub const SVC_PKT_LOCATION_SOUND: u8 = 4;
 pub const SVC_PKT_AUTHENTICATE: u8 = 5;
 pub const SVC_PKT_AUTHENTICATE_ACK: u8 = 6;
@@ -99,6 +100,21 @@ impl SvcPeerCrypto {
         plain.extend_from_slice(&seq.to_be_bytes());
         plain.extend_from_slice(&distance.to_be_bytes());
         plain.push(u8::from(whispering));
+        self.encrypt_s2c(&plain)
+    }
+
+    /// Encodes and encrypts an SVC 2.6.x `GroupSound` (type `3`) S2C packet:
+    /// `[3 | channel_id(16B) | sender_uuid(16B) | varint(opus.len) | opus | seq(i64 BE) | flags(0)]`.
+    pub fn encode_group_sound(&self, sender_uuid: &[u8; 16], opus: &[u8]) -> Option<Vec<u8>> {
+        let seq = self.tx_seq.fetch_add(1, Ordering::Relaxed) as i64;
+        let mut plain = Vec::with_capacity(1 + 32 + 5 + opus.len() + 8 + 1);
+        plain.push(SVC_PKT_GROUP_SOUND);
+        plain.extend_from_slice(sender_uuid); // channel_id = sender_uuid
+        plain.extend_from_slice(sender_uuid);
+        write_varint(opus.len() as i32, &mut plain);
+        plain.extend_from_slice(opus);
+        plain.extend_from_slice(&seq.to_be_bytes());
+        plain.push(0);
         self.encrypt_s2c(&plain)
     }
 

@@ -11,9 +11,15 @@ import dev.atom.voice.server.fabric.AtomFabricServerPayloads.GroupActionPayload;
 import dev.atom.voice.server.fabric.AtomFabricServerPayloads.GroupSyncPayload;
 import dev.atom.voice.server.fabric.AtomFabricServerPayloads.PeerKeyPayload;
 import dev.atom.voice.server.fabric.AtomFabricServerPayloads.SessionInitPayload;
+import dev.atom.voice.server.fabric.AtomFabricServerPayloads.SvcAddGroupPayload;
+import dev.atom.voice.server.fabric.AtomFabricServerPayloads.SvcCreateGroupPayload;
+import dev.atom.voice.server.fabric.AtomFabricServerPayloads.SvcJoinGroupPayload;
+import dev.atom.voice.server.fabric.AtomFabricServerPayloads.SvcJoinedGroupPayload;
+import dev.atom.voice.server.fabric.AtomFabricServerPayloads.SvcLeaveGroupPayload;
 import dev.atom.voice.server.fabric.AtomFabricServerPayloads.SvcPlayerState;
 import dev.atom.voice.server.fabric.AtomFabricServerPayloads.SvcPlayerStatePayload;
 import dev.atom.voice.server.fabric.AtomFabricServerPayloads.SvcPlayerStatesPayload;
+import dev.atom.voice.server.fabric.AtomFabricServerPayloads.SvcRemoveGroupPayload;
 import dev.atom.voice.server.fabric.AtomFabricServerPayloads.SvcRequestSecretPayload;
 import dev.atom.voice.server.fabric.AtomFabricServerPayloads.SvcSecretPayload;
 import dev.atom.voice.server.fabric.AtomFabricServerPayloads.SvcUpdateStatePayload;
@@ -38,6 +44,7 @@ import java.util.UUID;
 public final class AtomFabricServerMod implements ModInitializer {
     private final AtomServerSessionManager sessions = new AtomServerSessionManager();
     private final java.util.Set<UUID> hornPlayers = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    private final java.util.Set<UUID> knownSvcGroups = java.util.concurrent.ConcurrentHashMap.newKeySet();
     private int checkTickCounter = 0;
     private int acousticTickCounter = 0;
 
@@ -165,8 +172,60 @@ public final class AtomFabricServerMod implements ModInitializer {
             ServerPlayNetworking.registerGlobalReceiver(SvcUpdateStatePayload.TYPE, (payload, context) -> {
                 ServerPlayer player = context.player();
                 MinecraftServer server = context.server();
-                server.execute(() -> broadcastSvcState(server,
-                        new SvcPlayerState(payload.disabled(), false, player.getUUID(), player.getName().getString(), null)));
+                server.execute(() -> {
+                    UUID pid = player.getUUID();
+                    broadcastSvcState(server,
+                            new SvcPlayerState(payload.disabled(), false, pid, player.getName().getString(),
+                                    sessions.activeSvcGroupUuidFor(pid)));
+                });
+            });
+            ServerPlayNetworking.registerGlobalReceiver(SvcCreateGroupPayload.TYPE, (payload, context) -> {
+                ServerPlayer player = context.player();
+                MinecraftServer server = context.server();
+                server.execute(() -> {
+                    UUID pid = player.getUUID();
+                    sessions.onGroupAction(pid, AtomWireCodec.GROUP_OP_CREATE, "", payload.name(), payload.password(), payload.groupType());
+                    broadcastGroups(server);
+                    UUID svcGid = sessions.activeSvcGroupUuidFor(pid);
+                    if (ServerPlayNetworking.canSend(player, SvcJoinedGroupPayload.TYPE)) {
+                        ServerPlayNetworking.send(player, new SvcJoinedGroupPayload(svcGid, false));
+                    }
+                    broadcastSvcState(server, new SvcPlayerState(sessions.isMuted(pid), false, pid, player.getName().getString(), svcGid));
+                });
+            });
+            ServerPlayNetworking.registerGlobalReceiver(SvcJoinGroupPayload.TYPE, (payload, context) -> {
+                ServerPlayer player = context.player();
+                MinecraftServer server = context.server();
+                server.execute(() -> {
+                    UUID pid = player.getUUID();
+                    String atomGid = sessions.atomGroupIdForSvcUuid(payload.groupId());
+                    boolean ok = sessions.onGroupAction(pid, AtomWireCodec.GROUP_OP_JOIN, atomGid == null ? "" : atomGid, "", payload.password(), (short) 0);
+                    if (!ok) {
+                        if (ServerPlayNetworking.canSend(player, SvcJoinedGroupPayload.TYPE)) {
+                            ServerPlayNetworking.send(player, new SvcJoinedGroupPayload(null, true));
+                        }
+                    } else {
+                        broadcastGroups(server);
+                        UUID svcGid = sessions.activeSvcGroupUuidFor(pid);
+                        if (ServerPlayNetworking.canSend(player, SvcJoinedGroupPayload.TYPE)) {
+                            ServerPlayNetworking.send(player, new SvcJoinedGroupPayload(svcGid, false));
+                        }
+                        broadcastSvcState(server, new SvcPlayerState(sessions.isMuted(pid), false, pid, player.getName().getString(), svcGid));
+                    }
+                });
+            });
+            ServerPlayNetworking.registerGlobalReceiver(SvcLeaveGroupPayload.TYPE, (payload, context) -> {
+                ServerPlayer player = context.player();
+                MinecraftServer server = context.server();
+                server.execute(() -> {
+                    UUID pid = player.getUUID();
+                    sessions.onGroupAction(pid, AtomWireCodec.GROUP_OP_LEAVE, "", "", "", (short) 0);
+                    broadcastGroups(server);
+                    if (ServerPlayNetworking.canSend(player, SvcJoinedGroupPayload.TYPE)) {
+                        ServerPlayNetworking.send(player, new SvcJoinedGroupPayload(null, false));
+                    }
+                    broadcastSvcState(server, new SvcPlayerState(sessions.isMuted(pid), false, pid, player.getName().getString(), null));
+                });
             });
         }
 
@@ -181,6 +240,12 @@ public final class AtomFabricServerMod implements ModInitializer {
                     }
                 } else {
                     broadcastGroups(server);
+                    broadcastSvcState(server, new SvcPlayerState(
+                            sessions.isMuted(player.getUUID()),
+                            false,
+                            player.getUUID(),
+                            player.getName().getString(),
+                            sessions.activeSvcGroupUuidFor(player.getUUID())));
                 }
             });
         });
@@ -232,7 +297,9 @@ public final class AtomFabricServerMod implements ModInitializer {
             ServerPlayNetworking.send(player, GroupSyncPayload.fromCore(res.groupsForJoiner()));
         }
         if (AtomFabricServerPayloads.isSvcBridgeRegistered()) {
-            broadcastSvcState(server, new SvcPlayerState(sessions.isMuted(uuid), false, uuid, player.getName().getString(), null));
+            broadcastSvcState(server, new SvcPlayerState(
+                    sessions.isMuted(uuid), false, uuid, player.getName().getString(),
+                    sessions.activeSvcGroupUuidFor(uuid)));
         }
     }
 
@@ -244,17 +311,29 @@ public final class AtomFabricServerMod implements ModInitializer {
         if (ServerPlayNetworking.canSend(player, SvcSecretPayload.TYPE)) {
             ServerPlayNetworking.send(player, new SvcSecretPayload(
                     res.secret(), res.udpPort(), uuid, (byte) 0, 1024,
-                    res.maxVoiceDistance(), 1000, false, res.udpHost() == null ? "" : res.udpHost(), res.allowRecording()));
+                    res.maxVoiceDistance(), 1000, sessions.config().allowGroups,
+                    res.udpHost() == null ? "" : res.udpHost(), res.allowRecording()));
+        }
+        if (ServerPlayNetworking.canSend(player, SvcAddGroupPayload.TYPE)) {
+            for (AtomWireCodec.GroupEntry g : sessions.snapshotGroups()) {
+                UUID svcId = AtomServerSessionManager.svcGroupUuid(g.id());
+                knownSvcGroups.add(svcId);
+                ServerPlayNetworking.send(player, new SvcAddGroupPayload(
+                        svcId, g.name(), g.passwordProtected(), false, false, g.groupType()));
+            }
         }
         if (ServerPlayNetworking.canSend(player, SvcPlayerStatesPayload.TYPE)) {
             var snap = sessions.connectedPeersSnapshot();
             var states = new java.util.ArrayList<SvcPlayerState>(snap.size());
             for (var info : snap) {
-                states.add(new SvcPlayerState(info.muted(), false, info.uuid(), info.name(), null));
+                states.add(new SvcPlayerState(info.muted(), false, info.uuid(), info.name(),
+                        sessions.activeSvcGroupUuidFor(info.uuid())));
             }
             ServerPlayNetworking.send(player, new SvcPlayerStatesPayload(states));
         }
-        broadcastSvcState(server, new SvcPlayerState(sessions.isMuted(uuid), false, uuid, player.getName().getString(), null));
+        broadcastSvcState(server, new SvcPlayerState(
+                sessions.isMuted(uuid), false, uuid, player.getName().getString(),
+                sessions.activeSvcGroupUuidFor(uuid)));
         PeerKeyPayload announce = PeerKeyPayload.fromCore(res.announceToAtomPeers());
         for (ServerPlayer other : server.getPlayerList().getPlayers()) {
             if (!other.getUUID().equals(uuid) && ServerPlayNetworking.canSend(other, PeerKeyPayload.TYPE)) {
@@ -353,9 +432,37 @@ public final class AtomFabricServerMod implements ModInitializer {
     }
 
     private void broadcastGroups(MinecraftServer server) {
+        var currentGroups = sessions.snapshotGroups();
         for (ServerPlayer p : server.getPlayerList().getPlayers()) {
             if (ServerPlayNetworking.canSend(p, GroupSyncPayload.TYPE)) {
                 ServerPlayNetworking.send(p, GroupSyncPayload.fromCore(sessions.groupSyncFor(p.getUUID())));
+            }
+        }
+        if (!AtomFabricServerPayloads.isSvcBridgeRegistered()) return;
+        java.util.Set<UUID> currentIds = new java.util.HashSet<>(currentGroups.size());
+        for (AtomWireCodec.GroupEntry g : currentGroups) {
+            UUID svcId = AtomServerSessionManager.svcGroupUuid(g.id());
+            currentIds.add(svcId);
+            if (knownSvcGroups.add(svcId)) {
+                SvcAddGroupPayload add = new SvcAddGroupPayload(svcId, g.name(), g.passwordProtected(), false, false, g.groupType());
+                for (ServerPlayer p : server.getPlayerList().getPlayers()) {
+                    if (ServerPlayNetworking.canSend(p, SvcAddGroupPayload.TYPE)) {
+                        ServerPlayNetworking.send(p, add);
+                    }
+                }
+            }
+        }
+        var it = knownSvcGroups.iterator();
+        while (it.hasNext()) {
+            UUID oldId = it.next();
+            if (!currentIds.contains(oldId)) {
+                it.remove();
+                SvcRemoveGroupPayload rem = new SvcRemoveGroupPayload(oldId);
+                for (ServerPlayer p : server.getPlayerList().getPlayers()) {
+                    if (ServerPlayNetworking.canSend(p, SvcRemoveGroupPayload.TYPE)) {
+                        ServerPlayNetworking.send(p, rem);
+                    }
+                }
             }
         }
     }

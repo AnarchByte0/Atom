@@ -773,18 +773,33 @@ impl SfuServer {
                         let Some(vaddr) = viewer.addr else {
                             continue;
                         };
-                        if !within_bridge_range(
-                            sender.pos_mm,
-                            sender.dim_hash,
-                            viewer.pos_mm,
-                            viewer.dim_hash,
-                            dist,
-                        ) {
+                        let route = bridge_group_decision(
+                            sender.group_id,
+                            sender.group_type,
+                            viewer.group_id,
+                            viewer.group_type,
+                        );
+                        if matches!(route, BridgeRoute::Block) {
+                            continue;
+                        }
+                        if matches!(route, BridgeRoute::Proximity)
+                            && !within_bridge_range(
+                                sender.pos_mm,
+                                sender.dim_hash,
+                                viewer.pos_mm,
+                                viewer.dim_hash,
+                                dist,
+                            )
+                        {
                             continue;
                         }
                         if let Some(ref vc) = viewer.svc_crypto {
-                            if let Some(pkt) = vc.encode_player_sound(&uuid, opus, dist, whispering)
-                            {
+                            let pkt = if matches!(route, BridgeRoute::Group) {
+                                vc.encode_group_sound(&uuid, opus)
+                            } else {
+                                vc.encode_player_sound(&uuid, opus, dist, whispering)
+                            };
+                            if let Some(pkt) = pkt {
                                 out.push((vaddr, pkt));
                             }
                         } else if let Some(ref ap) = atom_pkt {
@@ -950,18 +965,32 @@ impl SfuServer {
                         else {
                             continue;
                         };
-                        if !within_bridge_range(
-                            sender.pos_mm,
-                            sender.dim_hash,
-                            viewer.pos_mm,
-                            viewer.dim_hash,
-                            dist,
-                        ) {
+                        let route = bridge_group_decision(
+                            sender.group_id,
+                            sender.group_type,
+                            viewer.group_id,
+                            viewer.group_type,
+                        );
+                        if matches!(route, BridgeRoute::Block) {
                             continue;
                         }
-                        if let Some(pkt) =
-                            vc.encode_player_sound(sender_uuid, &opus, dist, whispering)
+                        if matches!(route, BridgeRoute::Proximity)
+                            && !within_bridge_range(
+                                sender.pos_mm,
+                                sender.dim_hash,
+                                viewer.pos_mm,
+                                viewer.dim_hash,
+                                dist,
+                            )
                         {
+                            continue;
+                        }
+                        let pkt = if matches!(route, BridgeRoute::Group) {
+                            vc.encode_group_sound(sender_uuid, &opus)
+                        } else {
+                            vc.encode_player_sound(sender_uuid, &opus, dist, whispering)
+                        };
+                        if let Some(pkt) = pkt {
                             svc_out.push((vaddr, pkt));
                         }
                     }
@@ -1347,6 +1376,31 @@ impl SfuServer {
             let _ = self.inner.socket.send_to(&pkt, addr).await;
         }
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum BridgeRoute {
+    Group,
+    Proximity,
+    Block,
+}
+
+#[inline]
+fn bridge_group_decision(
+    sender_group: u32,
+    sender_type: u8,
+    viewer_group: u32,
+    viewer_type: u8,
+) -> BridgeRoute {
+    if sender_group != 0 && sender_group == viewer_group {
+        return BridgeRoute::Group;
+    }
+    if (sender_group != 0 && (sender_type == 0 || sender_type == 2))
+        || (viewer_group != 0 && viewer_type == 2)
+    {
+        return BridgeRoute::Block;
+    }
+    BridgeRoute::Proximity
 }
 
 /// Conservative proximity check for Atom <-> SVC bridged audio.
@@ -1860,6 +1914,130 @@ mod tests {
         assert_eq!(&pt[17..33], &atom_uuid);
         let olen = pt[33] as usize;
         assert_eq!(&pt[34..34 + olen], opus_from_atom);
+
+        sfu.shutdown();
+        let _ = task.await;
+    }
+
+    #[tokio::test]
+    async fn svc_bridge_group_sound_and_isolation() {
+        let sfu = SfuServer::bind(SfuConfig {
+            bind_addr: "127.0.0.1:0".parse().unwrap(),
+            coalesce_interval: Duration::from_millis(10),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+        let sfu_addr = sfu.local_addr().unwrap();
+
+        let atom_uuid = [0x10u8; 16];
+        let atom_media = [0x20u8; 32];
+        let atom_ctrl = [0x21u8; 32];
+        let svc_uuid = [0x30u8; 16];
+        let svc_secret = [0x40u8; 16];
+        let svc_media = [0x41u8; 32];
+
+        sfu.register_peer(1, atom_ctrl, 0, CodecCaps::default());
+        sfu.set_peer_media_key(1, atom_uuid, atom_media, 0);
+        sfu.register_svc_peer(2, svc_uuid, svc_secret, svc_media, 0);
+        // Put them in different dimensions & >100m apart, but SAME group 7 (Isolated = 2)
+        sfu.update_peer_position_dim(1, 0, 0, 0, 1);
+        sfu.update_peer_position_dim(2, 200_000, 0, 0, 2);
+        sfu.set_peer_group(1, 7, 2);
+        sfu.set_peer_group(2, 7, 2);
+
+        assert_eq!(bridge_group_decision(7, 2, 7, 2), BridgeRoute::Group);
+        assert_eq!(bridge_group_decision(7, 0, 0, 0), BridgeRoute::Block);
+        assert_eq!(bridge_group_decision(0, 0, 7, 2), BridgeRoute::Block);
+        assert_eq!(bridge_group_decision(7, 1, 0, 0), BridgeRoute::Proximity);
+
+        let atom_sock = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        atom_sock.connect(sfu_addr).await.unwrap();
+        let svc_sock = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        svc_sock.connect(sfu_addr).await.unwrap();
+
+        let bg = sfu.clone();
+        let task = tokio::spawn(async move { bg.run().await });
+
+        let ka_hdr = PacketHeader {
+            version: PROTOCOL_VERSION,
+            packet_type: PacketType::KeepAlive,
+            flags: 0,
+            sender_id: 1,
+            seq: 1,
+            media_meta: MediaMeta::Raw(0),
+        };
+        let ka_pkt = PacketEnvelope::seal(
+            &MediaCipher::new(&atom_ctrl, 0),
+            Direction::ClientToServer,
+            &ka_hdr,
+            1,
+            b"",
+        )
+        .unwrap();
+        atom_sock.send(&ka_pkt).await.unwrap();
+
+        use aes_gcm::aead::{Aead, KeyInit};
+        let svc_cipher = aes_gcm::Aes128Gcm::new(&aes_gcm::Key::<aes_gcm::Aes128Gcm>::from(svc_secret));
+        let seal_svc = |plain: &[u8], ctr: u8| -> Vec<u8> {
+            let iv = [ctr; 12];
+            let ct = svc_cipher.encrypt(&aes_gcm::Nonce::from(iv), plain).unwrap();
+            let mut out = vec![crate::svc_bridge::SVC_MAGIC];
+            out.extend_from_slice(&svc_uuid);
+            out.push((12 + ct.len()) as u8);
+            out.extend_from_slice(&iv);
+            out.extend_from_slice(&ct);
+            out
+        };
+        svc_sock
+            .send(&seal_svc(&[crate::svc_bridge::SVC_PKT_AUTHENTICATE], 1))
+            .await
+            .unwrap();
+        tokio::time::sleep(Duration::from_millis(20)).await;
+
+        let opus = b"group-audio-ok";
+        let ahdr = PacketHeader {
+            version: PROTOCOL_VERSION,
+            packet_type: PacketType::Audio,
+            flags: 0,
+            sender_id: 1,
+            seq: 2,
+            media_meta: MediaMeta::Audio(atom_protocol::AudioMeta {
+                codec: 0,
+                mode: atom_protocol::AudioMode::Normal,
+                vad_active: true,
+                timestamp_delta: 20,
+            }),
+        };
+        let apkt = PacketEnvelope::seal(
+            &MediaCipher::new(&atom_media, 0),
+            Direction::Media,
+            &ahdr,
+            2,
+            opus,
+        )
+        .unwrap();
+        atom_sock.send(&apkt).await.unwrap();
+
+        let mut buf = [0u8; 2048];
+        let pt = loop {
+            let _ = tokio::time::timeout(Duration::from_secs(2), svc_sock.recv(&mut buf))
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(buf[0], crate::svc_bridge::SVC_MAGIC);
+            let enc_len = buf[1] as usize;
+            let iv: [u8; 12] = buf[2..14].try_into().unwrap();
+            let pt = svc_cipher
+                .decrypt(&aes_gcm::Nonce::from(iv), &buf[14..2 + enc_len])
+                .unwrap();
+            if pt.first() == Some(&crate::svc_bridge::SVC_PKT_GROUP_SOUND) {
+                break pt;
+            }
+        };
+        assert_eq!(&pt[17..33], &atom_uuid);
+        let olen = pt[33] as usize;
+        assert_eq!(&pt[34..34 + olen], opus);
 
         sfu.shutdown();
         let _ = task.await;

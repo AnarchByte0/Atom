@@ -38,8 +38,14 @@ public final class AtomFabricServerPayloads {
             PayloadTypeRegistry.clientboundPlay().register(SvcPlayerStatesPayload.TYPE, SvcPlayerStatesPayload.CODEC);
             PayloadTypeRegistry.clientboundPlay().register(SvcPlayerStatePayload.TYPE, SvcPlayerStatePayload.CODEC);
             PayloadTypeRegistry.serverboundPlay().register(SvcUpdateStatePayload.TYPE, SvcUpdateStatePayload.CODEC);
+            PayloadTypeRegistry.clientboundPlay().register(SvcAddGroupPayload.TYPE, SvcAddGroupPayload.CODEC);
+            PayloadTypeRegistry.clientboundPlay().register(SvcRemoveGroupPayload.TYPE, SvcRemoveGroupPayload.CODEC);
+            PayloadTypeRegistry.clientboundPlay().register(SvcJoinedGroupPayload.TYPE, SvcJoinedGroupPayload.CODEC);
+            PayloadTypeRegistry.serverboundPlay().register(SvcCreateGroupPayload.TYPE, SvcCreateGroupPayload.CODEC);
+            PayloadTypeRegistry.serverboundPlay().register(SvcJoinGroupPayload.TYPE, SvcJoinGroupPayload.CODEC);
+            PayloadTypeRegistry.serverboundPlay().register(SvcLeaveGroupPayload.TYPE, SvcLeaveGroupPayload.CODEC);
             svcBridgeRegistered = true;
-            System.out.println("[Atom Server] Built-in SVC 2.6.x voice bridge enabled on Atom SFU port (secret + states)");
+            System.out.println("[Atom Server] Built-in SVC 2.6.x voice bridge enabled on Atom SFU port (secret + states + groups)");
         } catch (Throwable t) {
             svcBridgeRegistered = false;
             System.out.println("[Atom Server] SVC bridge skipped (channel already registered): " + t.getMessage());
@@ -145,6 +151,95 @@ public final class AtomFabricServerPayloads {
         public static final StreamCodec<RegistryFriendlyByteBuf, SvcUpdateStatePayload> CODEC = StreamCodec.of(
                 (buf, p) -> buf.writeBoolean(p.disabled()),
                 buf -> new SvcUpdateStatePayload(buf.readBoolean())
+        );
+        @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
+    }
+
+    public record SvcAddGroupPayload(UUID id, String name, boolean hasPassword, boolean persistent, boolean hidden, short groupType)
+            implements CustomPacketPayload {
+        public static final Type<SvcAddGroupPayload> TYPE =
+                new Type<>(Identifier.fromNamespaceAndPath("voicechat", "add_group"));
+        public static final StreamCodec<RegistryFriendlyByteBuf, SvcAddGroupPayload> CODEC = StreamCodec.of(
+                (buf, p) -> {
+                    buf.writeUUID(p.id());
+                    buf.writeUtf(p.name() == null ? "" : p.name(), 512);
+                    buf.writeBoolean(p.hasPassword());
+                    buf.writeBoolean(p.persistent());
+                    buf.writeBoolean(p.hidden());
+                    buf.writeShort(p.groupType());
+                },
+                buf -> new SvcAddGroupPayload(buf.readUUID(), buf.readUtf(512), buf.readBoolean(), buf.readBoolean(), buf.readBoolean(), buf.readShort())
+        );
+        @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
+    }
+
+    public record SvcRemoveGroupPayload(UUID id) implements CustomPacketPayload {
+        public static final Type<SvcRemoveGroupPayload> TYPE =
+                new Type<>(Identifier.fromNamespaceAndPath("voicechat", "remove_group"));
+        public static final StreamCodec<RegistryFriendlyByteBuf, SvcRemoveGroupPayload> CODEC = StreamCodec.of(
+                (buf, p) -> buf.writeUUID(p.id()),
+                buf -> new SvcRemoveGroupPayload(buf.readUUID())
+        );
+        @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
+    }
+
+    public record SvcJoinedGroupPayload(UUID groupId, boolean wrongPassword) implements CustomPacketPayload {
+        public static final Type<SvcJoinedGroupPayload> TYPE =
+                new Type<>(Identifier.fromNamespaceAndPath("voicechat", "joined_group"));
+        public static final StreamCodec<RegistryFriendlyByteBuf, SvcJoinedGroupPayload> CODEC = StreamCodec.of(
+                (buf, p) -> {
+                    buf.writeBoolean(p.groupId() != null);
+                    if (p.groupId() != null) {
+                        buf.writeUUID(p.groupId());
+                    }
+                    buf.writeBoolean(p.wrongPassword());
+                },
+                buf -> new SvcJoinedGroupPayload(buf.readBoolean() ? buf.readUUID() : null, buf.readBoolean())
+        );
+        @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
+    }
+
+    public record SvcCreateGroupPayload(String name, String password, short groupType) implements CustomPacketPayload {
+        public static final Type<SvcCreateGroupPayload> TYPE =
+                new Type<>(Identifier.fromNamespaceAndPath("voicechat", "create_group"));
+        public static final StreamCodec<RegistryFriendlyByteBuf, SvcCreateGroupPayload> CODEC = StreamCodec.of(
+                (buf, p) -> {
+                    buf.writeUtf(p.name() == null ? "" : p.name(), 512);
+                    boolean hasPw = p.password() != null && !p.password().isEmpty();
+                    buf.writeBoolean(hasPw);
+                    if (hasPw) {
+                        buf.writeUtf(p.password(), 512);
+                    }
+                    buf.writeShort(p.groupType());
+                },
+                buf -> new SvcCreateGroupPayload(buf.readUtf(512), buf.readBoolean() ? buf.readUtf(512) : "", buf.readShort())
+        );
+        @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
+    }
+
+    public record SvcJoinGroupPayload(UUID groupId, String password) implements CustomPacketPayload {
+        public static final Type<SvcJoinGroupPayload> TYPE =
+                new Type<>(Identifier.fromNamespaceAndPath("voicechat", "set_group"));
+        public static final StreamCodec<RegistryFriendlyByteBuf, SvcJoinGroupPayload> CODEC = StreamCodec.of(
+                (buf, p) -> {
+                    buf.writeUUID(p.groupId());
+                    boolean hasPw = p.password() != null && !p.password().isEmpty();
+                    buf.writeBoolean(hasPw);
+                    if (hasPw) {
+                        buf.writeUtf(p.password(), 512);
+                    }
+                },
+                buf -> new SvcJoinGroupPayload(buf.readUUID(), buf.readBoolean() ? buf.readUtf(512) : "")
+        );
+        @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
+    }
+
+    public record SvcLeaveGroupPayload() implements CustomPacketPayload {
+        public static final Type<SvcLeaveGroupPayload> TYPE =
+                new Type<>(Identifier.fromNamespaceAndPath("voicechat", "leave_group"));
+        public static final StreamCodec<RegistryFriendlyByteBuf, SvcLeaveGroupPayload> CODEC = StreamCodec.of(
+                (buf, p) -> {},
+                buf -> new SvcLeaveGroupPayload()
         );
         @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
     }
