@@ -316,7 +316,7 @@ public final class AtomFabricMod implements ClientModInitializer {
             handshakeAttempts = 0;
             try {
                 if (ClientPlayNetworking.canSend(ClientHelloPayload.TYPE)) {
-                    ClientPlayNetworking.send(new ClientHelloPayload(1, AtomHandshake.UNIVERSAL_BASELINE));
+                    ClientPlayNetworking.send(new ClientHelloPayload(1, computeLocalCodecCaps()));
                 } else {
                     detectCompatProtocol();
                     if (CompatPayloads.canSendSvcRequest()) {
@@ -1765,7 +1765,7 @@ public final class AtomFabricMod implements ClientModInitializer {
                     handshakeAttempts++;
                     try {
                         if (ClientPlayNetworking.canSend(ClientHelloPayload.TYPE)) {
-                            ClientPlayNetworking.send(new ClientHelloPayload(1, AtomHandshake.UNIVERSAL_BASELINE));
+                            ClientPlayNetworking.send(new ClientHelloPayload(1, computeLocalCodecCaps()));
                         } else {
                             detectCompatProtocol();
                             if (CompatPayloads.canSendSvcRequest()) {
@@ -2284,6 +2284,20 @@ public final class AtomFabricMod implements ClientModInitializer {
         }
     }
 
+    private int computeLocalCodecCaps() {
+        int caps = AtomHandshake.UNIVERSAL_BASELINE;
+        if (nativeReady && client != null && client.nativeApi() != null) {
+            var api = client.nativeApi();
+            if (api.videoHwBackend() >= 2) {
+                caps |= AtomHandshake.H264_HW_ENC;
+            }
+            if (config.hardwareVideoEncode && api.videoHwHasAv1Encode()) {
+                caps |= AtomHandshake.AV1_HW_ENC | AtomHandshake.AV1_HW_DEC;
+            }
+        }
+        return caps;
+    }
+
     private void updateAutoDucking(Minecraft mc) {
         if (mc == null || mc.options == null || mc.getSoundManager() == null) return;
         boolean someoneSpeaking = false;
@@ -2307,8 +2321,8 @@ public final class AtomFabricMod implements ClientModInitializer {
             try {
                 float baseMusic = mc.options.getSoundSourceVolume(net.minecraft.sounds.SoundSource.MUSIC);
                 float baseRecords = mc.options.getSoundSourceVolume(net.minecraft.sounds.SoundSource.RECORDS);
-                mc.getSoundManager().updateSourceVolume(net.minecraft.sounds.SoundSource.MUSIC, baseMusic * duckFactor);
-                mc.getSoundManager().updateSourceVolume(net.minecraft.sounds.SoundSource.RECORDS, baseRecords * duckFactor);
+                mc.getSoundManager().updateCategoryVolume(net.minecraft.sounds.SoundSource.MUSIC, baseMusic * duckFactor);
+                mc.getSoundManager().updateCategoryVolume(net.minecraft.sounds.SoundSource.RECORDS, baseRecords * duckFactor);
             } catch (Throwable ignored) {}
         }
     }

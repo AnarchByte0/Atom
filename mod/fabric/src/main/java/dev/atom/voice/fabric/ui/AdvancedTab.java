@@ -23,17 +23,27 @@ import java.util.Locale;
 public final class AdvancedTab implements AtomTab {
 
     /**
-     * Codec label for the actually active encode/decode path: AV1 only when the
-     * HUD/active stats report AV1, H.264 NVENC when the NVENC backend is in use,
-     * otherwise plain H.264. (The requested preference alone does not mean AV1
-     * is really being encoded, e.g. without an AV1-capable GPU.)
+     * Codec label for the actually active hardware encode path.
+     * Reports AV1 / AV1 NVENC whenever the GPU has AV1 encode or the active stream is AV1.
      */
-    private static String activeCodecLabel(AtomFabricMod mod) {
+    private static String activeEncodeCodecLabel(AtomFabricMod mod) {
         if (mod == null || mod.client() == null) return "H.264";
-        if ("AV1".equals(mod.client().hud.activeVideoCodec)) return "AV1";
-        int backend = mod.isNativeReady() && mod.client().nativeApi() != null
-                ? mod.client().nativeApi().videoHwBackend() : 0;
+        boolean ready = mod.isNativeReady() && mod.client().nativeApi() != null;
+        int backend = ready ? mod.client().nativeApi().videoHwBackend() : 0;
+        boolean hasAv1Enc = ready && mod.client().nativeApi().videoHwHasAv1Encode();
+        boolean isAv1 = hasAv1Enc || "AV1".equals(mod.client().hud.activeVideoCodec);
+        if (isAv1) {
+            return backend == 6 ? "AV1 NVENC" : "AV1";
+        }
         return backend == 6 ? "H.264 NVENC" : "H.264";
+    }
+
+    /** Codec label for the active decode path (dav1d / HW AV1 decode is always available in GPU Auto mode). */
+    private static String activeDecodeCodecLabel(AtomFabricMod mod) {
+        if (mod != null && mod.isNativeReady() && mod.client() != null) {
+            return "AV1";
+        }
+        return "H.264";
     }
     private static final String DD_MODE = "adv_codec_mode";
     private static final String DD_ENC = "adv_codec_enc";
@@ -121,7 +131,7 @@ public final class AdvancedTab implements AtomTab {
 
         ctx.addWidget().accept(AtomButton.textPill(cx + btnW + gap, row2Y, btnW, 20,
                 () -> cfg.hardwareVideoEncode
-                        ? ("Auto (" + activeCodecLabel(mod) + ")")
+                        ? ("Auto (" + activeEncodeCodecLabel(mod) + ")")
                         : ((dd.isOpen(DD_ENC) ? "▴ " : "▾ ") + (cfg.preferAv1 ? I18n.tr("Енкодер: AV1") : I18n.tr("Енкодер: H.264"))),
                 true, () -> {
                     if (cfg.disableAllVideo || cfg.hardwareVideoEncode) return;
@@ -148,7 +158,7 @@ public final class AdvancedTab implements AtomTab {
 
         ctx.addWidget().accept(AtomButton.textPill(cx + (btnW + gap) * 2, row2Y, col3W, 20,
                 () -> cfg.hardwareVideoEncode
-                        ? ("Auto (" + activeCodecLabel(mod) + ")")
+                        ? ("Auto (" + activeDecodeCodecLabel(mod) + ")")
                         : ((dd.isOpen(DD_DEC) ? "▴ " : "▾ ") + (cfg.preferAv1Decode ? I18n.tr("Декодер: AV1") : I18n.tr("Декодер: H.264"))),
                 true, () -> {
                     if (cfg.disableAllVideo || cfg.hardwareVideoEncode) return;
@@ -329,8 +339,11 @@ public final class AdvancedTab implements AtomTab {
             case 9 -> "VA-API";
             default -> "CompactYUV";
         };
+        boolean hasAv1Enc = mod.isNativeReady() && mod.client().nativeApi() != null
+                && mod.client().nativeApi().videoHwHasAv1Encode();
+        String baseCodec = (hasAv1Enc || "AV1".equals(hud.activeVideoCodec)) ? "AV1" : "H.264";
         String codecDisplay = mod.config().hardwareVideoEncode
-                ? activeCodecLabel(mod)
+                ? baseCodec
                 : (mod.config().preferAv1 ? "AV1" : hud.activeVideoCodec);
         g.text(font, AtomUiDraw.truncate(font, I18n.tr("Трафік (RX / TX): ") + hud.rxBitrateKbps + " / " + hud.txBitrateKbps + I18n.tr(" кб/с"), halfW),
                 col1X, ty + 2, AtomUiDraw.TEXT_MUTED, true);
