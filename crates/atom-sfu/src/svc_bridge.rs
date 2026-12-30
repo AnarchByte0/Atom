@@ -12,6 +12,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 pub const SVC_MAGIC: u8 = 0xFF;
 pub const SVC_PKT_MIC: u8 = 1;
 pub const SVC_PKT_PLAYER_SOUND: u8 = 2;
+pub const SVC_PKT_LOCATION_SOUND: u8 = 4;
 pub const SVC_PKT_AUTHENTICATE: u8 = 5;
 pub const SVC_PKT_AUTHENTICATE_ACK: u8 = 6;
 pub const SVC_PKT_PING: u8 = 7;
@@ -98,6 +99,33 @@ impl SvcPeerCrypto {
         plain.extend_from_slice(&seq.to_be_bytes());
         plain.extend_from_slice(&distance.to_be_bytes());
         plain.push(u8::from(whispering));
+        self.encrypt_s2c(&plain)
+    }
+
+    /// Encodes and encrypts an SVC 2.6.x `LocationSound` (type `4`) S2C packet:
+    /// `[4 | channel_id(16B) | sender_uuid(16B) | x(f32 BE) | y(f32 BE) | z(f32 BE) | varint(opus.len) | opus | seq(i64 BE) | dist(f32 BE) | flags(0)]`.
+    pub fn encode_location_sound(
+        &self,
+        channel_uuid: &[u8; 16],
+        x: f32,
+        y: f32,
+        z: f32,
+        opus: &[u8],
+        distance: f32,
+    ) -> Option<Vec<u8>> {
+        let seq = self.tx_seq.fetch_add(1, Ordering::Relaxed) as i64;
+        let mut plain = Vec::with_capacity(1 + 32 + 12 + 5 + opus.len() + 8 + 4 + 1);
+        plain.push(SVC_PKT_LOCATION_SOUND);
+        plain.extend_from_slice(channel_uuid);
+        plain.extend_from_slice(channel_uuid);
+        plain.extend_from_slice(&x.to_be_bytes());
+        plain.extend_from_slice(&y.to_be_bytes());
+        plain.extend_from_slice(&z.to_be_bytes());
+        write_varint(opus.len() as i32, &mut plain);
+        plain.extend_from_slice(opus);
+        plain.extend_from_slice(&seq.to_be_bytes());
+        plain.extend_from_slice(&distance.to_be_bytes());
+        plain.push(0);
         self.encrypt_s2c(&plain)
     }
 }

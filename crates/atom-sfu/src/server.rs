@@ -476,6 +476,51 @@ impl SfuServer {
         self.inner.spatial.write().update(sender_id, x_mm, y_mm, z_mm);
     }
 
+    /// Broadcasts a custom 3D positional Opus audio frame (e.g. discs, radio, AudioPlayer addons)
+    /// to all in-range peers in the given dimension. Returns the number of peers queued/sent.
+    #[allow(clippy::too_many_arguments)]
+    pub fn broadcast_custom_audio(
+        &self,
+        channel_uuid: [u8; 16],
+        x_mm: i32,
+        y_mm: i32,
+        z_mm: i32,
+        dim_hash: u32,
+        radius_blocks: f32,
+        opus: &[u8],
+    ) -> usize {
+        if opus.is_empty() || radius_blocks <= 0.0 {
+            return 0;
+        }
+        let x = x_mm as f32 / 1000.0;
+        let y = y_mm as f32 / 1000.0;
+        let z = z_mm as f32 / 1000.0;
+        let mut sent = 0usize;
+        let peers = self.inner.peers.read();
+        for peer in peers.values() {
+            let Some(addr) = peer.addr else {
+                continue;
+            };
+            if !within_bridge_range(
+                Some((x_mm, y_mm, z_mm)),
+                dim_hash,
+                peer.pos_mm,
+                peer.dim_hash,
+                radius_blocks,
+            ) {
+                continue;
+            }
+            if let Some(ref vc) = peer.svc_crypto
+                && let Some(pkt) =
+                    vc.encode_location_sound(&channel_uuid, x, y, z, opus, radius_blocks)
+                && self.inner.socket.try_send_to(&pkt, addr).is_ok()
+            {
+                sent += 1;
+            }
+        }
+        sent
+    }
+
     /// Queries peer IDs within `radius_mm` of `(x_mm, y_mm, z_mm)` using the O(1) spatial hash grid.
     pub fn query_nearby_peers(&self, x_mm: i32, y_mm: i32, z_mm: i32, radius_mm: i32, out: &mut Vec<u16>) {
         self.inner.spatial.read().query_radius(x_mm, y_mm, z_mm, radius_mm, out);

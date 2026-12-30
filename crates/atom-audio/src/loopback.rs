@@ -2,7 +2,8 @@ use crate::codec::{AudioCodec, ImaAdpcmVoiceCodec, OpusVoiceCodec};
 use crate::denoiser::{AudioDenoiser, RNNOISE_FRAME_SIZE, RnNoiseDenoiser};
 use crate::device::AudioDeviceManager;
 use crate::dsp::{
-    AutomaticGainControl, BinauralHrtf, OcclusionLowPass, StereoCaveReverb, StreamingResampler,
+    AutomaticGainControl, BinauralHrtf, MegaphoneFilter, OcclusionLowPass, RadioSquelchSynth,
+    StereoCaveReverb, StreamingResampler, UnderwaterLowPass,
 };
 use crate::recorder::MultiTrackRecorder;
 use cpal::SampleFormat;
@@ -12,7 +13,7 @@ use rtrb::{Consumer, RingBuffer};
 use rustc_hash::FxHashMap;
 use std::collections::VecDeque;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
 use std::thread;
 use std::time::Duration;
 
@@ -141,6 +142,10 @@ struct SharedParams {
     monitor_enabled: AtomicBool,
     vu_level_bits: AtomicU32,
     speech_prob_bits: AtomicU32,
+    /// Bitflags: 1 = megaphone TX, 2 = underwater TX, 4 = underwater RX.
+    fx_flags: AtomicU8,
+    /// One-shot trigger: 0 = none, 1 = start chirp, 2 = end chirp.
+    squelch_trigger: AtomicU8,
     stop: AtomicBool,
 }
 
@@ -157,6 +162,8 @@ impl SharedParams {
             monitor_enabled: AtomicBool::new(false),
             vu_level_bits: AtomicU32::new(0.0f32.to_bits()),
             speech_prob_bits: AtomicU32::new(0.0f32.to_bits()),
+            fx_flags: AtomicU8::new(0),
+            squelch_trigger: AtomicU8::new(0),
             stop: AtomicBool::new(false),
         }
     }
@@ -331,6 +338,18 @@ impl AudioLoopback {
     }
 
     /// Switches the TX/RX voice codec between IMA-ADPCM (`false`, Atom SFU) and real RFC 6716 Opus (`true`, SVC/Plasmo).
+    /// Enables or disables real-time voice FX bitflags (`1`=megaphone, `2`=underwater TX, `4`=underwater RX).
+    pub fn set_fx_flags(&self, flags: u8) {
+        self.params.fx_flags.store(flags, Ordering::Relaxed);
+    }
+
+    /// Triggers a zero-allocation radio squelch chirp on the audio output (`is_end=true` for release tail).
+    pub fn trigger_squelch(&self, is_end: bool) {
+        self.params
+            .squelch_trigger
+            .store(if is_end { 2 } else { 1 }, Ordering::Relaxed);
+    }
+
     pub fn set_opus_mode(&self, enabled: bool) {
         self.params.opus_mode.store(enabled, Ordering::Relaxed);
     }
@@ -636,6 +655,8 @@ fn run_loopback_thread(
             let mut denoiser = RnNoiseDenoiser::new();
             let mut vad_analyzer = RnNoiseDenoiser::new();
             let mut agc = AutomaticGainControl::new();
+            let mut megaphone_tx = MegaphoneFilter::new(in_cfg.sample_rate().0);
+            let mut underwater_tx = UnderwaterLowPass::new(in_cfg.sample_rate().0);
             let mut vad_copy: Vec<i16> = Vec::with_capacity(RNNOISE_FRAME_SIZE);
             let mut hp_meter = HighPass100Hz::default();
             let mut speech_gate = SpeechGate::default();
@@ -676,6 +697,18 @@ fn run_loopback_thread(
 
             if p_in.agc_enabled.load(Ordering::Relaxed) {
                 agc.process_pcm16(&mut frame_acc);
+            }
+
+            let fx = p_in.fx_flags.load(Ordering::Relaxed);
+            if (fx & 1) != 0 {
+                megaphone_tx.process_pcm16(&mut frame_acc);
+            } else {
+                megaphone_tx.reset();
+            }
+            if (fx & 2) != 0 {
+                underwater_tx.process_pcm16(&mut frame_acc);
+            } else {
+                underwater_tx.reset();
             }
 
             if recording_active.load(Ordering::Relaxed)
@@ -804,6 +837,9 @@ fn run_loopback_thread(
     let mut frac = 0.0f32;
     let mut last_sample = 0.0f32;
     let mut last_raw = (0.0f32, 0.0f32);
+    let mut underwater_rx_l = UnderwaterLowPass::new(out_rate as u32);
+    let mut underwater_rx_r = UnderwaterLowPass::new(out_rate as u32);
+    let mut squelch = RadioSquelchSynth::new(out_rate as u32);
     // Adaptive jitter prebuffer bounds (20 ms .. 80 ms at device output rate).
     let min_prebuffer = (out_rate * 0.02).max(1.0) as usize;
     let max_prebuffer = (out_rate * 0.08).max(min_prebuffer as f32) as usize;
@@ -922,6 +958,20 @@ fn run_loopback_thread(
             left = last_raw.0 + mon;
             right = last_raw.1 + mon;
         }
+        let trig = p_out.squelch_trigger.swap(0, Ordering::Relaxed);
+        if trig != 0 {
+            squelch.trigger(trig == 2);
+        }
+        let sq = squelch.next_sample();
+        if (p_out.fx_flags.load(Ordering::Relaxed) & 4) != 0 {
+            left = underwater_rx_l.process_sample(left);
+            right = underwater_rx_r.process_sample(right);
+        } else {
+            underwater_rx_l.reset();
+            underwater_rx_r.reset();
+        }
+        left += sq;
+        right += sq;
         (
             crate::dsp::soft_limit_sample(left * vol),
             crate::dsp::soft_limit_sample(right * vol),

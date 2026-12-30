@@ -508,6 +508,42 @@ pub unsafe extern "C" fn atom_audio_smooth_acoustics(
     });
 }
 
+/// Sets real-time voice FX bitflags (`1`=megaphone TX, `2`=underwater TX, `4`=underwater RX).
+///
+/// # Safety
+/// `handle` must be valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn atom_loopback_set_fx_flags(
+    handle: *mut LoopbackHandle,
+    flags: u8,
+) -> i32 {
+    ffi_guard(|| {
+        if handle.is_null() {
+            return AtomStatus::NullPtr as i32;
+        }
+        unsafe { (*handle).0.set_fx_flags(flags) };
+        AtomStatus::Ok as i32
+    })
+}
+
+/// Triggers a zero-allocation radio squelch chirp on output (`is_end != 0` for release tail).
+///
+/// # Safety
+/// `handle` must be valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn atom_loopback_trigger_squelch(
+    handle: *mut LoopbackHandle,
+    is_end: u8,
+) -> i32 {
+    ffi_guard(|| {
+        if handle.is_null() {
+            return AtomStatus::NullPtr as i32;
+        }
+        unsafe { (*handle).0.trigger_squelch(is_end != 0) };
+        AtomStatus::Ok as i32
+    })
+}
+
 /// # Safety
 /// `handle` must be null or a valid pointer returned by `atom_loopback_start` (called once).
 #[unsafe(no_mangle)]

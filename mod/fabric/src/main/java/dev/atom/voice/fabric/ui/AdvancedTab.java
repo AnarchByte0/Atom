@@ -224,6 +224,27 @@ public final class AdvancedTab implements AtomTab {
                     () -> cfg.disableAllVideo,
                     () -> { mod.setAllVideoDisabled(!cfg.disableAllVideo); ctx.rebuild().run(); }));
         }
+
+        // Card 2 bottom row: 4 immersive voice FX toggles
+        int fxY = y + 166;
+        int fxGap = 4;
+        int fxW = (cw - fxGap * 3) / 4;
+        ctx.addWidget().accept(AtomButton.toggleDot(cx, fxY, fxW, 18,
+                () -> I18n.tr("Козячий ріг"),
+                () -> cfg.goatHornAmplifier,
+                () -> { cfg.goatHornAmplifier = !cfg.goatHornAmplifier; mod.saveConfig(); }));
+        ctx.addWidget().accept(AtomButton.toggleDot(cx + fxW + fxGap, fxY, fxW, 18,
+                () -> I18n.tr("Підводний"),
+                () -> cfg.underwaterAudio,
+                () -> { cfg.underwaterAudio = !cfg.underwaterAudio; mod.saveConfig(); }));
+        ctx.addWidget().accept(AtomButton.toggleDot(cx + (fxW + fxGap) * 2, fxY, fxW, 18,
+                () -> I18n.tr("Рація"),
+                () -> cfg.radioSquelch,
+                () -> { cfg.radioSquelch = !cfg.radioSquelch; mod.saveConfig(); }));
+        ctx.addWidget().accept(AtomButton.toggleDot(cx + (fxW + fxGap) * 3, fxY, cw - (fxW + fxGap) * 3, 18,
+                () -> I18n.tr("Приглушення"),
+                () -> cfg.autoDucking,
+                () -> { cfg.autoDucking = !cfg.autoDucking; mod.saveConfig(); }));
     }
 
     @Override
@@ -244,8 +265,8 @@ public final class AdvancedTab implements AtomTab {
         int col1X = x + 8;
         int col2X = x + w / 2 + 4;
         int halfW = w / 2 - 14;
-        int ty = boxY + 9;
-        int line = 14;
+        int ty = boxY + 6;
+        int line = 12;
 
         // Row 1 (full width): Diagnostics header / migration feedback
         String proto = "NONE".equals(hud.activeProtocol) ? I18n.tr("Офлайн") : hud.activeProtocol;
@@ -257,7 +278,7 @@ public final class AdvancedTab implements AtomTab {
                 ? (migrationFeedback.startsWith(I18n.tr("Імпортовано!")) ? AtomUiDraw.ACCENT_GREEN : AtomUiDraw.ACCENT_AMBER)
                 : AtomUiDraw.TEXT_PRIMARY;
         g.text(font, AtomUiDraw.truncate(font, header, w - 16), col1X, ty, headerCol, true);
-        ty += line + 2;
+        ty += line + 1;
 
         // Row 2 (full width): Live UDP connection status (never overflows)
         boolean offline = "NONE".equals(hud.activeProtocol);
@@ -271,10 +292,10 @@ public final class AdvancedTab implements AtomTab {
                 ? " (" + hud.udpEndpoint + ")"
                 : "";
         g.text(font, AtomUiDraw.truncate(font, I18n.tr("UDP-з'єднання: ") + udpLabel + epSuffix, w - 16), col1X, ty, udpColor, true);
-        ty += line + 4;
+        ty += line + 2;
 
         // Subtle divider inside diagnostics card
-        g.fill(col1X, ty - 2, x + w - 8, ty - 1, AtomUiDraw.BORDER_OUTER);
+        g.fill(col1X, ty - 1, x + w - 8, ty, AtomUiDraw.BORDER_OUTER);
 
         // Row 3: Mic level | AI speech detection
         float vu = mod.pollLiveVuLevel();
@@ -283,14 +304,14 @@ public final class AdvancedTab implements AtomTab {
                 col1X, ty + 2, AtomUiDraw.TEXT_MUTED, true);
         g.text(font, AtomUiDraw.truncate(font, I18n.tr("Розпізнавання голосу (AI): ") + Math.round(speech * 100) + "%", halfW),
                 col2X, ty + 2, AtomUiDraw.TEXT_MUTED, true);
-        ty += line + 2;
+        ty += line;
 
         // Row 4: Latency | Packet loss
         g.text(font, AtomUiDraw.truncate(font, I18n.tr("Затримка (UDP): ") + hud.udpPingMs + I18n.tr(" мс"), halfW),
                 col1X, ty + 2, AtomUiDraw.TEXT_MUTED, true);
         g.text(font, AtomUiDraw.truncate(font, I18n.tr("Втрати пакетів: ") + String.format(Locale.ROOT, "%.1f%%", hud.packetLossPercent), halfW),
                 col2X, ty + 2, AtomUiDraw.TEXT_MUTED, true);
-        ty += line + 2;
+        ty += line;
 
         // Row 5: Traffic | Video codec
         int hwBackend = mod.isNativeReady() ? mod.client().nativeApi().videoHwBackend() : 0;

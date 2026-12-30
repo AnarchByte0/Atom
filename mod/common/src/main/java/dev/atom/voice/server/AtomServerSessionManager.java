@@ -148,7 +148,25 @@ public final class AtomServerSessionManager {
 
             @Override
             public boolean broadcastCustomAudio(String categoryId, String worldId, double x, double y, double z, float radius, byte[] opusFrame) {
-                return isRunning() && opusFrame != null && opusFrame.length > 0;
+                AtomNative api = nativeApi;
+                MemorySegment h = sfuHandle;
+                if (!isRunning() || api == null || h.equals(MemorySegment.NULL) || opusFrame == null || opusFrame.length == 0) {
+                    return false;
+                }
+                UUID ch = UUID.nameUUIDFromBytes((categoryId == null ? "atom:custom" : categoryId)
+                        .getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                int dimHash = (worldId == null || worldId.isEmpty()) ? 0 : worldId.hashCode();
+                int sent = api.sfuBroadcastCustomAudio(
+                        h,
+                        uuidToBytes(ch),
+                        (int) Math.round(x * 1000.0),
+                        (int) Math.round(y * 1000.0),
+                        (int) Math.round(z * 1000.0),
+                        dimHash,
+                        Math.max(1.0f, radius),
+                        opusFrame
+                );
+                return sent >= 0;
             }
         });
     }
@@ -344,6 +362,11 @@ public final class AtomServerSessionManager {
 
     /** Updates a player's 3D world position + dimension hash in the SFU and applies `/atom zone` radius overrides. */
     public void updatePlayerPosition(UUID uuid, double x, double y, double z, int dimHash) {
+        updatePlayerPosition(uuid, x, y, z, dimHash, false);
+    }
+
+    /** Updates a player's 3D world position, dimension hash, and optional Goat Horn megaphone boost (120 m). */
+    public void updatePlayerPosition(UUID uuid, double x, double y, double z, int dimHash, boolean megaphoneActive) {
         if (uuid == null) return;
         PeerSession session = sessions.get(uuid);
         AtomNative api = this.nativeApi;
@@ -362,6 +385,9 @@ public final class AtomServerSessionManager {
         }
         if (broadcastingPlayers.contains(uuid)) return;
         double radius = effectiveVoiceRadius(x, y, z);
+        if (megaphoneActive) {
+            radius = Math.max(radius, 120.0);
+        }
         int overrideMm = radius > config.maxVoiceDistance
                 ? (int) Math.min(Integer.MAX_VALUE, Math.round(radius * 1000.0))
                 : 0;

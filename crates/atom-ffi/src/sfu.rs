@@ -463,6 +463,49 @@ pub unsafe extern "C" fn atom_sfu_register_svc_peer(
     })
 }
 
+/// Broadcasts a custom 3D positional Opus audio frame (custom discs, radio, AudioPlayer addons).
+///
+/// # Safety
+/// `handle`, `channel_uuid_ptr` (16B), and `opus_ptr` (`opus_len` bytes) must be valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn atom_sfu_broadcast_custom_audio(
+    handle: *mut SfuHandle,
+    channel_uuid_ptr: *const u8,
+    x_mm: i32,
+    y_mm: i32,
+    z_mm: i32,
+    dim_hash: u32,
+    radius_blocks: f32,
+    opus_ptr: *const u8,
+    opus_len: usize,
+) -> i32 {
+    ffi_guard(|| {
+        if handle.is_null() || channel_uuid_ptr.is_null() || (opus_len > 0 && opus_ptr.is_null()) {
+            return AtomStatus::NullPtr as i32;
+        }
+        if opus_len == 0 {
+            return 0;
+        }
+        let mut uuid = [0u8; 16];
+        let opus = unsafe {
+            std::ptr::copy_nonoverlapping(channel_uuid_ptr, uuid.as_mut_ptr(), 16);
+            slice::from_raw_parts(opus_ptr, opus_len)
+        };
+        let sent = unsafe {
+            (*handle).server.broadcast_custom_audio(
+                uuid,
+                x_mm,
+                y_mm,
+                z_mm,
+                dim_hash,
+                radius_blocks,
+                opus,
+            )
+        };
+        sent as i32
+    })
+}
+
 /// # Safety
 /// `handle` must be valid.
 #[unsafe(no_mangle)]

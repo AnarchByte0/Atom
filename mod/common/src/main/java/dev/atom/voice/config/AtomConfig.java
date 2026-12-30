@@ -170,6 +170,12 @@ public final class AtomConfig {
     public boolean autoCompatSvc = true;
     public boolean autoCompatPlasmo = true;
 
+    // Immersive voice FX & addon ergonomics
+    public boolean goatHornAmplifier = true;
+    public boolean underwaterAudio = true;
+    public boolean radioSquelch = false;
+    public boolean autoDucking = true;
+
     /**
      * Whether the client reports real `distance_mm` / `max_audio_dist_mm` to the SFU
      * in visibility updates, enabling server-side audio fan-out filtering. When off,
@@ -300,6 +306,10 @@ public final class AtomConfig {
         preferAv1Decode = true;
         autoCompatSvc = true;
         autoCompatPlasmo = true;
+        goatHornAmplifier = true;
+        underwaterAudio = true;
+        radioSquelch = false;
+        autoDucking = true;
         sendDistanceData = true;
     }
 
@@ -360,6 +370,10 @@ public final class AtomConfig {
             keyWhisper = p.getProperty("keyWhisper", "").trim();
             autoCompatSvc = true;
             autoCompatPlasmo = true;
+            goatHornAmplifier = Boolean.parseBoolean(p.getProperty("goatHornAmplifier", String.valueOf(goatHornAmplifier)));
+            underwaterAudio = Boolean.parseBoolean(p.getProperty("underwaterAudio", String.valueOf(underwaterAudio)));
+            radioSquelch = Boolean.parseBoolean(p.getProperty("radioSquelch", String.valueOf(radioSquelch)));
+            autoDucking = Boolean.parseBoolean(p.getProperty("autoDucking", String.valueOf(autoDucking)));
             sendDistanceData = Boolean.parseBoolean(p.getProperty("sendDistanceData", String.valueOf(sendDistanceData)));
             onboardingCompleted = Boolean.parseBoolean(p.getProperty("onboardingCompleted", String.valueOf(onboardingCompleted)));
             try {
@@ -470,6 +484,10 @@ public final class AtomConfig {
         p.setProperty("preferAv1Decode", String.valueOf(preferAv1Decode));
         p.setProperty("autoCompatSvc", String.valueOf(autoCompatSvc));
         p.setProperty("autoCompatPlasmo", String.valueOf(autoCompatPlasmo));
+        p.setProperty("goatHornAmplifier", String.valueOf(goatHornAmplifier));
+        p.setProperty("underwaterAudio", String.valueOf(underwaterAudio));
+        p.setProperty("radioSquelch", String.valueOf(radioSquelch));
+        p.setProperty("autoDucking", String.valueOf(autoDucking));
         p.setProperty("sendDistanceData", String.valueOf(sendDistanceData));
         p.setProperty("onboardingCompleted", String.valueOf(onboardingCompleted));
         p.setProperty("mutedPlayers", joinUuids(mutedPlayers));

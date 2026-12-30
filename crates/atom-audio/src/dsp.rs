@@ -922,3 +922,218 @@ pub fn compute_peer_spatial_3d(
         screen_px,
     }
 }
+
+/// Goat Horn megaphone bandpass filter (~400 Hz HPF + ~3400 Hz LPF + gentle horn saturation).
+#[derive(Debug, Clone, Copy)]
+pub struct MegaphoneFilter {
+    hp_prev_in: f32,
+    hp_prev_out: f32,
+    lp_prev: f32,
+    hp_alpha: f32,
+    lp_alpha: f32,
+}
+
+impl Default for MegaphoneFilter {
+    fn default() -> Self {
+        Self::new(48_000)
+    }
+}
+
+impl MegaphoneFilter {
+    pub fn new(sample_rate: u32) -> Self {
+        let sr = sample_rate.max(8_000) as f32;
+        let hp_rc = 1.0 / (2.0 * std::f32::consts::PI * 400.0);
+        let dt = 1.0 / sr;
+        let hp_alpha = hp_rc / (hp_rc + dt);
+        let lp_rc = 1.0 / (2.0 * std::f32::consts::PI * 3400.0);
+        let lp_alpha = dt / (lp_rc + dt);
+        Self {
+            hp_prev_in: 0.0,
+            hp_prev_out: 0.0,
+            lp_prev: 0.0,
+            hp_alpha,
+            lp_alpha,
+        }
+    }
+
+    #[inline]
+    pub fn process_sample(&mut self, x: f32) -> f32 {
+        let hp = self.hp_alpha * (self.hp_prev_out + x - self.hp_prev_in);
+        self.hp_prev_in = x;
+        self.hp_prev_out = hp;
+        self.lp_prev += self.lp_alpha * (hp - self.lp_prev);
+        (self.lp_prev * 1.45).tanh() * 0.92
+    }
+
+    pub fn process_pcm16(&mut self, frame: &mut [i16]) {
+        for s in frame.iter_mut() {
+            let y = self.process_sample(*s as f32 / 32_768.0);
+            *s = (y * 32_767.0).clamp(-32_768.0, 32_767.0) as i16;
+        }
+    }
+
+    pub fn reset(&mut self) {
+        self.hp_prev_in = 0.0;
+        self.hp_prev_out = 0.0;
+        self.lp_prev = 0.0;
+    }
+}
+
+/// Submerged underwater 1-pole low-pass filter (~600 Hz cutoff).
+#[derive(Debug, Clone, Copy)]
+pub struct UnderwaterLowPass {
+    prev: f32,
+    alpha: f32,
+}
+
+impl Default for UnderwaterLowPass {
+    fn default() -> Self {
+        Self::new(48_000)
+    }
+}
+
+impl UnderwaterLowPass {
+    pub fn new(sample_rate: u32) -> Self {
+        let sr = sample_rate.max(8_000) as f32;
+        let rc = 1.0 / (2.0 * std::f32::consts::PI * 600.0);
+        let dt = 1.0 / sr;
+        Self {
+            prev: 0.0,
+            alpha: dt / (rc + dt),
+        }
+    }
+
+    #[inline]
+    pub fn process_sample(&mut self, x: f32) -> f32 {
+        self.prev += self.alpha * (x - self.prev);
+        self.prev
+    }
+
+    pub fn process_pcm16(&mut self, frame: &mut [i16]) {
+        for s in frame.iter_mut() {
+            let y = self.process_sample(*s as f32 / 32_768.0);
+            *s = (y * 32_767.0).clamp(-32_768.0, 32_767.0) as i16;
+        }
+    }
+
+    pub fn reset(&mut self) {
+        self.prev = 0.0;
+    }
+}
+
+/// Zero-allocation radio squelch chirp synthesizer (35 ms, ~−16 dB).
+#[derive(Debug, Clone, Copy)]
+pub struct RadioSquelchSynth {
+    remaining: u32,
+    total: u32,
+    phase: f32,
+    is_end: bool,
+    rng: u32,
+    sample_rate: f32,
+}
+
+impl Default for RadioSquelchSynth {
+    fn default() -> Self {
+        Self::new(48_000)
+    }
+}
+
+impl RadioSquelchSynth {
+    pub fn new(sample_rate: u32) -> Self {
+        let sr = sample_rate.max(8_000) as f32;
+        Self {
+            remaining: 0,
+            total: (sr * 0.035) as u32,
+            phase: 0.0,
+            is_end: false,
+            rng: 0x9E37_79B9,
+            sample_rate: sr,
+        }
+    }
+
+    #[inline]
+    pub fn trigger(&mut self, is_end: bool) {
+        self.total = (self.sample_rate * 0.035).max(1.0) as u32;
+        self.remaining = self.total;
+        self.phase = 0.0;
+        self.is_end = is_end;
+    }
+
+    #[inline]
+    pub fn next_sample(&mut self) -> f32 {
+        if self.remaining == 0 {
+            return 0.0;
+        }
+        let elapsed = (self.total - self.remaining) as f32 / self.total.max(1) as f32;
+        self.remaining -= 1;
+        let freq = if self.is_end {
+            1200.0 - 300.0 * elapsed
+        } else {
+            950.0 + 350.0 * elapsed
+        };
+        self.phase += 2.0 * std::f32::consts::PI * freq / self.sample_rate;
+        let env = (1.0 - elapsed).clamp(0.0, 1.0) * (elapsed * 12.0).min(1.0);
+        // xorshift32 noise
+        let mut x = self.rng;
+        x ^= x << 13;
+        x ^= x >> 17;
+        x ^= x << 5;
+        self.rng = x;
+        let noise = ((x & 0xFFFF) as f32 / 32_768.0) - 1.0;
+        (self.phase.sin() * 0.65 + noise * 0.35) * env * 0.16
+    }
+}
+
+#[cfg(test)]
+mod fx_tests {
+    use super::*;
+
+    fn sine_rms<F: FnMut(f32) -> f32>(freq: f32, sr: f32, mut f: F) -> f32 {
+        let mut sq = 0.0f32;
+        let n = 4800usize;
+        for i in 0..n {
+            let x = (2.0 * std::f32::consts::PI * freq * i as f32 / sr).sin() * 0.5;
+            let y = f(x);
+            if i >= 1200 {
+                sq += y * y;
+            }
+        }
+        (sq / (n - 1200) as f32).sqrt()
+    }
+
+    #[test]
+    fn megaphone_bandpass_passes_mid_and_attenuates_extremes() {
+        let mut f1 = MegaphoneFilter::new(48_000);
+        let r100 = sine_rms(100.0, 48_000.0, |x| f1.process_sample(x));
+        let mut f2 = MegaphoneFilter::new(48_000);
+        let r1k = sine_rms(1000.0, 48_000.0, |x| f2.process_sample(x));
+        let mut f3 = MegaphoneFilter::new(48_000);
+        let r8k = sine_rms(8000.0, 48_000.0, |x| f3.process_sample(x));
+        assert!(r1k > r100 * 2.0, "expected 1kHz ({r1k}) >> 100Hz ({r100})");
+        assert!(r1k > r8k * 1.8, "expected 1kHz ({r1k}) >> 8kHz ({r8k})");
+    }
+
+    #[test]
+    fn underwater_lowpass_attenuates_highs() {
+        let mut f1 = UnderwaterLowPass::new(48_000);
+        let r200 = sine_rms(200.0, 48_000.0, |x| f1.process_sample(x));
+        let mut f2 = UnderwaterLowPass::new(48_000);
+        let r4k = sine_rms(4000.0, 48_000.0, |x| f2.process_sample(x));
+        assert!(r200 > r4k * 3.0, "expected 200Hz ({r200}) >> 4kHz ({r4k})");
+    }
+
+    #[test]
+    fn radio_squelch_produces_bounded_burst() {
+        let mut s = RadioSquelchSynth::new(48_000);
+        assert_eq!(s.next_sample(), 0.0);
+        s.trigger(true);
+        let mut peak = 0.0f32;
+        for _ in 0..2000 {
+            let v = s.next_sample();
+            assert!(v.abs() <= 0.25);
+            peak = peak.max(v.abs());
+        }
+        assert!(peak > 0.01);
+        assert_eq!(s.next_sample(), 0.0);
+    }
+}

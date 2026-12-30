@@ -184,6 +184,9 @@ public final class AtomFabricMod implements ClientModInitializer {
     private volatile long lastVadSpeakMs = 0L;
     private boolean webcamAutoInitTried = false;
     private boolean micMonitorAutoInitTried = false;
+    private int lastFxFlags = -1;
+    private boolean wasRadioTxActive = false;
+    private float duckFactor = 1.0f;
     private volatile String lastError = "";
 
     public enum KeyAction {
@@ -2002,6 +2005,30 @@ public final class AtomFabricMod implements ClientModInitializer {
             runSceneScanner(mc, api);
         }
 
+        // 5b) Immersive DSP FX flags (Goat Horn Megaphone + Underwater TX/RX), Radio Squelch & Auto-Ducking
+        if (mc.player != null && !loopbackHandle.equals(MemorySegment.NULL)) {
+            boolean hornHeld = config.goatHornAmplifier
+                    && (mc.player.getMainHandItem().is(net.minecraft.world.item.Items.GOAT_HORN)
+                    || mc.player.getOffhandItem().is(net.minecraft.world.item.Items.GOAT_HORN));
+            boolean submerged = config.underwaterAudio && mc.player.isUnderWater();
+            int fxFlags = (hornHeld ? 1 : 0) | (submerged ? 6 : 0);
+            if (fxFlags != lastFxFlags) {
+                lastFxFlags = fxFlags;
+                api.loopbackSetFxFlags(loopbackHandle, fxFlags);
+            }
+            if (config.radioSquelch) {
+                boolean radioMode = config.pushToTalk || !atomGroupMembers.isEmpty();
+                boolean txNow = radioMode && !client.hud.micMuted && (pttActive || (System.currentTimeMillis() - lastVadSpeakMs) < 350L);
+                if (txNow != wasRadioTxActive) {
+                    wasRadioTxActive = txNow;
+                    api.loopbackTriggerSquelch(loopbackHandle, !txNow);
+                }
+            } else {
+                wasRadioTxActive = false;
+            }
+        }
+        updateAutoDucking(mc);
+
         // 6) Keepalive + real telemetry every 20 ticks (~1 s)
         client.hud.micUnavailable = loopbackHandle.equals(MemorySegment.NULL) && nativeReady;
         client.hud.cameraBusy = isCameraEnabled() && isVideoSupportedOnServer() && !webcam.isLive();
@@ -2152,9 +2179,12 @@ public final class AtomFabricMod implements ClientModInitializer {
 
             boolean inAtomGroup = !compatMode && atomGroupMembers.contains(p.getUUID());
             boolean inGroup = (compatMode && compatGroupPeers.contains(senderId)) || inAtomGroup;
+            boolean peerHorn = config.goatHornAmplifier
+                    && (p.getMainHandItem().is(net.minecraft.world.item.Items.GOAT_HORN)
+                    || p.getOffhandItem().is(net.minecraft.world.item.Items.GOAT_HORN));
             float effRadius = compatMode
                     ? compatRadiusByPeer.getOrDefault(senderId, svcVoiceChatDistance)
-                    : maxDist;
+                    : (peerHorn ? Math.max(maxDist, 120f) : maxDist);
             AtomSpatialMath.FullSpatial3d sp = AtomSpatialMath.computeFullSpatial3d(
                     eye.x, eye.y, eye.z, listenerYaw, listenerPitch,
                     targetEye.x, targetEye.y, targetEye.z,
@@ -2251,6 +2281,35 @@ public final class AtomFabricMod implements ClientModInitializer {
                     }
                 } catch (Throwable ignored) {}
             }
+        }
+    }
+
+    private void updateAutoDucking(Minecraft mc) {
+        if (mc == null || mc.options == null || mc.getSoundManager() == null) return;
+        boolean someoneSpeaking = false;
+        if (config.autoDucking && !remoteSpeakingUntilMs.isEmpty()) {
+            long now = System.currentTimeMillis();
+            for (Long until : remoteSpeakingUntilMs.values()) {
+                if (until != null && until > now) {
+                    someoneSpeaking = true;
+                    break;
+                }
+            }
+        }
+        float target = someoneSpeaking ? 0.45f : 1.0f;
+        float prev = duckFactor;
+        if (target < prev) {
+            duckFactor = Math.max(target, prev - 0.12f);
+        } else if (target > prev) {
+            duckFactor = Math.min(target, prev + 0.04f);
+        }
+        if (Math.abs(duckFactor - prev) > 0.005f) {
+            try {
+                float baseMusic = mc.options.getSoundSourceVolume(net.minecraft.sounds.SoundSource.MUSIC);
+                float baseRecords = mc.options.getSoundSourceVolume(net.minecraft.sounds.SoundSource.RECORDS);
+                mc.getSoundManager().updateSourceVolume(net.minecraft.sounds.SoundSource.MUSIC, baseMusic * duckFactor);
+                mc.getSoundManager().updateSourceVolume(net.minecraft.sounds.SoundSource.RECORDS, baseRecords * duckFactor);
+            } catch (Throwable ignored) {}
         }
     }
 

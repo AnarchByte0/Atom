@@ -22,6 +22,8 @@ public final class AtomNative {
     private final MethodHandle loopbackSetOpusMode;
     private final MethodHandle loopbackSetMonitor;
     private final MethodHandle loopbackSetAgc;
+    private final MethodHandle loopbackSetFxFlags;
+    private final MethodHandle loopbackTriggerSquelch;
     private final MethodHandle loopbackStartRecording;
     private final MethodHandle loopbackStopRecording;
     private final MethodHandle loopbackIsRecording;
@@ -74,6 +76,7 @@ public final class AtomNative {
     private final MethodHandle sfuSetPeerMediaKey;
     private final MethodHandle sfuRegisterSvcPeer;
     private final MethodHandle sfuUpdatePeerPosition;
+    private final MethodHandle sfuBroadcastCustomAudio;
     private final MethodHandle sfuRemovePeer;
     private final MethodHandle sfuStop;
 
@@ -148,6 +151,8 @@ public final class AtomNative {
             this.loopbackSetOpusMode = null;
             this.loopbackSetMonitor = null;
             this.loopbackSetAgc = null;
+            this.loopbackSetFxFlags = null;
+            this.loopbackTriggerSquelch = null;
             this.loopbackStartRecording = null;
             this.loopbackStopRecording = null;
             this.loopbackIsRecording = null;
@@ -202,6 +207,10 @@ public final class AtomNative {
         this.loopbackSetMonitor = optionalDowncall("atom_loopback_set_monitor",
                 FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_BYTE));
         this.loopbackSetAgc = optionalDowncall("atom_loopback_set_agc",
+                FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_BYTE));
+        this.loopbackSetFxFlags = optionalDowncall("atom_loopback_set_fx_flags",
+                FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_BYTE));
+        this.loopbackTriggerSquelch = optionalDowncall("atom_loopback_trigger_squelch",
                 FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_BYTE));
         this.loopbackStartRecording = optionalDowncall("atom_loopback_start_recording",
                 FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG));
@@ -318,6 +327,10 @@ public final class AtomNative {
                 FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_SHORT, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.JAVA_BYTE));
         this.sfuUpdatePeerPosition = optionalDowncall("atom_sfu_update_peer_position",
                 FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_SHORT, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT));
+        this.sfuBroadcastCustomAudio = optionalDowncall("atom_sfu_broadcast_custom_audio",
+                FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.ADDRESS,
+                        ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT,
+                        ValueLayout.JAVA_FLOAT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG));
         this.sfuRemovePeer = downcall("atom_sfu_remove_peer",
                 FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_SHORT));
         this.sfuStop = downcall("atom_sfu_stop",
@@ -812,6 +825,43 @@ public final class AtomNative {
         if (sfuUpdatePeerPosition == null || handle == null || handle.equals(MemorySegment.NULL)) return STATUS_OK;
         try {
             return (int) sfuUpdatePeerPosition.invokeExact(handle, (short) senderId, xMm, yMm, zMm, dimHash);
+        } catch (Throwable t) {
+            return STATUS_INTERNAL_PANIC;
+        }
+    }
+
+    public int sfuBroadcastCustomAudio(
+            MemorySegment handle, byte[] channelUuidBytes,
+            int xMm, int yMm, int zMm, int dimHash, float radiusBlocks, byte[] opusFrame
+    ) {
+        if (sfuBroadcastCustomAudio == null || handle == null || handle.equals(MemorySegment.NULL)
+                || channelUuidBytes == null || channelUuidBytes.length < 16
+                || opusFrame == null || opusFrame.length == 0) {
+            return 0;
+        }
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment uSeg = arena.allocateFrom(ValueLayout.JAVA_BYTE, channelUuidBytes);
+            MemorySegment oSeg = arena.allocateFrom(ValueLayout.JAVA_BYTE, opusFrame);
+            return (int) sfuBroadcastCustomAudio.invokeExact(
+                    handle, uSeg, xMm, yMm, zMm, dimHash, radiusBlocks, oSeg, (long) opusFrame.length);
+        } catch (Throwable t) {
+            return 0;
+        }
+    }
+
+    public int loopbackSetFxFlags(MemorySegment handle, int flags) {
+        if (loopbackSetFxFlags == null || handle == null || handle.equals(MemorySegment.NULL)) return STATUS_OK;
+        try {
+            return (int) loopbackSetFxFlags.invokeExact(handle, (byte) flags);
+        } catch (Throwable t) {
+            return STATUS_INTERNAL_PANIC;
+        }
+    }
+
+    public int loopbackTriggerSquelch(MemorySegment handle, boolean isEnd) {
+        if (loopbackTriggerSquelch == null || handle == null || handle.equals(MemorySegment.NULL)) return STATUS_OK;
+        try {
+            return (int) loopbackTriggerSquelch.invokeExact(handle, (byte) (isEnd ? 1 : 0));
         } catch (Throwable t) {
             return STATUS_INTERNAL_PANIC;
         }

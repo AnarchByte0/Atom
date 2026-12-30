@@ -37,6 +37,7 @@ import java.util.UUID;
  */
 public final class AtomFabricServerMod implements ModInitializer {
     private final AtomServerSessionManager sessions = new AtomServerSessionManager();
+    private final java.util.Set<UUID> hornPlayers = java.util.concurrent.ConcurrentHashMap.newKeySet();
     private int checkTickCounter = 0;
     private int acousticTickCounter = 0;
 
@@ -53,10 +54,15 @@ public final class AtomFabricServerMod implements ModInitializer {
         ServerTickEvents.END_SERVER_TICK.register(server -> {
             if (++acousticTickCounter >= 10) {
                 acousticTickCounter = 0;
-                if (!sessions.listZones().isEmpty() || sessions.hasSvcPeers()) {
-                    for (ServerPlayer sp : server.getPlayerList().getPlayers()) {
+                boolean needAllPositions = !sessions.listZones().isEmpty() || sessions.hasSvcPeers();
+                for (ServerPlayer sp : server.getPlayerList().getPlayers()) {
+                    UUID pid = sp.getUUID();
+                    boolean holdingHorn = sp.getMainHandItem().is(net.minecraft.world.item.Items.GOAT_HORN)
+                            || sp.getOffhandItem().is(net.minecraft.world.item.Items.GOAT_HORN);
+                    boolean wasHolding = holdingHorn ? !hornPlayers.add(pid) : hornPlayers.remove(pid);
+                    if (needAllPositions || holdingHorn || wasHolding) {
                         int dimHash = sp.level().dimension().toString().hashCode();
-                        sessions.updatePlayerPosition(sp.getUUID(), sp.getX(), sp.getY(), sp.getZ(), dimHash);
+                        sessions.updatePlayerPosition(pid, sp.getX(), sp.getY(), sp.getZ(), dimHash, holdingHorn);
                     }
                 }
                 if (sessions.config().sculkActivation) {
