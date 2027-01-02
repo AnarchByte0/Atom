@@ -33,7 +33,7 @@
 
 ## 快速安装
 
-* **玩家：** 从 **[Modrinth](https://modrinth.com/project/atom-pro)** 或 **[GitHub Releases](https://github.com/AnarchByte0/Atom/releases/latest)** 下载 `atom-<version>+mc<mc>.jar` 放入 `mods/`，启动游戏后按 **`V`** 打开设置。
+* **玩家：** 从 **[Modrinth](https://modrinth.com/plugin/atom-voice-video)** 或 **[GitHub Releases](https://github.com/AnarchByte0/Atom/releases/latest)** 下载 `atom-<version>+mc<mc>.jar` 放入 `mods/`，启动游戏后按 **`V`** 打开设置。
 * **服主：** 将 `atom-<version>+mc<mc>-server.jar` 放入 `mods/` 或 `plugins/`，并开放 **UDP 端口 `24455`**。
 
 ## 默认按键

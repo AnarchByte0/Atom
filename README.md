@@ -37,7 +37,7 @@
 
 ## Quick Install
 
-Download the latest release from **[Modrinth](https://modrinth.com/project/atom-pro)** or **[GitHub Releases](https://github.com/AnarchByte0/Atom/releases/latest)**.
+Download the latest release from **[Modrinth](https://modrinth.com/plugin/atom-voice-video)** or **[GitHub Releases](https://github.com/AnarchByte0/Atom/releases/latest)**.
 
 ### For Players
 1. Put `atom-<version>+mc<mc>.jar` into your `mods/` folder *(works on both Fabric and NeoForge)*.

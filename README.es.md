@@ -33,7 +33,7 @@
 
 ## Instalación
 
-* **Jugadores:** Coloca `atom-<version>+mc<mc>.jar` desde **[Modrinth](https://modrinth.com/project/atom-pro)** o **[GitHub Releases](https://github.com/AnarchByte0/Atom/releases/latest)** en `mods/`, abre el juego y pulsa **`V`**.
+* **Jugadores:** Coloca `atom-<version>+mc<mc>.jar` desde **[Modrinth](https://modrinth.com/plugin/atom-voice-video)** o **[GitHub Releases](https://github.com/AnarchByte0/Atom/releases/latest)** en `mods/`, abre el juego y pulsa **`V`**.
 * **Servidores:** Coloca `atom-<version>+mc<mc>-server.jar` en `mods/` o `plugins/` y abre el **puerto UDP `24455`**.
 
 ## Controles

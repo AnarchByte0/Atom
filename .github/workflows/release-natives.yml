@@ -210,31 +210,17 @@ jobs:
           generate_release_notes: true
           files: dist/*
 
-  publish-modrinth:
-    needs: [publish-release]
+  publish-modrinth-262:
+    needs: [publish-release, publish-modrinth-server]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - mc_label: "26.2"
-            game_versions: |
-              26.2
-          - mc_label: "26.3"
-            game_versions: |
-              26.3
-          - mc_label: "26.4.x"
-            game_versions: |
-              26.4
-              26.4.1
     env:
       MODRINTH_TOKEN: ${{ secrets.MODRINTH_TOKEN }}
       MODRINTH_PROJECT_ID: ${{ vars.MODRINTH_PROJECT_ID }}
     steps:
       - uses: actions/download-artifact@v8
         with:
-          name: java-mods-${{ matrix.mc_label }}
+          name: java-mods-26.2
           path: mods-dist
           merge-multiple: true
 
@@ -250,20 +236,114 @@ jobs:
           echo "VER=$VER" >> "$GITHUB_ENV"
           echo "VTYPE=$VTYPE" >> "$GITHUB_ENV"
 
-      - name: Publish to Modrinth (MC ${{ matrix.mc_label }})
+      - name: Publish to Modrinth (MC 26.2)
         if: env.MODRINTH_TOKEN != '' && env.MODRINTH_PROJECT_ID != ''
         uses: Kir-Antipov/mc-publish@v3.3
         with:
           modrinth-id: ${{ vars.MODRINTH_PROJECT_ID }}
           modrinth-token: ${{ secrets.MODRINTH_TOKEN }}
-          name: Atom ${{ matrix.mc_label }}-${{ env.VER }}
-          version: ${{ matrix.mc_label }}-${{ env.VER }}
+          name: Atom 26.2-${{ env.VER }}
+          version: 26.2-${{ env.VER }}
           version-type: ${{ env.VTYPE }}
-          game-versions: ${{ matrix.game_versions }}
+          game-versions: |
+            26.2
           loaders: |
             fabric
             neoforge
-          files: mods-dist/atom-*+mc${{ matrix.mc_label }}.jar
+          files: mods-dist/atom-*+mc26.2.jar
+
+      - name: Skip Modrinth when secret is not configured
+        if: env.MODRINTH_TOKEN == '' || env.MODRINTH_PROJECT_ID == ''
+        run: echo "MODRINTH_TOKEN or MODRINTH_PROJECT_ID not set; skipping Modrinth upload."
+
+  publish-modrinth-263:
+    needs: [publish-release, publish-modrinth-262]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    env:
+      MODRINTH_TOKEN: ${{ secrets.MODRINTH_TOKEN }}
+      MODRINTH_PROJECT_ID: ${{ vars.MODRINTH_PROJECT_ID }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: java-mods-26.3
+          path: mods-dist
+          merge-multiple: true
+
+      - name: Compute clean version labels
+        shell: bash
+        run: |
+          VER="${GITHUB_REF_NAME#v}"
+          VTYPE="beta"
+          case "$VER" in
+            *-beta*)  VTYPE="beta" ;;
+            *-alpha*) VTYPE="alpha" ;;
+          esac
+          echo "VER=$VER" >> "$GITHUB_ENV"
+          echo "VTYPE=$VTYPE" >> "$GITHUB_ENV"
+
+      - name: Publish to Modrinth (MC 26.3)
+        if: env.MODRINTH_TOKEN != '' && env.MODRINTH_PROJECT_ID != ''
+        uses: Kir-Antipov/mc-publish@v3.3
+        with:
+          modrinth-id: ${{ vars.MODRINTH_PROJECT_ID }}
+          modrinth-token: ${{ secrets.MODRINTH_TOKEN }}
+          name: Atom 26.3-${{ env.VER }}
+          version: 26.3-${{ env.VER }}
+          version-type: ${{ env.VTYPE }}
+          game-versions: |
+            26.3
+          loaders: |
+            fabric
+            neoforge
+          files: mods-dist/atom-*+mc26.3.jar
+
+      - name: Skip Modrinth when secret is not configured
+        if: env.MODRINTH_TOKEN == '' || env.MODRINTH_PROJECT_ID == ''
+        run: echo "MODRINTH_TOKEN or MODRINTH_PROJECT_ID not set; skipping Modrinth upload."
+
+  publish-modrinth-latest:
+    needs: [publish-release, publish-modrinth-263]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    env:
+      MODRINTH_TOKEN: ${{ secrets.MODRINTH_TOKEN }}
+      MODRINTH_PROJECT_ID: ${{ vars.MODRINTH_PROJECT_ID }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: java-mods-26.4.x
+          path: mods-dist
+          merge-multiple: true
+
+      - name: Compute clean version labels
+        shell: bash
+        run: |
+          VER="${GITHUB_REF_NAME#v}"
+          VTYPE="beta"
+          case "$VER" in
+            *-beta*)  VTYPE="beta" ;;
+            *-alpha*) VTYPE="alpha" ;;
+          esac
+          echo "VER=$VER" >> "$GITHUB_ENV"
+          echo "VTYPE=$VTYPE" >> "$GITHUB_ENV"
+
+      - name: Publish Latest to Modrinth (MC 26.4.1 / 26.4.x)
+        if: env.MODRINTH_TOKEN != '' && env.MODRINTH_PROJECT_ID != ''
+        uses: Kir-Antipov/mc-publish@v3.3
+        with:
+          modrinth-id: ${{ vars.MODRINTH_PROJECT_ID }}
+          modrinth-token: ${{ secrets.MODRINTH_TOKEN }}
+          name: Atom 26.4.1-${{ env.VER }}
+          version: 26.4.1-${{ env.VER }}
+          version-type: ${{ env.VTYPE }}
+          game-versions: |
+            26.4.1
+            26.4
+          loaders: |
+            fabric
+            neoforge
+          files: mods-dist/atom-*+mc26.4.x.jar
 
       - name: Skip Modrinth when secret is not configured
         if: env.MODRINTH_TOKEN == '' || env.MODRINTH_PROJECT_ID == ''
